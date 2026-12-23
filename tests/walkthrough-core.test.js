@@ -118,9 +118,10 @@ test('a slanted edge is not mistaken for impulses', () => {
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) img[y * W + x] = y - 0.6 * H > 0.35 * x ? 170 : 90;
   const noisy = NA.addGaussian(img, 3, NA.rng(43));
-  // Every edge pixel keeps four similar neighbours. One with exactly four
-  // flags only when noise pushes it past the lowest of five, so expect about
-  // half a flag over the whole edge.
+  // Every edge pixel keeps four similar neighbours. One with exactly four is
+  // flagged only when it stands more than the limit away from the nearest of
+  // its five like pixels: about 0.2 flags along the edge, plus 0.28 from the
+  // flat pixels.
   assert.ok(NA.detectImpulses(noisy, W, H, 3, 5, false).count <= 2);
 });
 

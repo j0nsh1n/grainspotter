@@ -274,7 +274,7 @@
         const ok = Math.abs(fit.a - ga) <= Math.max(0.17 * ga, 0.03) && Math.abs(fit.b - b) <= Math.max(7, 0.3 * b);
         P.verdict(f.verdict, ok ? 'good' : 'bad', ok
           ? '<b>Line recovered.</b> The slope is the gain and the intercept is the read-noise variance.'
-          : '<b>Off.</b> The fit missed the planted slope by more than 17%, or the intercept by more than the figure allows. Press New noise to see how often that happens.');
+          : '<b>Off.</b> The fit missed the planted slope or intercept by more than the figure allows. Press New noise to see how often that happens.');
       } else if (mode === 'gamma') {
         P.verdict(f.verdict, 'bad', '<b>No straight line.</b> The tone curve stretches dark values and squeezes bright ones, so the measured variance falls with brightness where the true one rises. A gain read from this plot would be wrong.');
       } else {
@@ -340,7 +340,7 @@
       let msg;
       if (!planted) msg = good ? '<b>Good.</b> Nothing was planted and ' + falseFlags + ' pixels were flagged.' : '<b>' + falseFlags + ' false flags</b> with nothing planted.';
       else msg = (good ? '<b>Good.</b> ' : '<b>Weak.</b> ') + Math.round(100 * caught / planted) + '% caught, ' + falseFlags + ' false flags.';
-      if (falseFlags > 5 && !ext.checked) msg += ' The false flags sit on sharp corners and on the rim of the disk: a pixel with fewer than four similar neighbours looks like an impulse. Tick the box to keep only pixels at 0 or 255.';
+      if (falseFlags > 5 && !ext.checked) msg += ' The false flags sit on sharp corners and on the rim of the disk, and at high density on slanted edges whose pixels lost a like neighbour to an impulse. A pixel with fewer than four similar neighbours looks like an impulse. Tick the box to keep only pixels at 0 or 255.';
       if (planted - caught > 0.05 * planted) msg += ' Missed impulses sit where the scene is already near 0 or 255, or fall under a bar that the inflated noise estimate has raised.';
       P.verdict(f.verdict, good ? 'good' : 'bad', msg);
     }
