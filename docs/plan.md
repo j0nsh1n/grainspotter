@@ -1,19 +1,22 @@
 # Analyzer plan
 
-Status: proposed on 2026-12-23. Nothing here is approved. The owner decides
-the four open questions in the first section; the rest follows from them.
+Status: the owner made the four decisions below on 2026-12-23 and asked for
+the functions to work before anything else. The build order further down is
+being followed from step 1. The rest is the lead's proposal and can change.
 
-## Open decisions
+## Decisions (owner, 2026-12-23)
 
-1. Language for the analyzer. Proposed: Python first, Rust later for slow
-   parts.
-2. Which images to handle well first. Proposed: game frames, upscaler output
-   and renders.
-3. First interface. Proposed: a command that writes a report and heat-map
-   pictures.
-4. Ground truth. Proposed: use the datasets the `gtbench` project is building
-   (clean and degraded pairs with a manifest of planted values) and build no
-   second generator here. Two things stand in the way, both the owner's call.
+1. Language: Python first, Rust later for slow parts.
+2. Images: as many kinds as possible, as well as possible. No single kind
+   comes first, so the loader and every detector handle 8-bit, 16-bit and
+   float data, tone-curved and linear, from the start. Whether a clean
+   reference image usually exists is still unanswered, so comparison with a
+   reference stays in the second wave.
+3. Interface: working functions first. An app would be nice later. So a
+   library and a command now, and a viewer app after the first wave.
+4. Ground truth: the `gtbench` datasets, once that project adds the truth
+   fields it lacks. Until its data exists, each test plants its known value
+   in a small array it makes itself.
    - Access. `gtbench` lives on a branch of the rdna4-fp8 repository, which
      its lead has closed to anyone designing an upscaler or denoiser until an
      audit is out. Whether this project counts is not settled. This project
@@ -36,8 +39,6 @@ the four open questions in the first section; the rest follows from them.
      the replaced value of each impulse, the share of pixels at each limit),
      and two do not (a scene class per picture, a periodic-pattern operator).
      All seven are recorded there as proposals; none is built.
-   If access is refused or the gaps stay, the fallback is a small generator
-   in this project, specified by the one the walkthrough page already runs.
 
 ## Shape of the program
 
