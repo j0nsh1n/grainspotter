@@ -90,7 +90,7 @@ that turns the test red, and a picture.
 
 | Step | Adds | Pass mark |
 |---|---|---|
-| 1 | Loading, working image, result shape, report writer. Median rule, clipping mask, whiteness ratio. | Sigma within 5% on smooth scenes for sigma from 1 to 25. Ratio within 8% of 1 on white noise and of 2/7 after a 3 by 3 blur. |
+| 1 (built 2026-12-23) | Loading, working image, result shape, report writer. Median rule, clipping mask, whiteness ratio. | Sigma within 5% on smooth scenes for sigma from 1 to 25; on whole-number pixels the target is sigma with the rounding variance 1/12 added. Ratio within 8% of 1 on white noise and of 2/7 after a 3 by 3 blur. |
 | 2 | Local noise map and its overlay picture | Window scatter within a quarter of 1.17 / sqrt(n) |
 | 3 | Noise against brightness | Gain within four spreads of the planted value |
 | 4 | Impulses | 97% found at 1% density, about 4 false flags per million flat pixels at threshold 5 |

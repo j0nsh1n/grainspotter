@@ -10,3 +10,9 @@ notes.md
 # Scratch, logs and test output
 scratch/
 node_modules/
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

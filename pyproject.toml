@@ -1,0 +1,40 @@
+[project]
+name = "noise-analyzer"
+version = "0.1.0"
+description = "Measures noise and artifacts in images and says when each reading can be trusted"
+authors = [
+    { name = "Jonathan Shin", email = "85975340+j0nsh1n@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+]
+
+[project.scripts]
+noise-analyzer = "noise_analyzer.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Test files go in the project scratch folder, never the system temp folder.
+addopts = ["--basetemp=scratch/pytest-tmp"]
+
+[tool.ty.environment]
+python-version = "3.12"
