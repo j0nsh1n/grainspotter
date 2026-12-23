@@ -19,6 +19,15 @@ the four open questions in the first section; the rest follows from them.
      audit is out. Whether this project counts is not settled. This project
      has not opened that repository and will not until the owner or that
      lead says it may.
+     Later the same day the gtbench thread passed on the path of an audited
+     export of its documents (spec, design, maths page and roadmap, no code):
+     `/home/jonathans/Projects/rdna4-fp8/build/clean-export-gtbench-2026-12-23.tar.gz`,
+     sha256 `0cc957d88fa6bdf3180c460b7694a11115649a5205984a535a033944c9db234c`.
+     The rdna4-fp8 lead is reported to have cleared it for this project. It
+     has not been opened either: the clearance arrived second-hand, reading
+     cannot be undone, and nothing here needs it before the owner answers.
+     On the owner's yes: check the hash, unpack into an empty scratch folder,
+     and read the archive only, never the repository around it.
    - Coverage, as reported by the gtbench thread on 2026-12-23. Of the seven
      truth fields the first wave needs, two exist (linear or sRGB tag, crop
      offsets after JPEG), three exist in part (correlated-noise filter taps,
