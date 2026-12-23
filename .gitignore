@@ -1,0 +1,12 @@
+# Local agent notes and multi-model handoffs (never commit)
+notes.md
+.handoff/
+*.bak
+*.bak-*
+
+# Claude Code helper copies (slice-worker)
+.claude/worktrees/
+
+# Scratch, logs and test output
+scratch/
+node_modules/
