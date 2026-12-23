@@ -1,0 +1,101 @@
+# Analyzer plan
+
+Status: proposed on 2026-12-23. Nothing here is approved. The owner decides
+the four open questions in the first section; the rest follows from them.
+
+## Open decisions
+
+1. Language for the analyzer. Proposed: Python first, Rust later for slow
+   parts.
+2. Which images to handle well first. Proposed: game frames, upscaler output
+   and renders.
+3. First interface. Proposed: a command that writes a report and heat-map
+   pictures.
+4. Ground truth. Proposed: use the datasets the `gtbench` project is building
+   (clean and degraded pairs with a manifest of planted values, spec at
+   `/home/jonathans/Projects/rdna4-fp8-wt-gtbench/src/gtbench/docs/SPEC.md`)
+   and build no second generator here.
+
+## Shape of the program
+
+```
+load file -> working image -> detectors -> report -> pictures
+```
+
+- **Working image.** Brightness as 32-bit floats on the file's own scale,
+  plus what the detectors need to know about it: bit depth, whether values
+  are proportional to light, and a mask of pixels pinned at either limit.
+  Colour channels come later; brightness first.
+- **Detector.** A function from a working image to one result. Detectors do
+  not call each other. Shared intermediate data, such as the HH values that
+  four detectors read, is computed once and passed in.
+- **Result.** Every detector returns the same shape, so the report, the
+  pictures and the tests each have one thing to read:
+
+| Field | Meaning |
+|---|---|
+| `name` | Which measurement, from the list below |
+| `value`, `unit` | The reading, in gray levels or as a plain ratio |
+| `spread` | Expected scatter of the reading, from the math |
+| `checks` | Whether each assumption held: clipped fraction, whiteness ratio, share of windows with scene detail, agreement with a second method |
+| `map` | Optional grid of local readings, with its window size |
+| `findings` | Optional list of located things: a frequency and its height, a grid period and offset, flagged pixel positions |
+
+## What comes out per image
+
+A `report.json` with one result per measurement, and one file per map
+(`.npy` for exact values, `.png` for viewing). Whole-image readings and
+per-region grids are both present. Measurement names, first wave:
+
+`noise_level`, `noise_level_second_opinion`, `noise_vs_brightness`
+(curve, and gain and read noise when the data is linear), `impulse_density`,
+`periodic_peaks`, `block_grid`, `local_noise_map`, `whiteness_ratio`.
+
+Second wave: `noise_spectrum`, `reference_residual`, `resampling_trace`,
+`jagged_edges`, `ringing`, `banding`, `quantization_step`.
+
+A reading never stands alone. If a check fails, the report says the reading
+is unreliable and why. No single quality score is planned: a score hides
+which assumption broke.
+
+## Build order
+
+Each step ends with a test that plants a known value and requires the
+reading to match within a tolerance taken from the math, a deliberate break
+that turns the test red, and a picture.
+
+| Step | Adds | Pass mark |
+|---|---|---|
+| 1 | Loading, working image, result shape, report writer. Median rule, clipping mask, whiteness ratio. | Sigma within 5% on smooth scenes for sigma from 1 to 25. Ratio within 8% of 1 on white noise and of 2/7 after a 3 by 3 blur. |
+| 2 | Local noise map and its overlay picture | Window scatter within a quarter of 1.17 / sqrt(n) |
+| 3 | Noise against brightness | Gain within four spreads of the planted value |
+| 4 | Impulses | 97% found at 1% density, under 1 false flag per million flat pixels |
+| 5 | Fourier peaks with a floor that follows direction; grid search over period and offset | A stripe at one tenth of sigma found in a megapixel image; no peaks on straight-edged scenes |
+| 6 | Patch eigenvalues as a second opinion | Within 6% on a regular texture where the median rule reads double |
+
+The math for all six is in `docs/math-walkthrough.html`. The second wave is
+specified in `docs/research/` and starts with the noise spectrum, because it
+decides whether first-wave readings can be trusted on processed images.
+
+## Cases the loader and detectors must handle
+
+- Bit depth: 8-bit, 16-bit, float. Float values above 1 in HDR files.
+- Values pinned at a limit, and images that are constant (sigma is 0, so
+  nothing may divide by it).
+- Tone-curved versus linear data. The file rarely says; the report states
+  which was assumed.
+- Colour: three channels with different noise, and chroma stored at half
+  size in most JPEGs, which puts its grid at 16 pixels.
+- Alpha, including colour already multiplied by alpha.
+- Sizes: under 64 pixels (too few blocks), odd widths, sizes that are not
+  multiples of 8, and very large images (work in tiles, sample patches).
+- Rotation stored as a tag, which moves the grid origin.
+- Images resized or cropped after compression.
+- Animated and multi-page files: first frame only, and say so.
+- Not-a-number and infinite values in float files.
+
+## Not building yet
+
+A viewer with layers, video and frame-to-frame noise, raw decoding, graphics
+card acceleration, learned detectors, fixed-pattern noise that needs several
+frames.
