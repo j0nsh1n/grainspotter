@@ -5,10 +5,11 @@ The math is derived in docs/math-walkthrough.html, sections 2 and 8.
 
 import math
 from dataclasses import dataclass
+from statistics import NormalDist
 
 import numpy as np
 
-from noise_analyzer.image import WorkingImage
+from noise_analyzer.image import LUMA_WEIGHTS, WorkingImage
 from noise_analyzer.result import Check, Result
 
 # The median of |Z| for Z ~ N(0, 1): the point where the normal CDF reaches 3/4.
@@ -19,8 +20,10 @@ SCATTER = 1.1664
 MIN_BLOCKS = 1024
 MIN_BLOCKS_NEXT_SCALE = 256
 MAX_EXCLUDED = 0.10
-MAX_CLIPPED = 0.01
-WHITE_RANGE = (0.85, 1.15)
+# A value counts as sitting on a grid when it is within this share of a step from it.
+_ON_GRID = 0.05
+# The grid-aware median keeps one counter per cell, so a grid this fine is not used.
+_MAX_CELLS = 1_000_000
 
 
 def haar_level(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -41,44 +44,65 @@ def _block_any(mask: np.ndarray) -> np.ndarray:
     return m[0::2, 0::2] | m[0::2, 1::2] | m[1::2, 0::2] | m[1::2, 1::2]
 
 
-def median_abs(values: np.ndarray) -> float:
-    """Median of non-negative values that interpolates inside a run of ties.
+def median_abs(values: np.ndarray, step: float | None = None) -> float:
+    """Median of non-negative values, corrected for a known grid spacing.
 
-    Integer pixels put HH on a lattice of half levels, so thousands of blocks
-    share the median value and the plain median can only move in steps of half
-    a level. Each distinct value v stands for everything that rounded to it:
-    the interval halfway to its neighbours, or [0, halfway up) for 0. The
-    result is the point in the median's interval where half the count is
-    reached. With no ties this is the ordinary median.
+    With `step` None this is the ordinary median. Whole-number pixels put HH on
+    a grid, thousands of blocks then share the median value, and the ordinary
+    median can only move by whole steps. Given the grid's `step`, each value
+    k*step stands for everything that rounded to it, the cell from k-1/2 to
+    k+1/2 steps, or from 0 to 1/2 for zero. Inside the median's cell the count
+    is taken as evenly spread. The zero cell is the exception, because that
+    assumption is poor when the cell holds most of the values. There the share
+    p0 of values in the cell gives sigma from P(|Z| < step/2) = p0 for a
+    Gaussian.
     """
-    v = np.sort(np.asarray(values, dtype=np.float64), axis=None)
+    v = np.asarray(values, dtype=np.float64).ravel()
     n = v.size
     if n == 0:
         return math.nan
-    x = v[(n - 1) // 2]
-    below = int(np.searchsorted(v, x, side="left"))
-    upto = int(np.searchsorted(v, x, side="right"))
-    if upto - below < 2:
+    if step is None:
         return float(np.median(v))
-    has_down, has_up = below > 0, upto < n
-    if not has_down and not has_up:
-        return float(x)
-    up = float(v[upto] - x) / 2 if has_up else 0.0
-    down = float(x - v[below - 1]) / 2 if has_down else (0.0 if x == 0 else up)
-    if not has_up:
-        up = down
-    return float(x - down + (n / 2 - below) / (upto - below) * (down + up))
+    cells = np.rint(v / step).astype(np.int64)
+    counts = np.bincount(cells)
+    cum = np.cumsum(counts)
+    k = int(np.searchsorted(cum, n / 2, side="left"))
+    if k == 0:
+        p0 = counts[0] / n
+        if p0 >= 1:
+            return 0.0
+        return MAD_K * (step / 2) / NormalDist().inv_cdf((1 + p0) / 2)
+    return float((k - 0.5) * step + (n / 2 - cum[k - 1]) / counts[k] * step)
+
+
+def _confirmed_step(values: np.ndarray, step: float | None) -> float | None:
+    """`step` if nearly every value sits on that grid, else None.
+
+    Brightness of a colour image with independent channels is a weighted sum
+    and does not sit on the half-level grid, even though each channel does.
+    """
+    if step is None or values.size == 0:
+        return None
+    scaled = values / step
+    if float(scaled.max()) > _MAX_CELLS:
+        return None
+    on_grid = np.mean(np.abs(scaled - np.rint(scaled)) < _ON_GRID)
+    return step if on_grid >= 0.999 else None
 
 
 @dataclass(frozen=True)
 class Bands:
     """|HH| at the finest scale and the next one, computed once per image.
 
-    Blocks that touch a pinned or invalid pixel are left out of both.
+    Blocks that touch a pinned or invalid pixel are left out of both. Each
+    band carries its grid spacing when its values sit on one: half a pixel
+    step at the finest scale, a quarter at the next.
     """
 
     fine: np.ndarray
     coarse: np.ndarray
+    fine_step: float | None
+    coarse_step: float | None
     fine_blocks: int
     invalid_pixels: int
 
@@ -89,9 +113,12 @@ def compute_bands(image: WorkingImage) -> Bands:
     bad1 = _block_any(bad)
     _, hh2 = haar_level(ll)
     bad2 = _block_any(bad1)
+    fine, coarse = np.abs(hh[~bad1]), np.abs(hh2[~bad2])
     return Bands(
-        fine=np.abs(hh[~bad1]),
-        coarse=np.abs(hh2[~bad2]),
+        fine=fine,
+        coarse=coarse,
+        fine_step=_confirmed_step(fine, image.step / 2 if image.step else None),
+        coarse_step=_confirmed_step(coarse, image.step / 4 if image.step else None),
         fine_blocks=int(hh.size),
         invalid_pixels=int(np.count_nonzero(image.invalid)),
     )
@@ -107,48 +134,54 @@ def noise_level(bands: Bands, image: WorkingImage) -> Result:
         Check(
             "few_blocks_excluded",
             share <= MAX_EXCLUDED,
-            f"{excluded} blocks touch a pinned or invalid pixel; noise beside them is cut off too",
+            f"{excluded} blocks touch a pinned, non-finite or transparent pixel",
             share,
         ),
-        Check(
-            "finite_values",
-            bands.invalid_pixels == 0,
-            f"{bands.invalid_pixels} pixels held NaN or infinity and were left out",
-            bands.invalid_pixels,
-        ),
     )
-    if n == 0:
-        return Result("noise_level", None, "file units", None, checks, {"blocks_used": 0})
-    sigma = median_abs(bands.fine) / MAD_K
     details: dict[str, float | int | str] = {
         "blocks_used": n,
         "blocks_excluded": excluded,
-        "in_8bit_levels": sigma / image.white * 255,
+        "pixels_left_out": bands.invalid_pixels,
     }
+    if n == 0:
+        return Result("noise_level", None, "file units", None, checks, details)
+    sigma = median_abs(bands.fine, bands.fine_step) / MAD_K
+    details["in_8bit_levels"] = sigma / image.white * 255
     if sigma > 0:
         details["psnr_db"] = 20 * math.log10(image.white / sigma)
-    if image.bit_depth is not None:
-        # Rounding to whole levels adds variance 1/12; the reading includes it.
-        details["rounding_floor"] = 1 / math.sqrt(12)
-    return Result(
-        "noise_level", sigma, "file units", SCATTER * sigma / math.sqrt(n), checks, details
-    )
+    if image.step is not None:
+        # Brightness mixes three channels by weight, which shrinks independent
+        # channel noise. Brightness that sits on the half-step grid means the
+        # channels move as one, and then nothing shrinks.
+        mixes = image.channels >= 3 and bands.fine_step is None
+        one_step = image.step * (math.sqrt(sum(w * w for w in LUMA_WEIGHTS)) if mixes else 1.0)
+        # Rounding each stored value to its grid adds variance step^2 / 12, and
+        # the reading includes it.
+        details["rounding_floor"] = one_step / math.sqrt(12)
+        checks += (
+            Check(
+                "above_one_stored_step",
+                sigma >= one_step,
+                "a reading under one step of the stored values is not accurate",
+                sigma / one_step,
+            ),
+        )
+    spread = SCATTER * sigma / math.sqrt(n)
+    return Result("noise_level", sigma, "file units", spread, checks, details)
 
 
 def clipped_fraction(image: WorkingImage) -> Result:
-    """Share of pixels with a channel pinned at 0 or at full scale."""
+    """Share of pixels with a channel pinned at 0 or at full scale. An exact count."""
     low = int(np.count_nonzero(image.at_low))
     high = int(np.count_nonzero(image.at_high))
     either = int(np.count_nonzero(image.at_low | image.at_high))
-    fraction = either / image.luma.size
-    check = Check(
-        "little_clipping",
-        fraction <= MAX_CLIPPED,
-        "pinned pixels have lost part of their noise, and so have their near neighbours",
-        fraction,
-    )
     return Result(
-        "clipped_fraction", fraction, "fraction", None, (check,), {"at_low": low, "at_high": high}
+        "clipped_fraction",
+        either / image.luma.size,
+        "fraction",
+        None,
+        (),
+        {"at_low": low, "at_high": high},
     )
 
 
@@ -159,8 +192,8 @@ def whiteness_ratio(bands: Bands) -> Result:
     finest-scale noise level understates what is visible.
     """
     n1, n2 = int(bands.fine.size), int(bands.coarse.size)
-    fine = median_abs(bands.fine) / MAD_K if n1 else math.nan
-    coarse = median_abs(bands.coarse) / MAD_K if n2 else math.nan
+    fine = median_abs(bands.fine, bands.fine_step) / MAD_K if n1 else math.nan
+    coarse = median_abs(bands.coarse, bands.coarse_step) / MAD_K if n2 else math.nan
     has_noise = n2 > 0 and coarse > 0
     checks = (
         Check(
