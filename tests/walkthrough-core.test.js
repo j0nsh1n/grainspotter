@@ -118,15 +118,16 @@ test('a slanted edge is not mistaken for impulses', () => {
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) img[y * W + x] = y - 0.6 * H > 0.35 * x ? 170 : 90;
   const noisy = NA.addGaussian(img, 3, NA.rng(43));
-  // Every edge pixel keeps four similar neighbours, so only noise can flag:
-  // 65k pixels at 5.7e-7 each is far below one.
+  // Every edge pixel keeps four similar neighbours. One with exactly four
+  // flags only when noise pushes it past the lowest of five, so expect about
+  // half a flag over the whole edge.
   assert.ok(NA.detectImpulses(noisy, W, H, 3, 5, false).count <= 2);
 });
 
 test('impulses are found and a flat noisy image raises almost no flags', () => {
   const base = NA.addGaussian(NA.scene('flat', W, H), 4, NA.rng(2));
-  // Threshold 5 gives a per-pixel false-flag chance of 2*Q(5) = 5.7e-7 on
-  // the scaled residual, so 65k pixels should give at most a few flags.
+  // At threshold 5 the false-flag chance is 2*Q((0.9715*5 + 0.1525)/1.0896) =
+  // 4.3e-6 per pixel, so 65k flat pixels give 0.28 flags on average.
   const clean = NA.detectImpulses(base, W, H, 4, 5, false);
   assert.ok(clean.count <= 4, `false flags on clean image: ${clean.count}`);
   const hit = NA.addImpulse(base, 0.01, NA.rng(6));
@@ -178,7 +179,8 @@ test('a stripe pattern ten times weaker than the noise is found at its bin', () 
   assert.equal(peaks.length, 1);
   assert.deepEqual([peaks[0].u, peaks[0].v], [u0, v0]);
   // Predicted ratio with a Hann window: A^2*M*N / (9*sigma^2) = 72.8.
-  // One noisy bin moves the ratio by about 2/sqrt(ratio) = 23%; allow 2.5 of those.
+  // One noisy bin moves the ratio by about sqrt(2/ratio) = 17%, and the ring
+  // floor adds scatter of its own; allow 60%.
   within(peaks[0].ratio, amp * amp * W * H / (9 * sigma * sigma), 0.6, 'peak ratio');
 });
 

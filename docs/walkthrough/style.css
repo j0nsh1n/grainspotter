@@ -97,7 +97,7 @@ ol.steps {
 ol.steps > li {
   counter-increment: step; display: grid; margin: 0;
   grid-template-columns: 1.6rem minmax(0, 1fr);
-  gap: 0.4rem 1.1rem; padding: 0.85rem 0.6rem 0.85rem 0;
+  gap: 0.4rem 1.1rem; padding: 0.85rem 0.6rem;
   border-bottom: 1px solid var(--rule);
 }
 ol.steps > li::before {
@@ -106,16 +106,19 @@ ol.steps > li::before {
 }
 ol.steps .m { grid-column: 2; overflow-x: auto; padding: 0.15rem 0; }
 ol.steps p { grid-column: 2; margin: 0; max-width: 39rem; font: 0.9rem/1.5 var(--sans); color: var(--ink-2); }
+ol.steps p var, ol.steps p math { color: var(--ink); }
+.nw, p math { white-space: nowrap; }
 ol.steps > li.result { background: var(--surface); }
 ol.steps > li.result .m { font-size: 1.12em; }
 ol.steps > li.result p { color: var(--ink); }
 
-.eq { margin: 1rem 0 1.25rem; padding: 0.2rem 0 0.2rem 1rem; border-left: 3px solid var(--s1); overflow-x: auto; }
+.eq { margin: 1rem 0 1.25rem; padding: 0.2rem 0 0.2rem 1.2rem; overflow-x: auto; }
 
 /* tables */
 table { border-collapse: collapse; font: 0.88rem/1.5 var(--sans); width: 100%; margin: 0.75rem 0 1.5rem; }
 th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.9rem 0.5rem 0; border-bottom: 1px solid var(--rule); }
 th { font-weight: 600; color: var(--ink-2); border-bottom-color: var(--rule-strong); }
+table tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* small hand-drawn diagrams */
@@ -138,16 +141,18 @@ figure.demo {
   font: inherit; color: var(--ink); background: var(--surface);
   border: 1px solid var(--rule-strong); border-radius: 4px; padding: 0.25rem 0.5rem;
 }
+.controls select { max-width: 100%; }
 .controls button { cursor: pointer; }
 .controls button:hover { border-color: var(--ink-2); }
 .panels { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
 .panel { min-width: 0; }
 .panel .cap { font-size: 0.8rem; color: var(--ink-2); margin-top: 0.35rem; max-width: 256px; line-height: 1.4; }
-.panel.chart .cap { max-width: 360px; }
-.stack { position: relative; line-height: 0; }
-.stack canvas { image-rendering: pixelated; border: 1px solid var(--rule); display: block; }
+.panel.chart .cap { max-width: 528px; }
+.stack { position: relative; line-height: 0; box-sizing: content-box; border: 1px solid var(--rule); max-width: 100%; }
+.stack canvas { image-rendering: pixelated; display: block; width: 100% !important; height: auto !important; }
 .stack svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .stack .ring { fill: none; stroke: var(--flag); stroke-width: 1.2; }
+.stack .ring.false { stroke: var(--s1); stroke-width: 1.8; }
 .stack .ring.peak { stroke: var(--s2); stroke-width: 1.6; }
 .stack .box { fill: none; stroke: var(--s2); stroke-width: 1.2; stroke-dasharray: 4 3; }
 .tiles { display: grid; grid-template-columns: repeat(3, 256px); gap: 1rem; }

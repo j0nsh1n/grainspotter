@@ -60,7 +60,7 @@
     svg.setAttribute('viewBox', '0 0 ' + w + ' ' + hgt);
     size(canvas, w, hgt, scale || 1);
     const root = h('div', { class: 'stack' }, canvas, svg);
-    root.style.width = w * (scale || 1) + 2 + 'px';
+    root.style.width = w * (scale || 1) + 'px';
     return { root, canvas, svg };
   }
 
@@ -78,7 +78,8 @@
       ctx.fillStyle = 'rgb(' + col.map(Math.round).join(',') + ')';
       ctx.fillRect(x, 0, 1, 1);
     }
-    return h('div', { class: 'rampkey' }, h('span', { text: fmt(lo) }), c, h('span', { text: fmt(hi) + (unit ? ' ' + unit : '') }));
+    const txt = function (v) { return typeof v === 'string' ? v : fmt(v); };
+    return h('div', { class: 'rampkey' }, h('span', { text: txt(lo) }), c, h('span', { text: txt(hi) + (unit ? ' ' + unit : '') }));
   }
 
   function fmt(v, digits) {
@@ -106,6 +107,17 @@
     return out;
   }
 
+  // One precision for a whole axis, so ticks read 0, 50, 100 and not 0.00, 50.0, 100.
+  function tickFormat(ticks, log) {
+    if (log) return function (v) { return v >= 1 ? v.toLocaleString('en-US') : String(v); };
+    let d = 0;
+    for (const t of ticks)
+      for (let k = 0; k <= 2; k++) {
+        if (Math.abs(t - +t.toFixed(k)) < 1e-9 || k === 2) { d = Math.max(d, k); break; }
+      }
+    return function (v) { return Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('en-US') : v.toFixed(d); };
+  }
+
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
 
   /* chart(el, spec)
@@ -122,13 +134,15 @@
     const r1 = function (v) { return Math.round(v * 10) / 10; };
     let s = '';
     const yt = Y.ticks || (Y.log ? logTicks(Y.min, Y.max) : niceTicks(Y.min, Y.max, 4));
+    const yf = Y.fmt || tickFormat(yt, Y.log);
     for (const t of yt) {
       s += '<line class="grid" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + r1(fy(t)) + '" y2="' + r1(fy(t)) + '"/>';
-      s += '<text x="' + (m.l - 6) + '" y="' + r1(fy(t) + 3.5) + '" text-anchor="end">' + esc((Y.fmt || fmt)(t)) + '</text>';
+      s += '<text x="' + (m.l - 6) + '" y="' + r1(fy(t) + 3.5) + '" text-anchor="end">' + esc(yf(t)) + '</text>';
     }
     const xt = X.ticks || niceTicks(X.min, X.max, 5);
+    const xf = X.fmt || tickFormat(xt, false);
     for (const t of xt)
-      s += '<text x="' + r1(fx(t)) + '" y="' + (base + 15) + '" text-anchor="middle">' + esc((X.fmt || fmt)(t)) + '</text>';
+      s += '<text x="' + r1(fx(t)) + '" y="' + (base + 15) + '" text-anchor="middle">' + esc(xf(t)) + '</text>';
     s += '<line class="axis" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + base + '" y2="' + base + '"/>';
     if (X.label) s += '<text x="' + (m.l + iw / 2) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(X.label) + '</text>';
     if (Y.label) s += '<text x="4" y="12">' + esc(Y.label) + '</text>';

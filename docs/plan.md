@@ -69,7 +69,7 @@ that turns the test red, and a picture.
 | 1 | Loading, working image, result shape, report writer. Median rule, clipping mask, whiteness ratio. | Sigma within 5% on smooth scenes for sigma from 1 to 25. Ratio within 8% of 1 on white noise and of 2/7 after a 3 by 3 blur. |
 | 2 | Local noise map and its overlay picture | Window scatter within a quarter of 1.17 / sqrt(n) |
 | 3 | Noise against brightness | Gain within four spreads of the planted value |
-| 4 | Impulses | 97% found at 1% density, under 1 false flag per million flat pixels |
+| 4 | Impulses | 97% found at 1% density, about 4 false flags per million flat pixels at threshold 5 |
 | 5 | Fourier peaks with a floor that follows direction; grid search over period and offset | A stripe at one tenth of sigma found in a megapixel image; no peaks on straight-edged scenes |
 | 6 | Patch eigenvalues as a second opinion | Within 6% on a regular texture where the median rule reads double |
 

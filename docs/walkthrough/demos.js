@@ -33,6 +33,24 @@
     return (v >= 0 ? '+' : '\u2212') + Math.abs(v).toFixed(Math.abs(v) < 10 ? 1 : 0) + '%';
   }
 
+  function off(ratio) {
+    const v = Math.abs(ratio - 1) * 100;
+    return v.toFixed(v < 10 ? 1 : 0) + '% too ' + (ratio >= 1 ? 'high' : 'low');
+  }
+
+  // Two buttons that set the controls to a state where the method works and
+  // to one where it is fooled, so both are one click away.
+  function cases(f, good, bad) {
+    function apply(pairs) {
+      for (const pair of pairs) {
+        if (pair[0].type === 'checkbox') pair[0].checked = pair[1]; else pair[0].value = pair[1];
+        pair[0].dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+    P.button(f.controls, 'Show a good case').addEventListener('click', function () { apply(good); });
+    P.button(f.controls, 'Show a bad case').addEventListener('click', function () { apply(bad); });
+  }
+
   function rms(a) {
     let s = 0;
     for (let i = 0; i < a.length; i++) s += a[i] * a[i];
@@ -84,7 +102,8 @@
       ['weave', 'Regular fine weave'], ['grain', 'Random fine grain']]);
     const sig = P.range(f.controls, 'Noise \u03c3', 0, 30, 0.5, 10, 1);
     const a = P.stack(N, N, 1), b = P.stack(N / 2, N / 2, 2), c = P.h('div');
-    const pb = P.panel(b.root, ''), pc = P.panel(c, '', 'chart');
+    const pb = P.panel(b.root, ''), pc = P.panel(c, '', 'chart'), kb = P.h('div');
+    pb.root.append(kb);
     f.panels.append(P.panel(a.root, 'Noisy image').root, pb.root, pc.root);
     const state = reseed(f, update);
     function update() {
@@ -95,13 +114,17 @@
       P.paint(a.canvas, noisy, N, N, 0, 255, 1);
       const top = Math.max(3 * est, 1);
       P.paint(b.canvas, abs, t.w, t.h, 0, top, 2, true);
-      pb.cap.textContent = '|HH|: one value per 2 by 2 block. Darkest colour at ' + fmt(top) + ' and above.';
+      pb.cap.textContent = '|HH|: one value per 2 by 2 block. Values above ' + fmt(top) + ' take the strongest colour.';
+      kb.textContent = '';
+      kb.append(P.rampKey(0, top, 'gray levels'));
       const hi = Math.max(4 * est, 2), bins = 40, bw = hi / bins;
       const counts = NA.histogram(abs, 0, hi, bins), bars = [], curve = [];
-      let shown = 0, ymax = 1;
+      let inside = 0, ymax = 1;
+      for (let k = 0; k < bins; k++) inside += counts[k];
+      const beyond = abs.length - inside;
+      counts[bins - 1] += beyond;
       for (let k = 0; k < bins; k++) {
         bars.push({ x0: k * bw, x1: (k + 1) * bw, y: counts[k], title: fmt(k * bw) + ' to ' + fmt((k + 1) * bw) + ': ' + counts[k] + ' blocks' });
-        shown += counts[k];
         ymax = Math.max(ymax, counts[k]);
       }
       const e = Math.max(est, 1e-6), peak = abs.length * bw * 2 / (e * Math.sqrt(2 * Math.PI));
@@ -110,28 +133,28 @@
         curve.push([x, peak * Math.exp(-x * x / (2 * e * e))]);
       }
       P.chart(c, {
-        title: 'Histogram of the absolute HH values',
+        w: 528, title: 'Histogram of the absolute HH values',
         x: { min: 0, max: hi, label: '|HH| in gray levels' },
         y: { min: 0, max: Math.max(ymax, peak) * 1.08, label: 'Blocks per bin' },
         marks: [{ type: 'bars', data: bars, cls: 's1' }, { type: 'line', data: curve, cls: 's2' },
           { type: 'vrule', x: est * NA.MAD_K, cls: 'ink', label: 'median' }],
         legend: [{ cls: 's1', label: 'measured' }, { cls: 's2', label: 'pure Gaussian noise at the estimate' }],
       });
-      pc.cap.textContent = 'Half of the blocks lie left of the median line. ' + (abs.length - shown) +
-        ' of ' + abs.length + ' blocks lie beyond the right edge.';
+      pc.cap.textContent = 'Half of the blocks lie left of the median line. The last bar also holds the ' + beyond + ' of ' + abs.length + ' blocks that lie beyond the right edge.';
       P.readout(f.readout, [['True \u03c3', fmt(s)], ['Median rule', fmt(est)],
         ['Plain root mean square of HH', fmt(plain)], ['Immerk\u00e6r mask', fmt(imm)]]);
       if (s === 0) {
         P.verdict(f.verdict, 'none', 'No noise was added, so whatever the estimators report is scene detail. The median rule reads ' + fmt(est) + '.');
       } else if (Math.abs(est / s - 1) <= 0.05) {
         P.verdict(f.verdict, 'good', '<b>Good.</b> The median rule is within 5% of the truth (' + pct(est / s) + ').' +
-          (plain / s > 1.2 ? ' The plain root mean square reads ' + pct(plain / s) + ', because a few edge blocks dominate a sum of squares.' : ''));
+          (plain / s > 1.2 ? ' The plain root mean square reads ' + off(plain / s) + ', because a few edge blocks dominate a sum of squares.' : ''));
       } else {
         const why = { weave: 'a regular fine pattern puts energy into every block', grain: 'random fine detail looks like noise to any filter',
           shapes: 'at low noise the edges and corners are no longer a small minority', ramp: 'chance; press New noise' }[scene.value];
-        P.verdict(f.verdict, 'bad', '<b>Reads ' + pct(est / s) + '.</b> Scene detail is reaching HH: ' + why + '.');
+        P.verdict(f.verdict, 'bad', '<b>Reads ' + off(est / s) + '.</b> Scene detail is reaching HH: ' + why + '.');
       }
     }
+    cases(f, [[scene, 'ramp'], [sig, 10]], [[scene, 'weave'], [sig, 10]]);
     live(f, update);
   };
 
@@ -174,11 +197,12 @@
         P.verdict(f.verdict, 'none', 'No noise was added. The orange dots are the scene itself.');
       } else if (Math.abs(est.sigma / s - 1) <= 0.05) {
         P.verdict(f.verdict, 'good', '<b>Good.</b> The eigenvalue rule is within 5% (' + pct(est.sigma / s) + ').' +
-          (Math.abs(mad / s - 1) > 0.1 ? ' The median rule reads ' + pct(mad / s) + ' on the same image.' : ''));
+          (Math.abs(mad / s - 1) > 0.1 ? ' The median rule reads ' + off(mad / s) + ' on the same image.' : ''));
       } else {
-        P.verdict(f.verdict, 'bad', '<b>Reads ' + pct(est.sigma / s) + '.</b> The scene fills too many of the 25 directions, so no eigenvalue is noise alone.');
+        P.verdict(f.verdict, 'bad', '<b>Reads ' + off(est.sigma / s) + '.</b> The scene fills too many of the 25 directions, so no eigenvalue is noise alone.');
       }
     }
+    cases(f, [[scene, 'weave'], [sig, 10]], [[scene, 'grain'], [sig, 4]]);
     live(f, update);
   };
 
@@ -250,9 +274,9 @@
         const ok = Math.abs(fit.a - ga) <= Math.max(0.17 * ga, 0.03) && Math.abs(fit.b - b) <= Math.max(7, 0.3 * b);
         P.verdict(f.verdict, ok ? 'good' : 'bad', ok
           ? '<b>Line recovered.</b> The slope is the gain and the intercept is the read-noise variance.'
-          : '<b>Off.</b> The fit missed the planted line by more than four of its expected spreads. Press New noise to see how often that happens.');
+          : '<b>Off.</b> The fit missed the planted slope by more than 17%, or the intercept by more than the figure allows. Press New noise to see how often that happens.');
       } else if (mode === 'gamma') {
-        P.verdict(f.verdict, 'bad', '<b>No straight line.</b> The tone curve stretches dark values and squeezes bright ones, so variance stops growing with brightness. A gain read from this plot would be wrong.');
+        P.verdict(f.verdict, 'bad', '<b>No straight line.</b> The tone curve stretches dark values and squeezes bright ones, so the measured variance falls with brightness where the true one rises. A gain read from this plot would be wrong.');
       } else {
         const level = NA.mean(pts.map(function (p) { return p.sigma; }));
         const flat = Math.abs(level - 1) <= 0.06;
@@ -261,6 +285,7 @@
           : '<b>Not flat.</b> The transform used a poor fit (average level ' + fmt(level) + ').');
       }
     }
+    cases(f, [[form, 'linear'], [gain, 0.5], [read, 4]], [[form, 'gamma'], [gain, 0.5], [read, 4]]);
     live(f, update);
   };
 
@@ -291,16 +316,19 @@
           const i = yy * N + xx;
           scaled[i] = Math.min(Math.abs(det.residual[i]) / unit, 11.99);
           if (hit.mask[i]) { planted++; if (det.flags[i]) caught++; }
-          if (det.flags[i] && drawn < 900) { ring(a.svg, xx + 0.5, yy + 0.5, 2.2); drawn++; }
+          if (det.flags[i] && drawn < 900) {
+            if (hit.mask[i]) ring(a.svg, xx + 0.5, yy + 0.5, 2.2); else ring(a.svg, xx + 0.5, yy + 0.5, 3.6, 'false');
+            drawn++;
+          }
         }
       }
       const falseFlags = det.count - caught;
-      pa.cap.textContent = 'Image at twice its size. Each ring is a flagged pixel' + (det.count > drawn ? ' (first ' + drawn + ' shown).' : '.');
+      pa.cap.textContent = 'Image at twice its size. Small red rings: replaced pixels that were caught. Larger blue rings: false flags' + (det.count > drawn ? ' (first ' + drawn + ' shown).' : '.');
       const bins = 48, counts = NA.histogram(scaled, 0, 12, bins), bars = [];
       for (let j = 0; j < bins; j++)
         bars.push({ x0: j / 4, x1: (j + 1) / 4, y: counts[j], title: fmt(j / 4) + ' to ' + fmt((j + 1) / 4) + ': ' + counts[j] + ' pixels' });
       P.chart(c, {
-        title: 'Histogram of the scaled residual',
+        w: 512, title: 'Histogram of the scaled residual',
         x: { min: 0, max: 12, label: '|pixel \u2212 median of its 3 by 3 window|, in residual spreads', ticks: [0, 2, 4, 6, 8, 10, 12], fmt: String },
         y: { min: 0.7, max: N * N, log: true, label: 'Pixels per bin, log scale' },
         marks: [{ type: 'bars', data: bars, cls: 's1' }, { type: 'vrule', x: k, cls: 'ink', label: 'threshold k' }],
@@ -313,9 +341,10 @@
       if (!planted) msg = good ? '<b>Good.</b> Nothing was planted and ' + falseFlags + ' pixels were flagged.' : '<b>' + falseFlags + ' false flags</b> with nothing planted.';
       else msg = (good ? '<b>Good.</b> ' : '<b>Weak.</b> ') + Math.round(100 * caught / planted) + '% caught, ' + falseFlags + ' false flags.';
       if (falseFlags > 5 && !ext.checked) msg += ' The false flags sit on sharp corners and on the rim of the disk: a pixel with fewer than four similar neighbours looks like an impulse. Tick the box to keep only pixels at 0 or 255.';
-      if (planted - caught > 0.05 * planted) msg += ' Missed impulses sit where the scene is already near 0 or 255, or where two impulses touch.';
+      if (planted - caught > 0.05 * planted) msg += ' Missed impulses sit where the scene is already near 0 or 255, or fall under a bar that the inflated noise estimate has raised.';
       P.verdict(f.verdict, good ? 'good' : 'bad', msg);
     }
+    cases(f, [[dens, 1], [sig, 3], [thr, 5], [ext, false]], [[dens, 8], [sig, 8], [thr, 5], [ext, false]]);
     live(f, update);
   };
 
@@ -329,8 +358,9 @@
     const sig = P.range(f.controls, 'Noise \u03c3', 0.5, 20, 0.5, 10, 1);
     const a = P.stack(N, N, 1), b = P.stack(N, N, 1), c = P.h('div');
     const pc = P.panel(c, '', 'chart');
-    f.panels.append(P.panel(a.root, 'Image').root,
-      P.panel(b.root, 'Power spectrum, log colour scale. Zero frequency is at the centre; the edges are 128 cycles. Rings mark bins that pass the bar.').root, pc.root);
+    const ps2 = P.panel(b.root, 'Power spectrum, log colour scale. Zero frequency is at the centre; the edges are 128 cycles. Rings mark bins that pass the bar.'), kb = P.h('div');
+    ps2.root.append(kb);
+    f.panels.append(P.panel(a.root, 'Image').root, ps2.root, pc.root);
     const state = reseed(f, update);
     function update() {
       const A = +amp.value, u0 = +cu.value, v0 = +cv.value, s = +sig.value;
@@ -350,6 +380,8 @@
         }
       const mid = Math.log10(NA.median(ps.power) + 1e-9);
       P.paint(b.canvas, shifted, N, N, mid - 0.7, top, 1, true);
+      kb.textContent = '';
+      kb.append(P.rampKey('less power', 'more power'));
       b.svg.textContent = '';
       for (const p of peaks.slice(0, 60)) {
         ring(b.svg, N / 2 + p.u + 0.5, N / 2 + p.v + 0.5, 5, 'peak');
@@ -365,7 +397,7 @@
         ymax = Math.max(ymax, ratio * 2);
       }
       P.chart(c, {
-        title: 'One row of the spectrum, as a ratio to the local floor',
+        w: 528, title: 'One row of the spectrum, as a ratio to the local floor',
         x: { min: 0, max: 128, label: 'Cycles across, along the row at ' + v0 + ' cycles down', ticks: [0, 32, 64, 96, 128], fmt: String },
         y: { min: 0.01, max: ymax, log: true, label: 'Bin power \u00f7 floor, log scale' },
         marks: [{ type: 'line', data: row, cls: 's1' }, { type: 'hrule', y: bar, cls: 'ink', dash: true, label: 'bar: ' + fmt(bar) + ' \u00d7 floor' }],
@@ -392,6 +424,7 @@
       if (others > 0 && scene.value === 'shapes') msg += ' Those come from the scene: straight edges put streaks through the spectrum that a ring median does not follow.';
       P.verdict(f.verdict, good ? 'good' : 'bad', msg);
     }
+    cases(f, [[scene, 'flat'], [amp, 1], [sig, 10]], [[scene, 'shapes'], [amp, 0], [sig, 10]]);
     live(f, update);
   };
 
@@ -424,7 +457,7 @@
         ymax = Math.max(ymax, bl.across.profile[k], bl.down.profile[k]);
       }
       P.chart(c, {
-        title: 'Mean jump between neighbours by position',
+        w: 528, title: 'Mean jump between neighbours by position',
         x: { min: -0.6, max: 7.6, label: 'Position of the pixel pair, modulo 8', ticks: [0, 1, 2, 3, 4, 5, 6, 7], fmt: String },
         y: { min: 0, max: ymax * 1.15, label: 'Mean jump in gray levels' },
         marks: [{ type: 'cols', data: cols, width: 0.34 }],
@@ -435,18 +468,24 @@
         ['Tallest bar across / down', bl.across.phase + ' / ' + bl.down.phase],
         ['Crop this implies', (7 - bl.across.phase) + ' columns, ' + (7 - bl.down.phase) + ' rows']]);
       const weak = Math.min(bl.across.score, bl.down.score), strong = Math.max(bl.across.score, bl.down.score);
+      const planted = !skip.checked;
       if (weak > 0.15) {
+        const right = planted && bl.across.phase === 7 - cx.value && bl.down.phase === 7 - cy.value;
         const cropped = bl.across.phase !== 7 || bl.down.phase !== 7;
-        P.verdict(f.verdict, 'bad', '<b>Grid found.</b> One bar in eight stands ' + Math.round(weak * 100) + '% or more above the rest. ' +
+        P.verdict(f.verdict, right ? 'good' : 'bad', '<b>Grid found' + (right ? ', correctly' : planted ? ', at the wrong position' : ', wrongly') +
+          '.</b> One bar in eight stands ' + Math.round(weak * 100) + '% or more above the rest. ' +
           (cropped ? 'It is not at position 7, so the picture lost ' + (7 - bl.across.phase) + ' columns and ' + (7 - bl.down.phase) + ' rows after it was compressed.'
             : 'It sits at position 7, so the grid starts at the corner and the picture was not cropped.'));
       } else if (strong < 0.05) {
-        P.verdict(f.verdict, 'good', '<b>No grid.</b> All eight bars are level to within 5%.');
+        P.verdict(f.verdict, planted ? 'bad' : 'good', planted
+          ? '<b>Missed.</b> The image was compressed, but at this quality the steps are too small for the eight bars to differ by 5%.'
+          : '<b>No grid</b>, correctly. All eight bars are level to within 5%.');
       } else {
         P.verdict(f.verdict, 'none', '<b>Weak grid.</b> The tallest bars stand ' + Math.round(bl.across.score * 100) + '% and ' + Math.round(bl.down.score * 100) +
           '% above the rest. That is too little to call on one image.');
       }
     }
+    cases(f, [[skip, false], [q, 30], [cx, 0], [cy, 0]], [[skip, false], [q, 97], [cx, 0], [cy, 0]]);
     live(f, update);
   };
 
@@ -499,12 +538,13 @@
         P.verdict(f.verdict, 'bad', '<b>Window too large.</b> No ' + w + '-pixel window lies wholly inside the 64-pixel square on this grid, so the map smears it into its surroundings.');
       } else {
         const gap = Math.abs(mi - mo) / (predicted * mo);
-        const edges = scene.value === 'shapes' ? ' The bright cells away from the square are windows that sit on an edge of the scene.' : '';
+        const edges = scene.value === 'shapes' ? ' The high-reading cells away from the square are windows that sit on an edge of the scene.' : '';
         P.verdict(f.verdict, gap > 3 ? 'good' : 'bad', (gap > 3
           ? '<b>The square stands out.</b> Inside reads ' + fmt(mi) + ', outside ' + fmt(mo) + ': a gap of ' + fmt(gap) + ' window-to-window scatters.'
           : '<b>The square is lost in the scatter.</b> The gap between inside and outside is only ' + fmt(gap) + ' scatters, so one window cannot be told from its neighbours.') + edges);
       }
     }
+    cases(f, [[win, '32'], [so, 10], [si, 6]], [[win, '8'], [so, 10], [si, 8]]);
     live(f, update);
   };
 
@@ -539,6 +579,7 @@
         ? '<b>White.</b> Both scales agree, so the finest-scale reading can be trusted.'
         : '<b>Not white.</b> The finest scale holds ' + Math.round(w.ratio * 100) + '% of what the next scale holds. This noise was smoothed or enlarged after it was made, and the finest-scale reading understates it.');
     }
+    cases(f, [[mode, 'none']], [[mode, 'near']]);
     live(f, update);
   };
 
@@ -565,7 +606,10 @@
       });
       label();
     }
-    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redraw);
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {
+      if (toggle) toggle.textContent = P.isDark() ? 'Switch to light' : 'Switch to dark';
+      redraw();
+    });
     const links = {};
     for (const a of document.querySelectorAll('.toc a')) links[a.getAttribute('href').slice(1)] = a;
     if ('IntersectionObserver' in window) {

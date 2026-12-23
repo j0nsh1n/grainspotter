@@ -29,7 +29,7 @@
 <header class="intro">
   <h1>Reading noise in an image</h1>
   <p class="lede">Seven methods the analyzer starts with. Each one is derived a line at a time, with the reason for every line beside it, and then run in front of you on an image whose right answer is known.</p>
-  <p>Every figure builds its own test image, plants a known amount of noise or a known artifact in it, and shows what the method reports. Move a slider and the numbers are computed again from scratch. Nothing here is a recording.</p>
+  <p>Every figure builds its own test image, plants a known amount of noise or a known artifact in it, and shows what the method reports. Move a slider and the numbers are computed again from scratch. Nothing here is a recording. Under each figure a line states the result. A green mark means the method gave the right answer for what was planted. A red mark means it missed or was fooled.</p>
   <noscript><p>The figures need JavaScript. The text and the derivations read fine without it.</p></noscript>
 </header>
 
@@ -66,6 +66,7 @@
 </ul>
 
 <h3>The one rule used everywhere</h3>
+<p>Variance is the average squared distance of a value from its mean. Its square root is the standard deviation, the <var>σ</var> above. Var(…) below means "the variance of".</p>
 <p>Take independent noise values <math><msub><mi>n</mi><mn>1</mn></msub></math>, <math><msub><mi>n</mi><mn>2</mn></msub></math>, … that each have variance <math><msup><mi>σ</mi><mn>2</mn></msup></math>, multiply each by a fixed weight <math><msub><mi>c</mi><mi>i</mi></msub></math>, and add them up. The variance of the total is</p>
 <div class="eq"><math display="block"><mrow><mi>Var</mi><mrow><mo>(</mo><munder><mo>∑</mo><mi>i</mi></munder><msub><mi>c</mi><mi>i</mi></msub><msub><mi>n</mi><mi>i</mi></msub><mo>)</mo></mrow><mo>=</mo><msup><mi>σ</mi><mn>2</mn></msup><munder><mo>∑</mo><mi>i</mi></munder><msubsup><mi>c</mi><mi>i</mi><mn>2</mn></msubsup></mrow></math></div>
 <p>Two facts make this true. Scaling a random value by <var>c</var> scales its variance by <math><msup><mi>c</mi><mn>2</mn></msup></math>, because variance is measured in squared units. And the variances of independent values add. Any filter is a weighted sum of pixels, so this rule tells us what the filter does to noise: add up the squares of its weights.</p>
@@ -110,9 +111,9 @@
 <li><div class="m"><math display="block"><mrow><mi>Var</mi><mrow><mo>(</mo><mfrac><mrow><msub><mi>n</mi><mi>a</mi></msub><mo>−</mo><msub><mi>n</mi><mi>b</mi></msub><mo>−</mo><msub><mi>n</mi><mi>c</mi></msub><mo>+</mo><msub><mi>n</mi><mi>d</mi></msub></mrow><mn>2</mn></mfrac><mo>)</mo></mrow><mo>=</mo><msup><mi>σ</mi><mn>2</mn></msup><mrow><mo>(</mo><mfrac><mn>1</mn><mn>4</mn></mfrac><mo>+</mo><mfrac><mn>1</mn><mn>4</mn></mfrac><mo>+</mo><mfrac><mn>1</mn><mn>4</mn></mfrac><mo>+</mo><mfrac><mn>1</mn><mn>4</mn></mfrac><mo>)</mo></mrow><mo>=</mo><msup><mi>σ</mi><mn>2</mn></msup></mrow></math></div>
 <p>The rule from section 1. The four weights are +½ or −½, and each squares to ¼. Dividing by 2 is what makes the squares sum to exactly 1.</p></li>
 <li><div class="m"><math display="block"><mrow><mi>HH</mi><mo>∼</mo><mi>N</mi><mrow><mo>(</mo><mn>0</mn><mo>,</mo><msup><mi>σ</mi><mn>2</mn></msup><mo>)</mo></mrow><mspace width="0.5em"/><mtext>wherever the scene cancelled</mtext></mrow></math></div>
-<p>A sum of Gaussian values is Gaussian. HH has the same spread as the noise in a single pixel, and no scene in it.</p></li>
+<p><var>N</var>(0, <math><msup><mi>σ</mi><mn>2</mn></msup></math>) is the bell curve, also called Gaussian, centred on 0 with variance <math><msup><mi>σ</mi><mn>2</mn></msup></math>. The sign ∼ means "is distributed as". A sum of Gaussian values is Gaussian, so HH has the same spread as the noise in a single pixel, and no scene in it.</p></li>
 <li><div class="m"><math display="block"><mrow><mi>P</mi><mrow><mo>(</mo><mo lspace="0" rspace="0" stretchy="false">|</mo><mi>Z</mi><mo lspace="0" rspace="0" stretchy="false">|</mo><mo>≤</mo><mi>m</mi><mo>)</mo></mrow><mo>=</mo><mfrac><mn>1</mn><mn>2</mn></mfrac></mrow></math></div>
-<p>Now measure the spread robustly. For <var>Z</var> drawn from <math><mi>N</mi><mrow><mo>(</mo><mn>0</mn><mo>,</mo><msup><mi>σ</mi><mn>2</mn></msup><mo>)</mo></mrow></math>, call <var>m</var> the median of |<var>Z</var>|: half the values are closer to zero than <var>m</var>.</p></li>
+<p>Now measure the spread in a way a few large values cannot move. For <var>Z</var> drawn from <math><mi>N</mi><mrow><mo>(</mo><mn>0</mn><mo>,</mo><msup><mi>σ</mi><mn>2</mn></msup><mo>)</mo></mrow></math>, call <var>m</var> the median of |<var>Z</var>|: half the values are closer to zero than <var>m</var>.</p></li>
 <li><div class="m"><math display="block"><mrow><mi>P</mi><mrow><mo>(</mo><mo>−</mo><mi>m</mi><mo>≤</mo><mi>Z</mi><mo>≤</mo><mi>m</mi><mo>)</mo></mrow><mo>=</mo><mi>Φ</mi><mrow><mo>(</mo><mfrac><mi>m</mi><mi>σ</mi></mfrac><mo>)</mo></mrow><mo>−</mo><mi>Φ</mi><mrow><mo>(</mo><mo>−</mo><mfrac><mi>m</mi><mi>σ</mi></mfrac><mo>)</mo></mrow><mo>=</mo><mn>2</mn><mi>Φ</mi><mrow><mo>(</mo><mfrac><mi>m</mi><mi>σ</mi></mfrac><mo>)</mo></mrow><mo>−</mo><mn>1</mn></mrow></math></div>
 <p><var>Φ</var> is the standard normal's cumulative curve: <var>Φ</var>(<var>t</var>) is the chance of a value below <var>t</var>. The bell is symmetric, so <var>Φ</var>(−<var>t</var>) = 1 − <var>Φ</var>(<var>t</var>).</p></li>
 <li><div class="m"><math display="block"><mrow><mn>2</mn><mi>Φ</mi><mrow><mo>(</mo><mfrac><mi>m</mi><mi>σ</mi></mfrac><mo>)</mo></mrow><mo>−</mo><mn>1</mn><mo>=</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><mspace width="0.5em"/><mo>⇒</mo><mspace width="0.5em"/><mi>Φ</mi><mrow><mo>(</mo><mfrac><mi>m</mi><mi>σ</mi></mfrac><mo>)</mo></mrow><mo>=</mo><mfrac><mn>3</mn><mn>4</mn></mfrac><mspace width="0.5em"/><mo>⇒</mo><mspace width="0.5em"/><mi>m</mi><mo>=</mo><mn>0.6745</mn><mspace width="0.15em"/><mi>σ</mi></mrow></math></div>
@@ -122,7 +123,7 @@
 </ol>
 
 <h3>Why the median and not the usual standard deviation</h3>
-<p>Five HH values, four from smooth blocks and one from a block that straddles a corner: −3.1, 0.4, 2.2, −0.9 and 14.0. Sorted by size they are 0.4, 0.9, 2.2, 3.1, 14.0, so the median is 2.2 and the median rule gives 2.2 ÷ 0.6745 = 3.26. The root mean square is √((9.61 + 0.16 + 4.84 + 0.81 + 196) ÷ 5) = √42.28 = 6.50. One corner block doubled the root mean square. The median did not move, and would not have moved if that block had been 140 instead of 14.</p>
+<p>Five HH values, four from smooth blocks and one from a block that straddles a corner: −3.1, 0.4, 2.2, −0.9 and 14.0. Sorted by size they are 0.4, 0.9, 2.2, 3.1, 14.0, so the median is 2.2 and the median rule gives 2.2 ÷ 0.6745 = 3.26. The root mean square is √((9.61 + 0.16 + 4.84 + 0.81 + 196) ÷ 5) = √42.28 = 6.50. Without the corner block the root mean square of the other four is 1.96, so one block more than tripled it. Make that block 140 instead of 14 and the root mean square becomes 62.6, while the median rule still reads 3.26: only the position of a value in the sorted list matters, not its size. With just five values the median rule is not exact either, since the four smooth blocks alone give 2.30. With thousands of blocks, a few outliers shift the middle of the list by a negligible amount.</p>
 
 <h3>How exact it is</h3>
 <p>From <var>n</var> pure-noise values, the median rule's own scatter is</p>
@@ -130,7 +131,7 @@
 <li><div class="m"><math display="block"><mrow><mi>SD</mi><mrow><mo>(</mo><mi>median</mi><mo>)</mo></mrow><mo>≈</mo><mfrac><mn>1</mn><mrow><mn>2</mn><msqrt><mi>n</mi></msqrt><mspace width="0.15em"/><mi>f</mi><mrow><mo>(</mo><mi>m</mi><mo>)</mo></mrow></mrow></mfrac></mrow></math></div>
 <p>A standard result for the median of a large sample. <var>f</var>(<var>m</var>) is how densely the values crowd around the median: the more crowded, the less the median wobbles.</p></li>
 <li><div class="m"><math display="block"><mrow><mi>f</mi><mrow><mo>(</mo><mi>m</mi><mo>)</mo></mrow><mo>=</mo><mfrac><mrow><mn>2</mn><mspace width="0.15em"/><mi>φ</mi><mrow><mo>(</mo><mn>0.6745</mn><mo>)</mo></mrow></mrow><mi>σ</mi></mfrac><mo>=</mo><mfrac><mrow><mn>2</mn><mo>×</mo><mn>0.3178</mn></mrow><mi>σ</mi></mfrac><mo>=</mo><mfrac><mn>0.6356</mn><mi>σ</mi></mfrac></mrow></math></div>
-<p><var>φ</var> is the height of the standard bell curve. The factor 2 is there because |<var>Z</var>| folds the left half of the bell onto the right.</p></li>
+<p><var>φ</var> is the height of the standard bell curve. The factor 2 is there because |<var>Z</var>| folds the left half of the bell onto the right. A bell <var>σ</var> times wider is <var>σ</var> times lower, hence the division by <var>σ</var>.</p></li>
 <li class="result"><div class="m"><math display="block"><mrow><mi>SD</mi><mrow><mo>(</mo><mover><mi>σ</mi><mo>^</mo></mover><mo>)</mo></mrow><mo>≈</mo><mfrac><mi>σ</mi><mrow><mn>2</mn><mo>×</mo><mn>0.6356</mn><mo>×</mo><mn>0.6745</mn><msqrt><mi>n</mi></msqrt></mrow></mfrac><mo>=</mo><mfrac><mrow><mn>1.17</mn><mspace width="0.15em"/><mi>σ</mi></mrow><msqrt><mi>n</mi></msqrt></mfrac></mrow></math></div>
 <p>Divide step 1 by 0.6745, as the rule does. A one-megapixel image has 250,000 blocks, so the scatter is 1.17 ÷ 500 = 0.23% of <var>σ</var>.</p></li>
 </ol>
@@ -138,7 +139,7 @@
 
 <figure class="demo" data-demo="mad">
   <div class="demo-body"></div>
-  <figcaption><b>What to look for.</b> On the smooth ramp the blue bars follow the orange curve and the estimate matches the truth. Switch to shapes: a few blocks land far to the right, the root mean square jumps and the median rule holds. Switch to the weave: every block carries pattern, the bars no longer follow the curve, and the rule reads about twice the truth. Random grain defeats it as well.</figcaption>
+  <figcaption><b>What to look for.</b> On the smooth ramp the blue bars follow the orange curve and the estimate matches the truth. Switch to shapes: a few blocks are far larger than the rest and are stacked in the last bar, the root mean square jumps and the median rule holds. Switch to the weave: every block carries pattern, the bars no longer follow the curve, and the rule reads about twice the truth. Random grain defeats it as well.</figcaption>
 </figure>
 
 <h3>What it assumes, and how it fails</h3>
@@ -147,10 +148,10 @@
 <tr><td>The scene cancels in most blocks.</td><td>Fine texture everywhere: grass, fabric, hair, film grain kept on purpose.</td><td>Too high. Section 3 is the cure for regular texture.</td></tr>
 <tr><td>Noise in neighbouring pixels is independent ("white").</td><td>The image was denoised, resized, demosaiced or compressed. Neighbours then share noise.</td><td>Too low, because HH sees only the finest scale. Section 8 has a check for this.</td></tr>
 <tr><td>The noise has one <var>σ</var> everywhere.</td><td>Photon noise, or noise that varies across the frame.</td><td>A blend that describes no part of the image. Sections 4 and 8.</td></tr>
-<tr><td>Values are not cut off.</td><td>Pixels pinned at 0 or 255 lose half their noise.</td><td>Too low. The analyzer masks blocks near the limits.</td></tr>
+<tr><td>Values are not cut off.</td><td>Pixels pinned at 0 or 255 lose half their noise.</td><td>Too low. The analyzer will mask blocks near the limits. The figures on this page never clip, so they do not.</td></tr>
 <tr><td>Values are finer than the noise.</td><td>8-bit files with <var>σ</var> below about 1: HH can only take multiples of ½.</td><td>Coarse. Rounding alone adds a spread of 1 ÷ √12 = 0.29.</td></tr>
 </table>
-<p class="src">A cross-check that costs almost nothing is Immerkær's mask (1996): filter with the 3 by 3 grid [1 −2 1; −2 4 −2; 1 −2 1], whose squared weights sum to 36, and average the absolute result. By the rule of section 1 the filtered noise has spread 6<var>σ</var>, and a Gaussian of spread <var>s</var> has mean absolute value <var>s</var>√(2/π), so <var>σ</var> ≈ √(π/2) × mean ÷ 6. It uses a mean, so edges pull it upward. When it disagrees with the median rule, the scene is interfering.</p>
+<p class="src">A cross-check that costs almost nothing is Immerkær's mask (1996): filter with the 3 by 3 grid of weights <math><mrow><mo>[</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mo>−</mo><mn>2</mn></mtd><mtd><mn>1</mn></mtd></mtr><mtr><mtd><mo>−</mo><mn>2</mn></mtd><mtd><mn>4</mn></mtd><mtd><mo>−</mo><mn>2</mn></mtd></mtr><mtr><mtd><mn>1</mn></mtd><mtd><mo>−</mo><mn>2</mn></mtd><mtd><mn>1</mn></mtd></mtr></mtable><mo>]</mo></mrow></math>, whose squared weights sum to 36, and average the absolute result. By the rule of section 1 the filtered noise has spread 6<var>σ</var>, and a Gaussian of spread <var>s</var> has mean absolute value <var>s</var>√(2/π), so <var>σ</var> ≈ √(π/2) × mean ÷ 6. It uses a mean, so edges pull it upward. When it disagrees with the median rule, the scene is interfering.</p>
 </section>
 
 <!-- ================================================================ -->
@@ -177,21 +178,21 @@
 <p>We never have the true covariance, only the one computed from the patches we have. Its small eigenvalues scatter a few percent around <math><msup><mi>σ</mi><mn>2</mn></msup></math>, so the single smallest one sits below it and reads low. Chen, Zhu and Heng's rule finds the whole flat tail instead:</p>
 <ol class="plain">
   <li>Sort the 25 eigenvalues, largest first.</li>
-  <li>Take the mean of all of them. If as many lie above the mean as below it, the set is balanced: stop, and report the mean as <math><msup><mover><mi>σ</mi><mo>^</mo></mover><mn>2</mn></msup></math>.</li>
+  <li>Take the mean of all of them. If as many lie above the mean as below it, which needs an even count, the set is balanced: stop, and report the mean as <math><msup><mover><mi>σ</mi><mo>^</mo></mover><mn>2</mn></msup></math>.</li>
   <li>Otherwise the large scene eigenvalues are dragging the mean up. Drop the largest one and repeat step 2 on the rest.</li>
 </ol>
-<p>A set of pure-noise eigenvalues is symmetric about its centre, so its mean equals its median. Scene eigenvalues are all on the high side and break that symmetry until they are removed.</p>
+<p>A set of pure-noise eigenvalues is roughly symmetric about its centre, so its mean is close to its median. Scene eigenvalues are all on the high side and break that symmetry until they are removed.</p>
 
 <figure class="demo" data-demo="pca">
   <div class="demo-body"></div>
-  <figcaption><b>What to look for.</b> On the weave, six orange dots stay high: the three stripe patterns in that scene each occupy two directions. The other nineteen drop onto the dashed line, and the eigenvalue rule reads the truth where the median rule reads double. Random grain is the bad case: its blue dots never fall to zero, the orange tail sits above the line, and the reading is high. From one image, random fine texture cannot be told from noise.</figcaption>
+  <figcaption><b>What to look for.</b> On the weave, six orange dots stay high: the three stripe patterns in that scene each occupy two directions. The other nineteen drop onto the dashed line, and the eigenvalue rule reads the truth where the median rule reads double. The readout says the rule kept 18 of the 19: a set counts as balanced only when as many values lie above its mean as below, which needs an even count. Random grain is the hard case: its blue dots never fall to zero. At <var>σ</var> = 10 the smallest of them are far below the noise and the reading is only about 4% high. Lower <var>σ</var> to 4 and the tail of the scene lifts the orange dots off the line: the reading is about 22% high. From one image, random fine texture cannot be told from noise.</figcaption>
 </figure>
 
 <h3>What it assumes, and how it fails</h3>
 <table>
 <tr><th>It assumes</th><th>False when</th><th>Then the reading is</th></tr>
 <tr><td>The clean scene leaves most patch directions empty.</td><td>Random fine texture such as sand, foliage at a distance, or grain in the original.</td><td>Too high. No single-image method escapes this.</td></tr>
-<tr><td>Noise is white.</td><td>Processed images. The noise eigenvalues are then unequal.</td><td>Too low: the rule finds the weakest noise direction.</td></tr>
+<tr><td>Noise is white.</td><td>Processed images. The noise eigenvalues are then unequal.</td><td>Too low: the rule averages the weak tail of the noise eigenvalues.</td></tr>
 <tr><td>One <var>σ</var> for the whole image.</td><td>Photon noise or uneven noise.</td><td>A blend. Stabilize first (section 4) or work per region.</td></tr>
 <tr><td>Many more patches than 25.</td><td>Small crops. Below a few thousand patches the eigenvalues scatter widely.</td><td>Unstable. This is why local maps (section 8) use the median rule.</td></tr>
 </table>
@@ -212,33 +213,33 @@
 <li><div class="m"><math display="block"><mrow><mi>Var</mi><mrow><mo>[</mo><mi>y</mi><mo>]</mo></mrow><mo>=</mo><msup><mi>g</mi><mn>2</mn></msup><mo>·</mo><mi>Var</mi><mrow><mo>[</mo><mi>P</mi><mo>]</mo></mrow><mo>+</mo><mi>b</mi><mo>=</mo><msup><mi>g</mi><mn>2</mn></msup><mo>·</mo><mfrac><mi>x</mi><mi>g</mi></mfrac><mo>+</mo><mi>b</mi><mo>=</mo><mi>g</mi><mi>x</mi><mo>+</mo><mi>b</mi></mrow></math></div>
 <p>Scaling by <var>g</var> scales variance by <math><msup><mi>g</mi><mn>2</mn></msup></math>. A Poisson count's variance equals its mean, <var>x</var> ÷ <var>g</var>. Independent variances add.</p></li>
 <li class="result"><div class="m"><math display="block"><mrow><msup><mi>σ</mi><mn>2</mn></msup><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow><mo>=</mo><mi>a</mi><mi>x</mi><mo>+</mo><mi>b</mi></mrow></math></div>
-<p>A straight line. Its slope <var>a</var> is the gain and measures the photon part. Its intercept <var>b</var> is the read noise. This is the model of Foi and co-authors (2008), and the photon transfer curve of sensor engineering.</p></li>
+<p>A straight line. Its slope <var>a</var> is the gain <var>g</var> of step 1, renamed because <var>a</var> and <var>b</var> are the usual names for the slope and intercept of a line. It measures the photon part. Its intercept <var>b</var> is the read noise. This is the model of Foi and co-authors (2008), and the photon transfer curve of sensor engineering.</p></li>
 </ol>
 
 <h3>Measuring the line from one image</h3>
-<p>Section 2 already gives the tool. Each 2 by 2 block yields an HH value and also a mean brightness (<var>a</var> + <var>b</var> + <var>c</var> + <var>d</var>) ÷ 4. If the four pixels have different noise variances, the rule of section 1 says HH has their average, since each weight squares to ¼. So:</p>
+<p>Section 2 already gives the tool. Each 2 by 2 block yields an HH value and also a mean brightness, the average of its four pixels. If the four pixels have different noise variances, the rule of section 1 says HH has their average, since each weight squares to ¼. So:</p>
 <ol class="plain">
   <li>Sort the blocks into bins by mean brightness.</li>
   <li>Apply the median rule inside each bin. That gives one <math><mover><mi>σ</mi><mo>^</mo></mover></math> per brightness.</li>
-  <li>Square each one and fit a straight line through the points, trusting each bin according to how many blocks it holds.</li>
+  <li>Square each one and fit a straight line through the points. Each bin is weighted by its block count divided by the square of its variance, because the estimate of a variance scatters in proportion to the variance itself and shrinks with the root of the count.</li>
 </ol>
-<p>A bin of <var>n</var> blocks knows its <math><mover><mi>σ</mi><mo>^</mo></mover></math> to 1.17 ÷ √<var>n</var>, hence its variance to twice that. In the figure below each bin holds about 1,150 blocks, so each dot is good to 7%, and at the starting settings the fitted slope scatters by about 4% from one noise draw to the next.</p>
+<p>A bin of <var>n</var> blocks knows its <math><mover><mi>σ</mi><mo>^</mo></mover></math> to 1.17 ÷ √<var>n</var>, hence its variance to twice that. In the figure below a full bin holds about 1,150 blocks, so its dot scatters by 7%, and about one dot in twenty lands more than 14% off. The two end bins hold far fewer blocks, scatter more, and count for less in the fit. At the starting settings the fitted slope scatters by about 4% from one noise draw to the next.</p>
 
 <h3>Two transforms worth knowing</h3>
 <p>If a smooth curve <var>f</var> is applied to the pixel values, small fluctuations are stretched by the slope of the curve at that brightness:</p>
 <div class="eq"><math display="block"><mrow><mi>Var</mi><mrow><mo>[</mo><mi>f</mi><mrow><mo>(</mo><mi>y</mi><mo>)</mo></mrow><mo>]</mo></mrow><mo>≈</mo><msup><mi>f</mi><mo>′</mo></msup><msup><mrow><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow></mrow><mn>2</mn></msup><mo>·</mo><mi>Var</mi><mrow><mo>[</mo><mi>y</mi><mo>]</mo></mrow></mrow></math></div>
-<p>This matters twice. First, almost every image that is not a raw file has had a tone curve applied, which is steep in the shadows and shallow in the highlights. The straight line is bent into a hump and the slope no longer means gain. Second, we can choose <var>f</var> on purpose to cancel the brightness dependence:</p>
+<p>This matters twice. First, almost every image that is not a raw file has had a tone curve applied, which is steep in the shadows and shallow in the highlights. The straight line is bent and the slope no longer means gain. A pure gamma curve turns it into a falling curve, with the most noise in the shadows. Curves with a straight toe near black, such as sRGB, give a hump. Second, we can choose <var>f</var> on purpose to cancel the brightness dependence:</p>
 <ol class="steps">
 <li><div class="m"><math display="block"><mrow><msup><mi>f</mi><mo>′</mo></msup><msup><mrow><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow></mrow><mn>2</mn></msup><mrow><mo>(</mo><mi>a</mi><mi>x</mi><mo>+</mo><mi>b</mi><mo>)</mo></mrow><mo>=</mo><mn>1</mn><mspace width="0.5em"/><mo>⇒</mo><mspace width="0.5em"/><msup><mi>f</mi><mo>′</mo></msup><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow><mo>=</mo><mfrac><mn>1</mn><msqrt><mrow><mi>a</mi><mi>x</mi><mo>+</mo><mi>b</mi></mrow></msqrt></mfrac></mrow></math></div>
 <p>Ask for variance 1 at every brightness and solve for the slope the curve needs.</p></li>
 <li class="result"><div class="m"><math display="block"><mrow><mi>f</mi><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow><mo>=</mo><mfrac><mn>2</mn><mi>a</mi></mfrac><msqrt><mrow><mi>a</mi><mi>x</mi><mo>+</mo><mi>b</mi></mrow></msqrt></mrow></math></div>
-<p>The curve with that slope. Check by differentiating: (2 ÷ <var>a</var>) × <var>a</var> ÷ (2√(<var>ax</var> + <var>b</var>)) = 1 ÷ √(<var>ax</var> + <var>b</var>). For pure photon counts it is 2√<var>x</var>, which Anscombe (1948) refined to 2√(<var>x</var> + 3/8).</p></li>
+<p>The curve with that slope. Check by differentiating: <span class="nw">(2 ÷ <var>a</var>) × <var>a</var> ÷ (2√(<var>ax</var> + <var>b</var>))</span> = <span class="nw">1 ÷ √(<var>ax</var> + <var>b</var>)</span>. For pure photon counts (<var>a</var> = 1, <var>b</var> = 0) it is 2√<var>x</var>, which Anscombe (1948) refined to 2√(<var>x</var> + 3/8).</p></li>
 </ol>
 <p>After this transform the noise is close to Gaussian with <var>σ</var> = 1 everywhere, and sections 2 and 3 apply as written.</p>
 
 <figure class="demo" data-demo="pg">
   <div class="demo-body"></div>
-  <figcaption><b>What to look for.</b> With linear values the dots lie on a straight line and the orange fit lands on the dashed planted line. Set the gain to 0 and the line goes flat: Gaussian noise only. Switch the data to the tone curve and the dots bend into a hump that follows the dashed prediction, not a line. Switch to the stabilizing transform and the dots sit at 1.</figcaption>
+  <figcaption><b>What to look for.</b> With linear values the dots lie on a straight line and the orange fit lands on the dashed planted line. Set the gain to 0 and the line goes flat: Gaussian noise only. Switch the data to the tone curve and the dots fall from left to right along the dashed prediction: more noise in the shadows than in the highlights, the reverse of what the sensor did. Switch to the stabilizing transform and the dots sit at 1.</figcaption>
 </figure>
 
 <h3>What it assumes, and how it fails</h3>
@@ -246,7 +247,7 @@
 <tr><th>It assumes</th><th>False when</th><th>Then</th></tr>
 <tr><td>Pixel values are proportional to light.</td><td>Any tone-curved image: JPEG, PNG screenshots, most renders.</td><td>No straight line. The analyzer then reports the measured curve as it is and makes no claim about gain.</td></tr>
 <tr><td>Each brightness appears in enough blocks.</td><td>A scene with only two tones, or a tiny crop.</td><td>Few dots, wide scatter. Slope and intercept trade off against each other.</td></tr>
-<tr><td>Values are not cut off.</td><td>Near 0 and near the maximum, clipping removes part of the noise.</td><td>The curve dips at both ends. Bins near the limits are left out of the fit.</td></tr>
+<tr><td>Values are not cut off.</td><td>Near 0 and near the maximum, clipping removes part of the noise.</td><td>The curve dips at both ends. The analyzer will leave bins near the limits out of the fit.</td></tr>
 <tr><td>The scene cancels in HH, bin by bin.</td><td>Texture that exists only at some brightness, such as a bright patterned shirt.</td><td>A bump in the curve at that brightness.</td></tr>
 </table>
 </section>
@@ -255,7 +256,7 @@
 <section id="impulse">
 <h2>5. Impulses</h2>
 <p class="question">Are a few pixels simply wrong?</p>
-<p>Impulse noise replaces a pixel outright. With probability <var>p</var> a pixel becomes some unrelated value, classically pure white ("salt") or pure black ("pepper"). Otherwise it is left exactly as it was. Averages are the wrong tool here: 1% of pixels carry all of the damage. We want a test that is applied to each pixel and asks whether it fits among its neighbours.</p>
+<p>Impulse noise replaces a pixel outright. With probability <var>q</var> a pixel becomes some unrelated value, classically pure white ("salt") or pure black ("pepper"). Otherwise it is left exactly as it was. Averages are the wrong tool here: 1% of pixels carry all of the damage. We want a test that is applied to each pixel and asks whether it fits among its neighbours.</p>
 
 <h3>Step by step</h3>
 <ol class="steps">
@@ -264,43 +265,45 @@
 <li><div class="m"><math display="block"><mrow><mi>Var</mi><mrow><mo>[</mo><mi>r</mi><mo>]</mo></mrow><mo>=</mo><msup><mi>σ</mi><mn>2</mn></msup><mo>+</mo><mn>0.166</mn><mspace width="0.15em"/><msup><mi>σ</mi><mn>2</mn></msup><mo>−</mo><mn>2</mn><mo>·</mo><mfrac><msup><mi>σ</mi><mn>2</mn></msup><mn>9</mn></mfrac><mo>=</mo><mn>0.944</mn><mspace width="0.15em"/><msup><mi>σ</mi><mn>2</mn></msup><mspace width="0.5em"/><mo>⇒</mo><mspace width="0.5em"/><mi>SD</mi><mrow><mo>[</mo><mi>r</mi><mo>]</mo></mrow><mo>=</mo><mn>0.97</mn><mspace width="0.15em"/><mi>σ</mi></mrow></math></div>
 <p>In a flat area with Gaussian noise. A difference has variance Var[<var>y</var>] + Var[median] − 2 Cov[<var>y</var>, median]. The pixel gives <math><msup><mi>σ</mi><mn>2</mn></msup></math>. The median of nine normal values gives 0.166<math><msup><mi>σ</mi><mn>2</mn></msup></math>, from tables (simulated here: 0.166). The covariance is <math><msup><mi>σ</mi><mn>2</mn></msup></math> ÷ 9, explained below.</p></li>
 <li><div class="m"><math display="block"><mrow><mtext>flag&#160;</mtext><mi>p</mi><mtext>&#160;when&#160;</mtext><mo lspace="0" rspace="0" stretchy="false">|</mo><mi>r</mi><mrow><mo>(</mo><mi>p</mi><mo>)</mo></mrow><mo lspace="0" rspace="0" stretchy="false">|</mo><mo>&gt;</mo><mi>k</mi><mo>×</mo><mn>0.97</mn><mspace width="0.15em"/><mover><mi>σ</mi><mo>^</mo></mover></mrow></math></div>
-<p>The test. <var>k</var> is how many spreads away counts as impossible. <math><mover><mi>σ</mi><mo>^</mo></mover></math> comes from the median rule.</p></li>
-<li class="result"><div class="m"><math display="block"><mrow><mi>P</mi><mrow><mo>(</mo><mtext>false flag</mtext><mo>)</mo></mrow><mo>=</mo><mn>2</mn><mo>(</mo><mn>1</mn><mo>−</mo><mi>Φ</mi><mrow><mo>(</mo><mi>k</mi><mo>)</mo></mrow><mo>)</mo><mo>=</mo><mn>5.7</mn><mo>×</mo><msup><mn>10</mn><mrow><mo>−</mo><mn>7</mn></mrow></msup><mtext>&#160;at&#160;</mtext><mi>k</mi><mo>=</mo><mn>5</mn></mrow></math></div>
-<p>The chance that honest noise lands beyond <var>k</var> spreads on either side. At <var>k</var> = 5 that is fewer than one false flag per million flat pixels. The threshold is chosen from the false alarms we will tolerate, not by taste.</p></li>
+<p>The test. <var>k</var> is how many spreads away counts as impossible. <math><mover><mi>σ</mi><mo>^</mo></mover></math> comes from the median rule. The code never lets it fall below 0.5, so that a noise-free image does not flag every rounding step.</p></li>
+<li><div class="m"><math display="block"><mrow><mi>r</mi><mo>=</mo><mi>y</mi><mo>−</mo><msub><mi>m</mi><mn>8</mn></msub><mo>,</mo><mspace width="0.6em"/><mi>E</mi><mrow><mo>[</mo><msub><mi>m</mi><mn>8</mn></msub><mo>]</mo></mrow><mo>=</mo><mn>0.1525</mn><mspace width="0.15em"/><mi>σ</mi><mo>,</mo><mspace width="0.6em"/><mi>Var</mi><mrow><mo>[</mo><msub><mi>m</mi><mn>8</mn></msub><mo>]</mo></mrow><mo>=</mo><mn>0.187</mn><mspace width="0.15em"/><msup><mi>σ</mi><mn>2</mn></msup></mrow></math></div>
+<p>How often does honest noise pass the test? The residual is not Gaussian, so the spread from step 2 cannot simply be put into the bell curve. One time in nine the pixel is itself the median and <var>r</var> is exactly 0. A flag needs the opposite case: the pixel is the largest of the nine. The median of the nine is then the fifth smallest of the other eight, written <math><msub><mi>m</mi><mn>8</mn></msub></math> here, and it does not depend on the pixel. Tables for normal samples give its mean and variance.</p></li>
+<li class="result"><div class="m"><math display="block"><mrow><mi>P</mi><mrow><mo>(</mo><mtext>false flag</mtext><mo>)</mo></mrow><mo>≈</mo><mn>2</mn><mrow><mo>(</mo><mn>1</mn><mo>−</mo><mi>Φ</mi><mrow><mo>(</mo><mfrac><mrow><mn>0.97</mn><mi>k</mi><mo>+</mo><mn>0.15</mn></mrow><mn>1.09</mn></mfrac><mo>)</mo></mrow><mo>)</mo></mrow><mo>=</mo><mn>4.3</mn><mo>×</mo><msup><mn>10</mn><mrow><mo>−</mo><mn>6</mn></mrow></msup><mtext>&#160;at&#160;</mtext><mi>k</mi><mo>=</mo><mn>5</mn></mrow></math></div>
+<p>In that tail <var>r</var> is the pixel minus an independent value, so it is close to Gaussian with mean −0.1525<var>σ</var> and variance 1 + 0.187 = 1.187, a spread of 1.09<var>σ</var>. The threshold 0.97<var>kσ</var> lies (0.97<var>k</var> + 0.15) ÷ 1.09 spreads above that mean. The factor 2 covers the mirror case, the smallest pixel of the nine. At <var>k</var> = 5 this is about 4 false flags per million flat pixels, and a simulation of 40 million windows gave 4.2. Treating <var>r</var> as a plain Gaussian would have promised 0.6. The threshold is chosen from the false alarms we will tolerate, not by taste.</p></li>
 </ol>
 
-<p>The covariance in step 2 comes from symmetry. Each of the nine pixels in the window has the same covariance with the median, so each has one ninth of the covariance between the median and their sum. For Gaussian values the sample mean, and how far the median sits from that mean, are independent. So the median shares with the mean exactly the mean's own variance, <math><msup><mi>σ</mi><mn>2</mn></msup></math> ÷ 9. The sum is nine times the mean, which makes its covariance with the median <math><msup><mi>σ</mi><mn>2</mn></msup></math>, and one ninth of that is <math><msup><mi>σ</mi><mn>2</mn></msup></math> ÷ 9. A simulation of 600,000 windows gave a variance of 0.941<math><msup><mi>σ</mi><mn>2</mn></msup></math> against the 0.944 derived here.</p>
+<p>The covariance in step 2 comes from symmetry. Each of the nine pixels in the window has the same covariance with the median, so each has one ninth of the covariance between the median and their sum. For Gaussian values the sample mean, and how far the median sits from that mean, are independent. So the median shares with the mean exactly the mean's own variance, <math><msup><mi>σ</mi><mn>2</mn></msup></math> ÷ 9. The sum is nine times the mean, which makes its covariance with the median <math><msup><mi>σ</mi><mn>2</mn></msup></math>, and one ninth of that is <math><msup><mi>σ</mi><mn>2</mn></msup></math> ÷ 9. A simulation of 600,000 windows gave a variance of <span class="nw">0.941<math><msup><mi>σ</mi><mn>2</mn></msup></math></span> against the 0.944 derived here.</p>
 
 <h3>Why the noise estimate survives the impulses</h3>
-<p>The test needs <math><mover><mi>σ</mi><mo>^</mo></mover></math>, and the image is contaminated. The median rule copes. Each pixel belongs to one 2 by 2 block, so with 1% of pixels replaced, 1 − 0.99⁴ = 3.9% of blocks contain an impulse and give a huge |HH|. Those sit at the top of the sorted list. The median of all blocks is then the value 0.5 ÷ 0.961 = 52.0% of the way through the clean ones, where it used to be 50%. For a Gaussian that moves the reading up by 4.8%. A sum of squares would have been ruined.</p>
+<p>The test needs <math><mover><mi>σ</mi><mo>^</mo></mover></math>, and the image is contaminated. The median rule copes. Each pixel belongs to one 2 by 2 block, so with 1% of pixels replaced, 1 − 0.99⁴ = 3.9% of blocks contain an impulse and give a huge |HH|. Those sit at the top of the sorted list. The median of all blocks is then the value 0.5 ÷ 0.9606 = 52.05% of the way through the clean ones, where it used to be 50%. For a Gaussian, 52.05% of the |<var>Z</var>| values lie below 0.707<var>σ</var>, and 0.707 ÷ 0.6745 = 1.048, so the reading moves up by 4.8%. A sum of squares would have been ruined.</p>
 
 <figure class="demo" data-demo="impulse">
   <div class="demo-body"></div>
-  <figcaption><b>What to look for.</b> In the histogram, honest pixels form the hump on the left and die out well before the threshold. Replaced pixels pile up at the far right. A gap between the two is what a clean detection looks like. The few false flags that remain sit on sharp corners of the scene. Raise the background noise and the gap narrows; raise the density past a few percent and impulses start to sit beside each other, which spoils the median of the neighbours.</figcaption>
+  <figcaption><b>What to look for.</b> Small red rings mark replaced pixels that were caught. Larger blue rings mark false flags. In the histogram, honest pixels form the hump on the left and die out well before the threshold. Replaced pixels pile up at the far right. A gap between the two is what a clean detection looks like. The few false flags that remain sit on sharp corners of the scene. Raise the background noise and the gap narrows. Raise the density to 8% or more and two things go wrong. The noise estimate inflates, by 1.75 times at 10%, which raises the bar. And pixels on slanted edges lose their one-vote majority and are flagged.</figcaption>
 </figure>
 
 <h3>What it assumes, and how it fails</h3>
 <table>
 <tr><th>It assumes</th><th>False when</th><th>Then</th></tr>
 <tr><td>A real pixel has at least four similar neighbours.</td><td>Sharp corners, one-pixel lines, stars, glints, small text.</td><td>Real detail is flagged. One image cannot tell a star from a hot pixel. Requiring the value to be exactly 0 or the maximum removes most of these.</td></tr>
-<tr><td>Impulses are isolated.</td><td>Density above a few percent, or impulses smeared into blobs by resizing or demosaicing.</td><td>Several values in the window are bad, the median is spoiled, and impulses are missed.</td></tr>
+<tr><td>Impulses are rare and one pixel wide.</td><td>Density near 10% and above, or impulses smeared into blobs by resizing or demosaicing.</td><td>The noise estimate inflates and raises the bar, edge pixels are flagged, and blobs are missed because the pixels of a blob agree with each other. A lone impulse is missed only when four of its eight neighbours are bad in the same direction, which is rare below 20%.</td></tr>
 <tr><td>An impulse differs from its surroundings.</td><td>Salt on an already white area.</td><td>Missed, harmlessly: nothing changed.</td></tr>
 </table>
-<p class="src">Garnett and co-authors (2005) use a close relative: add up the four smallest absolute differences between a pixel and its eight neighbours. On a straight edge a pixel still has five neighbours on its own side, so the sum stays small. The figure uses the median form because its false-alarm rate has the closed form above. An earlier draft of this page compared the pixel with the median of its eight neighbours only. With an even count the median is a midpoint, and every pixel on a slanted edge with four neighbours on each side was flagged: 255 false flags in the figure's starting image. Including the pixel itself breaks the tie.</p>
+<p class="src">Garnett and co-authors (2005) use a close relative: add up the four smallest absolute differences between a pixel and its eight neighbours. On a straight edge a pixel still has five neighbours on its own side, so the sum stays small. The figure uses the median form because its false-alarm rate can be worked out as above. Leaving the pixel out of its own window would be a mistake. With eight values the median is a midpoint, and every pixel on a slanted edge with four neighbours on each side would be flagged.</p>
 </section>
 
 <!-- ================================================================ -->
 <section id="fft">
 <h2>6. Periodic patterns: the Fourier transform</h2>
 <p class="question">Is there a regular stripe or ripple laid over the image, even one too faint to see?</p>
-<p>The Fourier transform rewrites an image as a sum of waves. For an image <var>M</var> pixels wide and <var>N</var> tall it produces one complex number for every pair of whole numbers (<var>u</var>, <var>v</var>):</p>
+<p>The Fourier transform rewrites an image as a sum of waves. For an image <var>M</var> pixels wide and <var>N</var> tall it produces one complex number for every pair of whole numbers (<var>u</var>, <var>v</var>). The symbol <math><msup><mi>e</mi><mrow><mo>−</mo><mi>i</mi><mi>θ</mi></mrow></msup></math> in the formula carries a cosine and a sine of the angle <var>θ</var> together, as the two parts of one complex number: <math><mrow><msup><mi>e</mi><mrow><mo>−</mo><mi>i</mi><mi>θ</mi></mrow></msup><mo>=</mo><mi>cos</mi><mi>θ</mi><mo>−</mo><mi>i</mi><mspace width="0.15em"/><mi>sin</mi><mi>θ</mi></mrow></math>. It is a test wave. The formula multiplies the image by the test wave and adds everything up. If the image contains that wave, the products pile up. If it does not, they cancel.</p>
 <div class="eq"><math display="block"><mrow><mi>Y</mi><mrow><mo>(</mo><mi>u</mi><mo>,</mo><mi>v</mi><mo>)</mo></mrow><mo>=</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>,</mo><mi>l</mi></mrow></munder><mi>y</mi><mrow><mo>(</mo><mi>j</mi><mo>,</mo><mi>l</mi><mo>)</mo></mrow><mspace width="0.2em"/><msup><mi>e</mi><mrow><mo>−</mo><mn>2</mn><mi>π</mi><mi>i</mi><mrow><mo>(</mo><mi>u</mi><mi>j</mi><mo>/</mo><mi>M</mi><mo>+</mo><mi>v</mi><mi>l</mi><mo>/</mo><mi>N</mi><mo>)</mo></mrow></mrow></msup></mrow></math></div>
 <p>Here (<var>j</var>, <var>l</var>) is a pixel's column and row. The size |<var>Y</var>(<var>u</var>, <var>v</var>)|² says how much of the image is a wave with <var>u</var> cycles across the width and <var>v</var> cycles down the height. Each (<var>u</var>, <var>v</var>) is called a bin. The whole method rests on comparing what noise does to a bin with what a stripe does.</p>
 
 <h3>What noise does to a bin</h3>
 <ol class="steps">
 <li><div class="m"><math display="block"><mrow><mi>E</mi><mrow><mo>[</mo><mo lspace="0" rspace="0" stretchy="false">|</mo><mi>Y</mi><msup><mo lspace="0" rspace="0" stretchy="false">|</mo><mn>2</mn></msup><mo>]</mo></mrow><mo>=</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>,</mo><mi>l</mi></mrow></munder><munder><mo>∑</mo><mrow><msup><mi>j</mi><mo>′</mo></msup><mo>,</mo><msup><mi>l</mi><mo>′</mo></msup></mrow></munder><mi>E</mi><mrow><mo>[</mo><mi>n</mi><mrow><mo>(</mo><mi>j</mi><mo>,</mo><mi>l</mi><mo>)</mo></mrow><mspace width="0.1em"/><mi>n</mi><mrow><mo>(</mo><msup><mi>j</mi><mo>′</mo></msup><mo>,</mo><msup><mi>l</mi><mo>′</mo></msup><mo>)</mo></mrow><mo>]</mo></mrow><mspace width="0.2em"/><msup><mi>e</mi><mrow><mo>−</mo><mi>i</mi><mi>θ</mi></mrow></msup><msup><mi>e</mi><mrow><mo>+</mo><mi>i</mi><msup><mi>θ</mi><mo>′</mo></msup></mrow></msup></mrow></math></div>
-<p>Feed pure noise in. |<var>Y</var>|² is <var>Y</var> times its complex conjugate, which is a double sum over pairs of pixels. <var>θ</var> stands for the angle in the exponent.</p></li>
+<p>Feed pure noise in. The squared size of a complex number is the number times its mirror image, the same number with the sign of <var>i</var> flipped. <var>Y</var> is a sum over pixels, so that product is a sum over every pair of pixels. <var>θ</var> and <var>θ</var>′ are the angles in the exponent for the two pixels of a pair.</p></li>
 <li><div class="m"><math display="block"><mrow><mi>E</mi><mrow><mo>[</mo><mi>n</mi><mrow><mo>(</mo><mi>j</mi><mo>,</mo><mi>l</mi><mo>)</mo></mrow><mspace width="0.1em"/><mi>n</mi><mrow><mo>(</mo><msup><mi>j</mi><mo>′</mo></msup><mo>,</mo><msup><mi>l</mi><mo>′</mo></msup><mo>)</mo></mrow><mo>]</mo></mrow><mo>=</mo><mrow><mo>{</mo><mtable><mtr><mtd><msup><mi>σ</mi><mn>2</mn></msup></mtd><mtd><mtext>same pixel</mtext></mtd></mtr><mtr><mtd><mn>0</mn></mtd><mtd><mtext>different pixels</mtext></mtd></mtr></mtable></mrow></mrow></math></div>
 <p>White noise: different pixels are independent with mean zero, so their product averages to zero.</p></li>
 <li><div class="m"><math display="block"><mrow><mi>E</mi><mrow><mo>[</mo><mo lspace="0" rspace="0" stretchy="false">|</mo><mi>Y</mi><mrow><mo>(</mo><mi>u</mi><mo>,</mo><mi>v</mi><mo>)</mo></mrow><msup><mo lspace="0" rspace="0" stretchy="false">|</mo><mn>2</mn></msup><mo>]</mo></mrow><mo>=</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>,</mo><mi>l</mi></mrow></munder><msup><mi>σ</mi><mn>2</mn></msup><mo>·</mo><mn>1</mn><mo>=</mo><mi>M</mi><mi>N</mi><msup><mi>σ</mi><mn>2</mn></msup></mrow></math></div>
@@ -314,14 +317,14 @@
 <li><div class="m"><math display="block"><mrow><mi>A</mi><mi>cos</mi><mi>θ</mi><mo>=</mo><mfrac><mi>A</mi><mn>2</mn></mfrac><msup><mi>e</mi><mrow><mi>i</mi><mi>θ</mi></mrow></msup><mo>+</mo><mfrac><mi>A</mi><mn>2</mn></mfrac><msup><mi>e</mi><mrow><mo>−</mo><mi>i</mi><mi>θ</mi></mrow></msup></mrow></math></div>
 <p>A stripe of amplitude <var>A</var> with <math><msub><mi>u</mi><mn>0</mn></msub></math> cycles across and <math><msub><mi>v</mi><mn>0</mn></msub></math> down is a cosine, and a cosine is two complex waves of half the amplitude.</p></li>
 <li><div class="m"><math display="block"><mrow><mo lspace="0" rspace="0" stretchy="false">|</mo><mi>Y</mi><mrow><mo>(</mo><msub><mi>u</mi><mn>0</mn></msub><mo>,</mo><msub><mi>v</mi><mn>0</mn></msub><mo>)</mo></mrow><mo lspace="0" rspace="0" stretchy="false">|</mo><mo>=</mo><mfrac><mi>A</mi><mn>2</mn></mfrac><mo>·</mo><mi>M</mi><mi>N</mi></mrow></math></div>
-<p>At the matching bin, the transform's exponential cancels the wave's exactly. All <var>MN</var> pixels add in step, each contributing <var>A</var> ÷ 2. At every other bin they cancel to zero.</p></li>
+<p>At the matching bin, the transform's exponential cancels the wave's exactly. All <var>MN</var> pixels add in step, each contributing <var>A</var> ÷ 2. At every other bin except its mirror image they cancel to zero, provided the stripe makes a whole number of cycles across the image.</p></li>
 <li class="result"><div class="m"><math display="block"><mrow><mfrac><mtext>stripe power</mtext><mtext>noise power</mtext></mfrac><mo>=</mo><mfrac><mrow><msup><mi>A</mi><mn>2</mn></msup><msup><mi>M</mi><mn>2</mn></msup><msup><mi>N</mi><mn>2</mn></msup><mo>/</mo><mn>4</mn></mrow><mrow><mi>M</mi><mi>N</mi><msup><mi>σ</mi><mn>2</mn></msup></mrow></mfrac><mo>=</mo><mfrac><mrow><msup><mi>A</mi><mn>2</mn></msup><mi>M</mi><mi>N</mi></mrow><mrow><mn>4</mn><msup><mi>σ</mi><mn>2</mn></msup></mrow></mfrac></mrow></math></div>
 <p>Square step 2 and divide by the noise level. The ratio grows with the number of pixels. A stripe ten times weaker than the noise (<var>A</var> = 0.1<var>σ</var>) in a one-megapixel image scores 0.01 × 1,000,000 ÷ 4 = 2,500.</p></li>
 </ol>
 <p>That last line is the reason this method finds things the eye cannot. The noise is spread over a million bins. The stripe puts everything it has into two.</p>
 
 <h3>Setting the bar</h3>
-<p>An image has <var>MN</var> ÷ 2 independent bins (the other half are mirror images). If each exceeds <var>t</var> times its average with chance <math><msup><mi>e</mi><mrow><mo>−</mo><mi>t</mi></mrow></msup></math>, the expected number of false peaks is (<var>MN</var> ÷ 2) × <math><msup><mi>e</mi><mrow><mo>−</mo><mi>t</mi></mrow></msup></math>. Asking for 0.01 false peaks per image gives</p>
+<p>An image has <var>MN</var> ÷ 2 distinct bins (the other half are mirror images). If each exceeds <var>t</var> times its average with chance <math><msup><mi>e</mi><mrow><mo>−</mo><mi>t</mi></mrow></msup></math>, the expected number of false peaks is (<var>MN</var> ÷ 2) × <math><msup><mi>e</mi><mrow><mo>−</mo><mi>t</mi></mrow></msup></math>. Asking for 0.01 false peaks per image gives</p>
 <div class="eq"><math display="block"><mrow><mi>t</mi><mo>=</mo><mi>ln</mi><mrow><mo>(</mo><mfrac><mrow><mi>M</mi><mi>N</mi><mo>/</mo><mn>2</mn></mrow><mn>0.01</mn></mfrac><mo>)</mo></mrow><mo>=</mo><mn>15.0</mn><mtext>&#160;for 256 × 256,</mtext><mspace width="0.4em"/><mn>17.7</mn><mtext>&#160;for one megapixel</mtext></mrow></math></div>
 <p>Two practical details complete the method.</p>
 <ul>
@@ -331,7 +334,7 @@
 
 <figure class="demo" data-demo="fft">
   <div class="demo-body"></div>
-  <figcaption><b>What to look for.</b> At the starting settings the stripe is ten times weaker than the noise and cannot be seen in the image. In the spectrum it is the one ringed dot, with its mirror image opposite. Lower the amplitude until the predicted height falls under the bar and the peak is lost: that is the detection limit, and the formula predicts it. Then switch to the scene with shapes. Bins along the horizontal and vertical axes pass the bar with no stripe present. Those are the scene's own straight edges.</figcaption>
+  <figcaption><b>What to look for.</b> At the starting settings the stripe is ten times weaker than the noise and cannot be seen in the image. In the spectrum it is the one ringed dot, with its mirror image opposite. Lower the amplitude until the predicted height falls under the bar and the peak is lost: that is the detection limit, and the formula predicts it. Then set the amplitude to 0 and switch to the scene with shapes. Bins along the horizontal and vertical axes pass the bar with no stripe present. Those are the scene's own straight edges.</figcaption>
 </figure>
 
 <h3>What it assumes, and how it fails</h3>
@@ -360,10 +363,10 @@
 <li><div class="m"><math display="block"><mrow><msub><mi>B</mi><mn>7</mn></msub><mo>&gt;</mo><mtext>the other seven</mtext><mspace width="0.5em"/><mtext>with tiles starting at column 0</mtext></mrow></math></div>
 <p>Tile borders lie between columns 7 and 8, 15 and 16, and so on. Those pairs all have <var>k</var> = 7, and each carries an extra step.</p></li>
 <li class="result"><div class="m"><math display="block"><mrow><mtext>grid strength</mtext><mo>=</mo><mfrac><msub><mi>B</mi><mtext>max</mtext></msub><mrow><mi>median</mi><mtext>&#160;of the other seven</mtext></mrow></mfrac><mo>−</mo><mn>1</mn></mrow></math></div>
-<p>How far the tallest of the eight stands above the rest. The same is done for rows. If the tallest is at <var>k</var> instead of 7, then 7 − <var>k</var> columns were cut from the left after compression.</p></li>
+<p>How far the tallest of the eight stands above the rest. The same is done for rows. If the tallest is at <var>k</var> instead of 7, then 7 − <var>k</var> columns, or that many plus a multiple of 8, were cut from the left after compression.</p></li>
 </ol>
 <p>This is section 6 again in another form: a list of eight averages with one that stands out is a signal that repeats every 8 pixels. Its Fourier transform has peaks at 1/8, 2/8, 3/8 and 4/8 cycles per pixel, which is how Wang, Bovik and Evans (2000) measured blocking.</p>
-<p>One refinement was needed to make the measure honest, and the test suite keeps the evidence. A single long straight edge in the scene sits at one column, so it loads one of the eight groups and passes for a grid. A tile step is small and a real edge is large, so jumps above 30 gray levels are left out of the averages.</p>
+<p>One refinement keeps the measure honest. A single long straight edge in the scene sits at one column, so it loads one of the eight groups and passes for a grid. A tile step is small and a real edge is large, so jumps above 30 gray levels are left out of the averages.</p>
 
 <figure class="demo" data-demo="jpeg">
   <div class="demo-body"></div>
@@ -383,17 +386,17 @@
 <section id="local">
 <h2>8. Where the noise is: local maps</h2>
 <p class="question">Is the noise the same across the picture, and can the estimates above be trusted at all?</p>
-<p>The median rule needs nothing but a set of HH values, so it can be applied to any region. Slide a window across the image and apply the rule inside each position:</p>
+<p>The median rule needs nothing but a set of HH values, so it can be applied to any region. Cut the image into square windows and apply the rule inside each one:</p>
 <div class="eq"><math display="block"><mrow><msub><mover><mi>σ</mi><mo>^</mo></mover><mi>W</mi></msub><mo>=</mo><mfrac><mrow><mi>median</mi><mrow><mo>(</mo><mo lspace="0" rspace="0" stretchy="false">|</mo><mi>HH</mi><mo lspace="0" rspace="0" stretchy="false">|</mo><mtext>&#160;inside window&#160;</mtext><mi>W</mi><mo>)</mo></mrow></mrow><mn>0.6745</mn></mfrac></mrow></math></div>
 <p>Painting those values as colours gives a map. A region that was pasted in, denoised or retouched shows as a patch of a different level. Section 2 already tells us what the map can resolve. A window of side <var>w</var> pixels holds <var>n</var> = (<var>w</var> ÷ 2)² blocks, and the reading scatters by 1.17 ÷ √<var>n</var>:</p>
 <table>
 <tr><th class="num">Window</th><th class="num">Blocks <var>n</var></th><th class="num">Scatter of one reading</th><th>Smallest change it shows clearly</th></tr>
-<tr><td class="num">8 px</td><td class="num">16</td><td class="num">29%</td><td>Noise that doubles or halves</td></tr>
+<tr><td class="num">8 px</td><td class="num">16</td><td class="num">29%</td><td>About 87%: noise that nearly doubles</td></tr>
 <tr><td class="num">16 px</td><td class="num">64</td><td class="num">15%</td><td>About 45%</td></tr>
 <tr><td class="num">32 px</td><td class="num">256</td><td class="num">7.3%</td><td>About 22%</td></tr>
 <tr><td class="num">64 px</td><td class="num">1,024</td><td class="num">3.6%</td><td>About 11%</td></tr>
 </table>
-<p>"Clearly" here means three scatters, so that a single window can be told from its neighbours. Small windows locate a change precisely and measure it badly. Large windows do the reverse. There is no setting that does both, and the figure lets you feel the trade.</p>
+<p>"Clearly" here means three single-window scatters. Two windows compared with each other differ by √2 times one scatter, so such a change is about two standard deviations of their difference: visible, not certain. Averaging several windows on each side sharpens it. Small windows locate a change precisely and measure it badly. Large windows do the reverse. There is no setting that does both, and the figure lets you feel the trade.</p>
 
 <figure class="demo" data-demo="local">
   <div class="demo-body"></div>
@@ -414,7 +417,7 @@
 <li><div class="m"><math display="block"><mrow><mfrac><mrow><mn>1</mn><mo>+</mo><mn>9</mn><mo>+</mo><mn>4</mn><mo>+</mo><mn>4</mn><mo>+</mo><mn>9</mn><mo>+</mo><mn>1</mn></mrow><mn>64</mn></mfrac><mo>=</mo><mfrac><mn>7</mn><mn>16</mn></mfrac><mspace width="0.5em"/><mtext>per axis</mtext><mspace width="0.5em"/><mo>⇒</mo><mspace width="0.5em"/><mover><mi>σ</mi><mo>^</mo></mover><mo>=</mo><mfrac><mrow><mn>7</mn><mi>σ</mi></mrow><mn>16</mn></mfrac></mrow></math></div>
 <p>The variance is (7/16)² for both axes, so the spread is 7/16 of <var>σ</var>.</p></li>
 <li class="result"><div class="m"><math display="block"><mrow><mtext>ratio</mtext><mo>=</mo><mfrac><mrow><mn>1</mn><mo>/</mo><mn>8</mn></mrow><mrow><mn>7</mn><mo>/</mo><mn>16</mn></mrow></mfrac><mo>=</mo><mfrac><mn>2</mn><mn>7</mn></mfrac><mo>=</mo><mn>0.29</mn></mrow></math></div>
-<p>A light blur drops the ratio from 1 to 0.29. The test suite checks the code against this number.</p></li>
+<p>A light blur drops the ratio from 1 to 0.29.</p></li>
 </ol>
 
 <figure class="demo" data-demo="white">
@@ -426,7 +429,7 @@
 <table>
 <tr><th>It assumes</th><th>False when</th><th>Then</th></tr>
 <tr><td>The scene cancels inside each window.</td><td>A window on an edge, corner or texture.</td><td>That window reads high. The map needs a companion map of scene detail.</td></tr>
-<tr><td>Blocks line up with whatever processed the image.</td><td>An enlarged image shifted by one pixel: each block then straddles four source pixels.</td><td>The ratio jumps from 0 to near 1. Trying all four block offsets exposes this, and is itself evidence of enlargement.</td></tr>
+<tr><td>Blocks line up with whatever processed the image.</td><td>An enlarged image shifted by one pixel: each block then straddles four source pixels.</td><td>The ratio jumps from 0 to 2. The finest scale now sees the full noise, and the next scale sees half of it because neighbouring blocks share source pixels. Trying all four block offsets exposes this, and is itself evidence of enlargement.</td></tr>
 <tr><td>The next scale is free of scene.</td><td>Detail at the 4-pixel scale is more common than at the 2-pixel scale.</td><td>The lower reading rises and the ratio falls a little on textured images, with no processing.</td></tr>
 </table>
 </section>
