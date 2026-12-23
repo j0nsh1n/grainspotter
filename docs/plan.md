@@ -23,11 +23,13 @@ the four open questions in the first section; the rest follows from them.
      export of its documents (spec, design, maths page and roadmap, no code):
      `/home/jonathans/Projects/rdna4-fp8/build/clean-export-gtbench-2026-12-23.tar.gz`,
      sha256 `0cc957d88fa6bdf3180c460b7694a11115649a5205984a535a033944c9db234c`.
-     The rdna4-fp8 lead is reported to have cleared it for this project. It
-     has not been opened either: the clearance arrived second-hand, reading
-     cannot be undone, and nothing here needs it before the owner answers.
-     On the owner's yes: check the hash, unpack into an empty scratch folder,
-     and read the archive only, never the repository around it.
+     The rdna4-fp8 lead, who set the closure, then confirmed this directly:
+     the export is cleared for this project, and the owner told that lead
+     the analyzer is "somewhat separate since you will be able to use it
+     too". An unopened copy with a matching hash is in
+     `scratch/gtbench-export/`. Its contents have not been read yet. Work
+     from that copy and never from the repository: a thread that opens the
+     repository counts as exposed under the upscaler project's draft rules.
    - Coverage, as reported by the gtbench thread on 2026-12-23. Of the seven
      truth fields the first wave needs, two exist (linear or sRGB tag, crop
      offsets after JPEG), three exist in part (correlated-noise filter taps,
