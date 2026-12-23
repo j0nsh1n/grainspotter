@@ -12,9 +12,21 @@ the four open questions in the first section; the rest follows from them.
 3. First interface. Proposed: a command that writes a report and heat-map
    pictures.
 4. Ground truth. Proposed: use the datasets the `gtbench` project is building
-   (clean and degraded pairs with a manifest of planted values, spec at
-   `/home/jonathans/Projects/rdna4-fp8-wt-gtbench/src/gtbench/docs/SPEC.md`)
-   and build no second generator here.
+   (clean and degraded pairs with a manifest of planted values) and build no
+   second generator here. Two things stand in the way, both the owner's call.
+   - Access. `gtbench` lives on a branch of the rdna4-fp8 repository, which
+     its lead has closed to anyone designing an upscaler or denoiser until an
+     audit is out. Whether this project counts is not settled. This project
+     has not opened that repository and will not until the owner or that
+     lead says it may.
+   - Coverage, as reported by the gtbench thread on 2026-12-23. Of the seven
+     truth fields the first wave needs, two exist (linear or sRGB tag, crop
+     offsets after JPEG), three exist in part (correlated-noise filter taps,
+     the replaced value of each impulse, the share of pixels at each limit),
+     and two do not (a scene class per picture, a periodic-pattern operator).
+     All seven are recorded there as proposals; none is built.
+   If access is refused or the gaps stay, the fallback is a small generator
+   in this project, specified by the one the walkthrough page already runs.
 
 ## Shape of the program
 
