@@ -34,7 +34,7 @@ class Result:
     unit: str
     spread: float | None = None
     checks: tuple[Check, ...] = ()
-    details: Mapping[str, float | int | str] = field(default_factory=dict)
+    details: Mapping[str, float | int | str | None] = field(default_factory=dict)
     blind_spots: tuple[str, ...] = ()
 
     @property

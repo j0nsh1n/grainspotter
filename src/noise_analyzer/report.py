@@ -25,7 +25,7 @@ WHITE_MARGIN = 0.03
 MAX_RATIO_SPREAD = 1 / 30
 
 
-def _cross_checks(image: WorkingImage, clipped: Result, white: Result) -> tuple[Check, ...]:
+def cross_checks(image: WorkingImage, clipped: Result, white: Result) -> tuple[Check, ...]:
     """Checks on the noise level that need another reading or the whole image."""
     share = float(np.mean(image.at_low | image.at_high | image.piled))
     checks = [
@@ -68,7 +68,7 @@ def analyze(image: WorkingImage) -> list[Result]:
     level = noise_level(bands, image)
     clipped = clipped_fraction(image)
     white = whiteness_ratio(bands)
-    level = replace(level, checks=level.checks + _cross_checks(image, clipped, white))
+    level = replace(level, checks=level.checks + cross_checks(image, clipped, white))
     return [level, clipped, white]
 
 
