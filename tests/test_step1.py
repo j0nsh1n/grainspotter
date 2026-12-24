@@ -10,6 +10,7 @@ import json
 import math
 import struct
 import zlib
+from statistics import NormalDist
 
 import numpy as np
 import pytest
@@ -78,6 +79,37 @@ def write_png(path, width, height, bit_depth, colour_type, rows):
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + body)
 
 
+def write_tiff(path, pixels):
+    """An uncompressed 16-bit TIFF written by hand; Pillow will not save colour this deep."""
+    height, width, channels = pixels.shape
+    raster = pixels.astype("<u2").tobytes()
+    count = 10
+    bits_at = 8 + 2 + 12 * count + 4
+    raster_at = bits_at + 2 * channels
+
+    def short(tag, value):
+        return struct.pack("<HHIHH", tag, 3, 1, value, 0)
+
+    def long(tag, kind, n, value):
+        return struct.pack("<HHII", tag, kind, n, value)
+
+    entries = [
+        short(256, width), short(257, height), long(258, 3, channels, bits_at), short(259, 1),
+        short(262, 2), long(273, 4, 1, raster_at), short(277, channels), short(278, height),
+        long(279, 4, 1, len(raster)), short(284, 1),
+    ]  # fmt: skip
+    directory = struct.pack("<H", count) + b"".join(entries) + struct.pack("<I", 0)
+    depths = struct.pack(f"<{channels}H", *([16] * channels))
+    path.write_bytes(b"II*\x00" + struct.pack("<I", 8) + directory + depths + raster)
+
+
+def blur(a, e):
+    """The kernel [e, 1 - 2e, e] across and then down; e = 1/4 is the 3x3 binomial blur."""
+    p = np.pad(a, 1, mode="edge")
+    rows = e * p[:, :-2] + (1 - 2 * e) * p[:, 1:-1] + e * p[:, 2:]
+    return e * rows[:-2] + (1 - 2 * e) * rows[1:-1] + e * rows[2:]
+
+
 # ---------- loading ----------
 
 
@@ -113,6 +145,29 @@ def test_16bit_colour_png_is_refused_rather_than_read_as_8bit(tmp_path):
         assert im.size == (2, 2)  # a real PNG, which Pillow would hand back as 8-bit
     with pytest.raises(ValueError, match="16-bit colour"):
         load_image(path)
+
+
+def test_other_16bit_colour_files_are_refused_too(tmp_path):
+    pixels = np.array([[[40000, 20000, 10000], [300, 200, 100]]] * 2)
+    write_tiff(tmp_path / "deep.tiff", pixels)
+    (tmp_path / "deep.ppm").write_bytes(
+        b"P6\n# deep\n2 2\n65535\n" + pixels.astype(">u2").tobytes()
+    )
+    for name in ("deep.tiff", "deep.ppm"):
+        with Image.open(tmp_path / name) as im:
+            assert im.size == (2, 2)
+        with pytest.raises(ValueError, match="16-bit colour"):
+            load_image(tmp_path / name)
+
+
+def test_16bit_grey_pgm_keeps_its_values(tmp_path):
+    data = np.array([[0, 1], [40000, 65535]], dtype=np.uint16)
+    path = tmp_path / "a.pgm"
+    path.write_bytes(b"P5\n2 2\n65535\n" + data.astype(">u2").tobytes())
+    image = load_image(path)
+    assert np.array_equal(image.luma, data.astype(np.float32))
+    assert (image.white, image.bit_depth) == (65535.0, 16)
+    assert any("32-bit integer" in note for note in image.notes)
 
 
 def test_float_tiff_keeps_values_above_one(tmp_path):
@@ -178,6 +233,22 @@ def test_one_bit_picture_loads_and_counts_as_fully_pinned(tmp_path):
     assert by_name(results)["clipped_fraction"].value == 1.0
     assert by_name(results)["noise_level"].value is None
     write_report(tmp_path / "r.json", build_report(image, results))
+
+
+def test_a_transparent_colour_key_leaves_its_pixels_out(tmp_path):
+    grey = np.full((4, 4), 50, dtype=np.uint8)
+    grey[0, 0] = 7
+    Image.fromarray(grey).save(tmp_path / "grey.png", transparency=7)
+    colour = np.full((4, 4, 3), 50, dtype=np.uint8)
+    colour[0, 0] = (1, 2, 3)
+    Image.fromarray(colour).save(tmp_path / "colour.png", transparency=(1, 2, 3))
+    deep = np.full((4, 4), 5000, dtype=np.uint16)
+    deep[0, 0] = 7
+    Image.fromarray(deep).save(tmp_path / "deep.png", transparency=7)
+    for name in ("grey.png", "colour.png", "deep.png"):
+        image = load_image(tmp_path / name)
+        assert bool(image.invalid[0, 0]) and int(image.invalid.sum()) == 1, name
+    assert load_image(tmp_path / "deep.png").luma[1, 1] == 5000
 
 
 def test_cmyk_ink_becomes_light_and_is_not_read_as_colour_plus_alpha(tmp_path):
@@ -266,6 +337,143 @@ def test_values_too_large_for_the_working_precision_are_left_out(tmp_path):
     write_report(tmp_path / "r.json", build_report(image, results))
 
 
+# ---------- the spacing of stored values ----------
+
+
+def test_the_spacing_of_stored_values_is_measured_not_assumed():
+    shape = (256, 256)
+    levels = as_8bit(128.3 + noise(shape, 3, seed=84))
+    twelve = np.clip(np.rint(2000.3 + noise(shape, 3, seed=85)), 1, 4094).astype(np.uint16)
+    assert from_array(levels).step == 1
+    assert from_array(levels.astype(np.uint16) * 257).step == 257
+    assert from_array(twelve << 4).step == 16
+    assert from_array(twelve.astype(np.float64), white=4095).step == 1
+    assert from_array((twelve / 4095).astype(np.float32)).step == pytest.approx(1 / 4095, rel=1e-6)
+    # Half floats near 0.5 are 1/2048 apart, an eighth of a level, so each level
+    # is off by 3.6% of a step (one standard deviation). A line fitted through
+    # about 19 levels is then good to 0.036 / sqrt(570) = 0.15%; allow three.
+    assert from_array((levels / 255).astype(np.float16)).step == pytest.approx(1 / 255, rel=5e-3)
+    assert from_array(np.rint(32768 + noise(shape, 500, seed=86)).astype(np.uint16)).step == 1
+    # A stray value or two must not change the answer.
+    stray = levels.astype(np.uint16) * 257
+    stray[5, 5] += 100
+    assert from_array(stray).step == 257
+
+
+def test_data_without_a_grid_has_no_spacing():
+    shape = (256, 256)
+    assert from_array(0.5 + noise(shape, 0.02, seed=87)).step is None
+    # Quiet data that happens to sit near a whole number is not on a grid.
+    assert from_array(128 + noise(shape, 0.005, seed=88), white=255).step is None
+    assert from_array(np.full(shape, 0.2)).step is None
+    # Levels that are not evenly spaced, as after undoing a tone curve.
+    curved = (as_8bit(128 + noise(shape, 3, seed=89)) / 255.0) ** 2.2
+    assert from_array(curved).step is None
+
+
+@pytest.mark.parametrize("sigma", [0.5, 1.5, 3.0])
+def test_a_coarser_spacing_than_the_file_type_is_used_for_the_reading(sigma):
+    shape = (512, 512)
+    want = math.sqrt(sigma**2 + ROUNDING)
+    twelve = np.clip(np.rint(2000.3 + noise(shape, sigma, seed=90)), 1, 4094).astype(np.uint16)
+    cases = [
+        (as_8bit(128.3 + noise(shape, sigma, seed=91)).astype(np.uint16) * 257, {}, 257.0),
+        (twelve << 4, {}, 16.0),
+        ((twelve / 4095).astype(np.float32), {}, 1 / 4095),
+        (twelve.astype(np.float64), {"white": 4095}, 1.0),
+    ]
+    for data, kw, scale in cases:
+        result = read_level(data, **kw)
+        if sigma < 1:
+            # Under one stored step the reading is known to be poor, and says so.
+            assert not check(result, "above_one_stored_step").passed and not result.reliable
+        else:
+            assert_within(result.value, scale * want, spreads(shape, 5) + 0.01)
+            assert result.reliable
+
+
+def test_half_float_storage_of_8bit_levels_still_counts_as_a_grid():
+    shape = (512, 512)
+    data = (as_8bit(128 + noise(shape, 2, seed=92)) / 255).astype(np.float16)
+    assert_within(read_level(data).value, math.sqrt(4 + ROUNDING) / 255, spreads(shape, 5) + 0.01)
+
+
+def test_a_grey_picture_with_a_patch_of_colour_noise_keeps_its_grid():
+    shape = (512, 512)
+    grey = as_8bit(128 + noise(shape, 2.5, seed=93)).astype(np.int16)
+    data = np.dstack([grey + 10, grey, grey - 5]).astype(np.uint8)
+    data[:64, :64] = as_8bit(128 + noise((64, 64, 3), 2.5, seed=94))  # 1.6% of the picture
+    result = read_level(data)
+    # The patch's brightness noise is smaller, so it can pull the median down
+    # by at most 1.17 times its share of the blocks.
+    low = 1 - 1.17 * 64 * 64 / (512 * 512) - spreads(shape, 5) - 0.01
+    want = math.sqrt(2.5**2 + ROUNDING)
+    assert want * low <= result.value <= want * (1 + spreads(shape, 5) + 0.01)
+    assert result.details["rounding_floor"] == pytest.approx(1 / math.sqrt(12))
+
+
+def test_ties_at_the_median_are_flagged_when_no_grid_was_found():
+    shape = (512, 512)
+    levels = np.rint(128 + noise(shape, 2.5, seed=95))
+    one_grid = read_level(levels, white=255)
+    assert one_grid.reliable and all(c.name != "median_not_tied" for c in one_grid.checks)
+    # Two halves on grids that do not line up: no single spacing fits, yet HH
+    # still sits on half steps, so about one block in eight shares the median.
+    levels[:, 256:] += 0.37
+    two_grids = read_level(levels, white=255)
+    assert from_array(levels, white=255).step is None
+    assert not check(two_grids, "median_not_tied").passed and not two_grids.reliable
+    smooth = read_level(128 + noise(shape, 2.5, seed=96), white=255)
+    assert check(smooth, "median_not_tied").passed
+
+
+# ---------- limits the file does not state ----------
+
+
+def test_values_piled_up_below_full_scale_count_as_pinned():
+    shape = (512, 512)
+    data = np.minimum(np.rint(4095 + noise(shape, 30, seed=97)), 4095).astype(np.uint16)
+    image = from_array(data)
+    # A value lands on 4095 when the noise is above -0.5 before rounding.
+    share = NormalDist().cdf(0.5 / 30)
+    three_errors = 3 * math.sqrt(0.25 / data.size)
+    assert abs(float(image.at_high.mean()) - share) <= three_errors
+    assert image.white_assumed and any("pile up at 4095" in note for note in image.notes)
+    results = by_name(analyze(image))
+    assert abs(results["clipped_fraction"].value - share) <= three_errors
+    assert not results["noise_level"].reliable
+    pedestal = np.maximum(np.rint(64 + noise(shape, 3, seed=98)), 64).astype(np.uint16)
+    low = from_array(pedestal)
+    assert abs(float(low.at_low.mean()) - NormalDist().cdf(0.5 / 3)) <= three_errors
+    assert any("pile up at 64" in note for note in low.notes)
+
+
+@pytest.mark.parametrize(("mean", "sigma"), [(128, 0.5), (128, 5), (128.42, 0.15)])
+def test_an_ordinary_tail_is_not_taken_for_a_limit(mean, sigma):
+    # At sigma 0.5 the highest level present holds over 0.1% of the pixels, but
+    # fewer than the level below it, which is how a tail that is not cut looks.
+    # At sigma 0.15 only 128 and 129 occur and 128 holds 70%: too few levels to
+    # call either one a limit.
+    image = from_array(as_8bit(mean + noise((512, 512), sigma, seed=99)))
+    assert not image.at_high.any() and not image.at_low.any()
+    assert not any("pile up" in note for note in image.notes)
+
+
+def test_an_even_spread_of_levels_is_not_taken_for_a_limit():
+    # Each of 216 levels holds 0.46% of the pixels, the end ones included.
+    ramp = np.tile((20 + np.arange(432) // 2).astype(np.uint8), (64, 1))
+    image = from_array(ramp)
+    assert not image.at_high.any() and not image.at_low.any()
+
+
+def test_a_16bit_file_that_uses_few_bits_says_so():
+    data = np.rint(2000 + noise((64, 64), 30, seed=101)).astype(np.uint16)
+    image = from_array(data)
+    assert image.white_assumed and any("largest value" in note for note in image.notes)
+    assert not from_array(data, white=4095).white_assumed
+    assert not from_array(as_8bit(128 + noise((64, 64), 3, seed=102))).white_assumed
+
+
 # ---------- the median on a grid ----------
 
 
@@ -284,6 +492,8 @@ def test_median_on_a_grid_spreads_each_value_over_its_cell():
     assert median_abs(values, step=0.5) == pytest.approx(0.5, rel=1e-12)
     values = np.array([0, 0, 0, 0, 0.5, 0.5, 0.5, 0.5, 1.0, 1.0])
     assert median_abs(values, step=0.5) == pytest.approx(0.25 + 0.5 / 4, rel=1e-12)
+    # A value on a cell's lower edge belongs to that cell.
+    assert median_abs(np.full(4, 0.25), step=0.5) == pytest.approx(0.5, rel=1e-12)
 
 
 def test_median_in_the_zero_cell_comes_from_the_share_of_zeros():
@@ -403,12 +613,17 @@ def test_noise_under_one_stored_level_is_flagged(sigma, resolved):
 
 
 def test_a_clean_picture_with_a_thin_line_reads_no_noise():
-    data = np.full((256, 256), 100, dtype=np.uint8)
+    ramp = (90 + np.arange(256) // 12).astype(np.uint8)  # 22 whole levels, left to right
+    data = np.tile(ramp, (256, 1))
     data[np.arange(256), np.arange(256)] = 200
     result = read_level(data)
     # Nothing here is noise, so the reading may not exceed what rounding hides.
     assert result.value < 1 / math.sqrt(12)
     assert not result.reliable and not check(result, "above_one_stored_step").passed
+    # With two levels only, the spacing is their difference and the same holds.
+    two = np.full((256, 256), 100, dtype=np.uint8)
+    two[np.arange(256), np.arange(256)] = 200
+    assert not read_level(two).reliable
 
 
 @pytest.mark.parametrize("sigma", [1, 2, 5])
@@ -495,14 +710,19 @@ def test_noise_cut_off_at_zero_reads_low_and_is_flagged():
     assert level.value < 0.8 * 20 and not level.reliable
 
 
-def test_float_data_on_a_0_to_255_scale_is_flagged_until_the_scale_is_stated():
+def test_readings_in_8bit_levels_wait_for_a_scale_that_fits_the_data():
     data = 128 + noise((256, 256), 4, seed=43)
-    guessed = by_name(analyze(from_array(data)))["noise_level"]
-    assert not check(guessed, "values_fit_assumed_scale").passed and not guessed.reliable
+    guessed_image = from_array(data)
+    guessed = by_name(analyze(guessed_image))["noise_level"]
+    # The reading in the file's own units does not depend on the scale.
+    assert_within(guessed.value, 4, spreads((256, 256), 5))
+    assert guessed.reliable
+    assert "in_8bit_levels" not in guessed.details and "psnr_db" not in guessed.details
+    assert any("above the assumed full scale" in note for note in guessed_image.notes)
     stated = by_name(analyze(from_array(data, white=255)))["noise_level"]
-    assert stated.reliable and all(c.name != "values_fit_assumed_scale" for c in stated.checks)
+    assert stated.details["in_8bit_levels"] == pytest.approx(stated.value)
     unit = by_name(analyze(from_array(data / 255)))["noise_level"]
-    assert check(unit, "values_fit_assumed_scale").passed and unit.reliable
+    assert unit.details["in_8bit_levels"] == pytest.approx(unit.value * 255)
 
 
 # ---------- whiteness ----------
@@ -552,15 +772,71 @@ def test_pinned_pixels_are_kept_out_of_the_next_scale_too():
     assert_within(read_ratio(data).value, 1.0, 0.08)
 
 
-def test_small_white_noise_images_pass_the_whiteness_check():
-    # At 64 x 64 the ratio scatters by 1.1664 * sqrt(1/1024 + 1/256) = 8.2%, so
-    # a fixed 15% margin would fail about one image in fifteen.
+def whiteness_check(data, **kw):
+    return check(by_name(analyze(from_array(data, **kw)))["noise_level"], "noise_is_white")
+
+
+def test_white_noise_passes_the_whiteness_check_from_160_pixels_up():
+    # The ratio scatters by 1.1664 * sqrt(5 / blocks): 3.3% at 160 x 160. The
+    # margin is 0.03 plus three of those, so chance alone does not fail it.
     for seed in range(100):
-        image = from_array(128 + noise((64, 64), 10, seed=300 + seed), white=255)
-        level = by_name(analyze(image))["noise_level"]
-        assert check(level, "noise_is_white").passed, f"seed {seed}"
-    blurred = from_array(128 + blur3(noise((64, 64), 10, seed=400)), white=255)
-    assert not check(by_name(analyze(blurred))["noise_level"], "noise_is_white").passed
+        verdict = whiteness_check(128 + noise((160, 160), 10, seed=300 + seed), white=255)
+        assert verdict.passed, f"seed {seed}"
+
+
+@pytest.mark.parametrize("size", [64, 128])
+def test_small_pictures_cannot_vouch_for_white_noise(size):
+    # Under 160 pixels the ratio scatters too much to show mild smoothing, so
+    # the check says it cannot tell. It still sees strong smoothing.
+    verdict = whiteness_check(128 + noise((size, size), 10, seed=400), white=255)
+    assert not verdict.passed and "too few blocks" in verdict.note
+    blurred = whiteness_check(128 + blur(noise((size, size), 10, seed=401), 0.25), white=255)
+    assert not blurred.passed and "should lie within" in blurred.note
+
+
+def test_mild_smoothing_that_lowers_the_reading_by_a_tenth_is_caught():
+    shape, e = (512, 512), 0.0457
+    # One pass of [e, 1 - 2e, e] scales the pixel spread by 2e^2 + (1 - 2e)^2
+    # and the HH spread by e^2 + (1 - 3e)^2. Two passes, across and down,
+    # square both, so the reading is 0.90 of the true spread at this e.
+    pixel, fine = 2 * e**2 + (1 - 2 * e) ** 2, e**2 + (1 - 3 * e) ** 2
+    assert fine / pixel == pytest.approx(0.90, abs=0.001)
+    for seed in range(20):
+        smoothed = 128 + blur(noise(shape, 10, seed=500 + seed), e)
+        level = by_name(analyze(from_array(smoothed, white=255)))["noise_level"]
+        assert_within(level.value, 10 * fine, spreads(shape, 5))
+        assert not check(level, "noise_is_white").passed and not level.reliable, f"seed {seed}"
+
+
+def test_a_missing_ratio_passes_only_for_a_constant_picture():
+    y, x = np.mgrid[0:64, 0:64]
+    checker = np.where((x + y) % 2 == 0, 100, 110).astype(np.uint8)
+    copied = np.repeat(np.repeat(0.5 + noise((128, 128), 0.05, seed=600), 4, axis=0), 4, axis=1)
+    half_flat = 128 + noise((512, 512), 10, seed=601)
+    half_flat[:, :288] = 128.0
+    strip = 0.5 + blur(noise((2, 8192), 0.05, seed=602), 0.25)
+    for name, data, kw in (
+        ("checkerboard", checker, {}),
+        ("enlarged four times", copied, {}),
+        ("more than half flat", half_flat, {"white": 255}),
+        ("two rows", strip, {}),
+    ):
+        results = by_name(analyze(from_array(data, **kw)))
+        assert results["whiteness_ratio"].value is None, name
+        assert not check(results["noise_level"], "noise_is_white").passed, name
+        assert not results["noise_level"].reliable, name
+    assert whiteness_check(np.full((64, 64), 0.5)).passed
+
+
+@pytest.mark.parametrize("sigma", [1.0, 1.4, 2.0, 3.0])
+def test_the_ratio_is_one_on_8bit_white_noise_at_low_levels(sigma):
+    values = []
+    for seed in range(12):
+        values.append(read_ratio(as_8bit(128.3 + noise((512, 512), sigma, seed=700 + seed))).value)
+    # Both scales sit on grids here, half a level and a quarter of a level.
+    # Each reading is good to about 1%, and twelve images average the scatter
+    # of 1% down to 0.3%.
+    assert_within(float(np.mean(values)), 1.0, 0.02)
 
 
 # ---------- edge cases ----------
@@ -621,7 +897,7 @@ def test_report_is_valid_json_with_every_field(tmp_path):
     assert report["schema"] == "noise-analyzer.report/1"
     assert report["image"] == {
         "width": 256, "height": 256, "channels": 1, "bit_depth": None,
-        "white": 255.0, "white_assumed": False, "step": None,
+        "white": 255.0, "white_assumed": False, "above_white": False, "step": None,
         "transfer": "linear", "transfer_assumed": True, "notes": [],
     }  # fmt: skip
     assert [r["name"] for r in report["results"]] == [
@@ -654,9 +930,22 @@ def test_command_takes_the_full_scale_and_explains_a_refusal(tmp_path, capsys):
 
 
 def test_command_will_not_write_the_report_over_the_picture(tmp_path):
-    picture = tmp_path / "in.png"
+    picture, link = tmp_path / "in.png", tmp_path / "link.json"
     Image.fromarray(np.full((8, 8), 128, dtype=np.uint8)).save(picture)
+    link.hardlink_to(picture)
     before = picture.read_bytes()
-    with pytest.raises(SystemExit) as stop:
-        main([str(picture), "--out", str(tmp_path / "." / "in.png")])
-    assert stop.value.code == 2 and picture.read_bytes() == before
+    for out in (tmp_path / "." / "in.png", link):
+        with pytest.raises(SystemExit) as stop:
+            main([str(picture), "--out", str(out)])
+        assert stop.value.code == 2 and picture.read_bytes() == before
+
+
+def test_command_reports_bad_files_and_folders_in_one_line(tmp_path, capsys):
+    picture, empty = tmp_path / "in.png", tmp_path / "empty.npy"
+    Image.fromarray(np.full((8, 8), 128, dtype=np.uint8)).save(picture)
+    empty.write_bytes(b"")
+    for argv in ([str(empty)], [str(picture), "--out", str(tmp_path / "missing" / "r.json")]):
+        with pytest.raises(SystemExit) as stop:
+            main(argv)
+        assert stop.value.code == 2
+    assert "noise_level" not in capsys.readouterr().out

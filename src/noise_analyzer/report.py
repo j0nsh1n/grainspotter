@@ -5,8 +5,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 from noise_analyzer.image import WorkingImage
 from noise_analyzer.measure import clipped_fraction, compute_bands, noise_level, whiteness_ratio
 from noise_analyzer.result import Check, Result
@@ -15,7 +13,13 @@ SCHEMA = "noise-analyzer.report/1"
 # Above this share of pinned pixels the noise level is not trusted.
 MAX_CLIPPED = 0.01
 # How far the whiteness ratio may sit from 1, before its own scatter is added.
-WHITE_MARGIN = 0.15
+# It covers the ratio's own error on whole-number pixels, measured at up to
+# 0.009. Mild smoothing moves the ratio about 1.4 times as far as it lowers the
+# noise level, so 0.03 stands for a level about 2% low.
+WHITE_MARGIN = 0.03
+# A ratio that scatters by more than this cannot show smoothing that lowers the
+# noise level by a tenth, so the comparison is not made.
+MAX_RATIO_SPREAD = 1 / 30
 
 
 def _cross_checks(image: WorkingImage, clipped: Result, white: Result) -> tuple[Check, ...]:
@@ -30,30 +34,23 @@ def _cross_checks(image: WorkingImage, clipped: Result, white: Result) -> tuple[
         )
     ]
     if white.value is None or white.spread is None:
-        checks.append(
-            Check("noise_is_white", True, "no noise at the next scale, so nothing to compare")
-        )
-    else:
-        room = WHITE_MARGIN + 3 * white.spread
-        checks.append(
-            Check(
-                "noise_is_white",
-                abs(white.value - 1) <= room,
-                f"whiteness ratio should lie within {room:.2f} of 1",
-                white.value,
-            )
-        )
-    if image.white_assumed:
         usable = image.luma[~image.invalid]
-        typical = float(np.median(usable)) if usable.size else 0.0
-        checks.append(
-            Check(
-                "values_fit_assumed_scale",
-                typical <= image.white,
-                f"full scale was assumed to be {image.white:g}; say so with white=... if it is not",
-                typical,
-            )
+        constant = usable.size > 0 and float(usable.max()) == float(usable.min())
+        note = "no reading at the next scale to compare with; only a constant image passes"
+        checks.append(Check("noise_is_white", constant, note))
+        return tuple(checks)
+    room = WHITE_MARGIN + 3 * white.spread
+    if abs(white.value - 1) > room:
+        note = f"whiteness ratio should lie within {room:.2f} of 1"
+        checks.append(Check("noise_is_white", False, note, white.value))
+    else:
+        blunt = white.spread / white.value > MAX_RATIO_SPREAD
+        note = (
+            "too few blocks to tell white noise from smoothed noise"
+            if blunt
+            else f"whiteness ratio lies within {room:.2f} of 1"
         )
+        checks.append(Check("noise_is_white", not blunt, note, white.value))
     return tuple(checks)
 
 
@@ -83,6 +80,7 @@ def build_report(image: WorkingImage, results: list[Result]) -> dict[str, Any]:
             "bit_depth": image.bit_depth,
             "white": image.white,
             "white_assumed": image.white_assumed,
+            "above_white": image.above_white,
             "step": image.step,
             "transfer": image.transfer,
             "transfer_assumed": image.transfer_assumed,

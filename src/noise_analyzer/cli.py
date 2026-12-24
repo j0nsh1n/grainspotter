@@ -4,6 +4,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from PIL import Image
+
 from noise_analyzer.image import load_image
 from noise_analyzer.report import analyze, build_report, write_report
 
@@ -28,13 +30,16 @@ def main(argv: list[str] | None = None) -> int:
         help="value of full scale, for example 4095 for 12-bit data stored in 16 bits",
     )
     args = parser.parse_args(argv)
-    if args.out and Path(args.out).resolve() == Path(args.image).resolve():
-        parser.error("--out would overwrite the input image")
+    out = Path(args.out) if args.out else None
 
     try:
         image = load_image(args.image, transfer=args.transfer, white=args.white)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:
         parser.error(str(exc))
+    if out is not None and not out.parent.is_dir():
+        parser.error(f"--out: the folder {out.parent} does not exist")
+    if out is not None and out.exists() and out.samefile(args.image):
+        parser.error("--out would overwrite the input image")
     results = analyze(image)
     assumed = " (assumed)" if image.transfer_assumed else ""
     depth = f"{image.bit_depth}-bit" if image.bit_depth else "float"
@@ -47,9 +52,9 @@ def main(argv: list[str] | None = None) -> int:
         failed = [c.name for c in r.checks if not c.passed]
         trust = "reliable" if r.reliable else "unreliable: " + ", ".join(failed)
         print(f"  {r.name}: {value}{spread} [{trust}]")
-    if args.out:
-        write_report(args.out, build_report(image, results))
-        print(f"report written to {args.out}")
+    if out is not None:
+        write_report(out, build_report(image, results))
+        print(f"report written to {out}")
     return 0
 
 

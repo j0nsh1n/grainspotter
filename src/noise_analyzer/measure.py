@@ -20,8 +20,10 @@ SCATTER = 1.1664
 MIN_BLOCKS = 1024
 MIN_BLOCKS_NEXT_SCALE = 256
 MAX_EXCLUDED = 0.10
-# A value counts as sitting on a grid when it is within this share of a step from it.
-_ON_GRID = 0.05
+# Above this share of values equal to the median, the ordinary median moves in jumps.
+MAX_TIED = 0.02
+# A value counts as sitting on a grid when it is within this share of a cell from it.
+_ON_GRID = 0.15
 # The grid-aware median keeps one counter per cell, so a grid this fine is not used.
 _MAX_CELLS = 1_000_000
 
@@ -61,9 +63,9 @@ def median_abs(values: np.ndarray, step: float | None = None) -> float:
     n = v.size
     if n == 0:
         return math.nan
-    if step is None:
+    if step is None or float(v.max()) > _MAX_CELLS * step:
         return float(np.median(v))
-    cells = np.rint(v / step).astype(np.int64)
+    cells = np.floor(v / step + 0.5).astype(np.int64)
     counts = np.bincount(cells)
     cum = np.cumsum(counts)
     k = int(np.searchsorted(cum, n / 2, side="left"))
@@ -75,19 +77,24 @@ def median_abs(values: np.ndarray, step: float | None = None) -> float:
     return float((k - 0.5) * step + (n / 2 - cum[k - 1]) / counts[k] * step)
 
 
-def _confirmed_step(values: np.ndarray, step: float | None) -> float | None:
-    """`step` if nearly every value sits on that grid, else None.
+def _on_grid(values: np.ndarray, cell: float) -> bool:
+    """Whether at least half the values sit on a grid of this cell size.
 
     Brightness of a colour image with independent channels is a weighted sum
-    and does not sit on the half-level grid, even though each channel does.
+    and leaves the grid its channels sit on. Brightness of a grey picture
+    stored as colour stays on it.
     """
-    if step is None or values.size == 0:
-        return None
-    scaled = values / step
-    if float(scaled.max()) > _MAX_CELLS:
-        return None
-    on_grid = np.mean(np.abs(scaled - np.rint(scaled)) < _ON_GRID)
-    return step if on_grid >= 0.999 else None
+    if values.size == 0:
+        return False
+    off = values / cell
+    return bool(np.mean(np.abs(off - np.rint(off)) < _ON_GRID) >= 0.5)
+
+
+def _tied_share(values: np.ndarray) -> float:
+    """Share of values equal to either of the two middle values."""
+    n = values.size
+    middle = np.partition(values, [(n - 1) // 2, n // 2])[[(n - 1) // 2, n // 2]]
+    return float(np.mean((values == middle[0]) | (values == middle[1])))
 
 
 @dataclass(frozen=True)
@@ -95,8 +102,8 @@ class Bands:
     """|HH| at the finest scale and the next one, computed once per image.
 
     Blocks that touch a pinned or invalid pixel are left out of both. Each
-    band carries its grid spacing when its values sit on one: half a pixel
-    step at the finest scale, a quarter at the next.
+    band carries its cell size when the finest band sits on its grid: half the
+    spacing of the stored values at the finest scale, a quarter at the next.
     """
 
     fine: np.ndarray
@@ -114,11 +121,12 @@ def compute_bands(image: WorkingImage) -> Bands:
     _, hh2 = haar_level(ll)
     bad2 = _block_any(bad1)
     fine, coarse = np.abs(hh[~bad1]), np.abs(hh2[~bad2])
+    gridded = image.step is not None and _on_grid(fine, image.step / 2)
     return Bands(
         fine=fine,
         coarse=coarse,
-        fine_step=_confirmed_step(fine, image.step / 2 if image.step else None),
-        coarse_step=_confirmed_step(coarse, image.step / 4 if image.step else None),
+        fine_step=image.step / 2 if gridded else None,
+        coarse_step=image.step / 4 if gridded else None,
         fine_blocks=int(hh.size),
         invalid_pixels=int(np.count_nonzero(image.invalid)),
     )
@@ -146,9 +154,20 @@ def noise_level(bands: Bands, image: WorkingImage) -> Result:
     if n == 0:
         return Result("noise_level", None, "file units", None, checks, details)
     sigma = median_abs(bands.fine, bands.fine_step) / MAD_K
-    details["in_8bit_levels"] = sigma / image.white * 255
-    if sigma > 0:
-        details["psnr_db"] = 20 * math.log10(image.white / sigma)
+    if not (image.white_assumed and image.above_white):
+        details["in_8bit_levels"] = sigma / image.white * 255
+        if sigma > 0:
+            details["psnr_db"] = 20 * math.log10(image.white / sigma)
+    if bands.fine_step is None and sigma > 0:
+        tied = _tied_share(bands.fine)
+        checks += (
+            Check(
+                "median_not_tied",
+                tied <= MAX_TIED,
+                "many blocks share the median value, so the reading moves in jumps",
+                tied,
+            ),
+        )
     if image.step is not None:
         # Brightness mixes three channels by weight, which shrinks independent
         # channel noise. Brightness that sits on the half-step grid means the
@@ -171,7 +190,7 @@ def noise_level(bands: Bands, image: WorkingImage) -> Result:
 
 
 def clipped_fraction(image: WorkingImage) -> Result:
-    """Share of pixels with a channel pinned at 0 or at full scale. An exact count."""
+    """Share of pixels with a channel pinned at a limit. An exact count."""
     low = int(np.count_nonzero(image.at_low))
     high = int(np.count_nonzero(image.at_high))
     either = int(np.count_nonzero(image.at_low | image.at_high))
