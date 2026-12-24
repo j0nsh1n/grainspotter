@@ -14,8 +14,11 @@ from functools import cache
 
 import numpy as np
 import pytest
+from PIL import Image
 
-from noise_analyzer import compare, from_array
+from noise_analyzer import analyze, build_report, compare, from_array, load_image, write_report
+from noise_analyzer.cli import main
+from noise_analyzer.compare import comparison_block
 from noise_analyzer.measure import compute_bands, noise_level
 
 LUMA_GAIN = math.sqrt(0.2126**2 + 0.7152**2 + 0.0722**2)  # 0.7496
@@ -410,3 +413,107 @@ def test_very_small_pictures_give_what_they_can_and_say_what_they_cannot(size):
         )
     # A picture this small has too few blocks for a noise level that can be trusted.
     assert not r["added_noise"].checks_passed
+
+
+# ---------- the command ----------
+
+
+def test_the_report_of_identical_pictures_is_valid_json(tmp_path):
+    x = scene(SHAPE)
+    image = from_array(x, transfer="srgb")
+    results = compare(image, image)
+    block = comparison_block(image, results)
+    write_report(tmp_path / "r.json", build_report(image, analyze(image), block))
+    loaded = json.loads((tmp_path / "r.json").read_text())
+    names = [r["name"] for r in loaded["comparison"]["results"]]
+    assert names == [
+        "difference_mean",
+        "difference_rms",
+        "shift_x",
+        "shift_y",
+        "gain",
+        "offset",
+        "added_noise",
+    ]
+    assert loaded["comparison"]["results"][1]["details"]["psnr_db"] is None
+
+
+def write_pair(tmp_path, shift=(0, 0), sigma=5, size=(128, 128)):
+    x = scene(size, seed=60)
+    y = noisy(scene(size, seed=60, shift=shift), sigma, seed=8)
+    Image.fromarray(as_8bit(x)).save(tmp_path / "ref.png")
+    Image.fromarray(as_8bit(y)).save(tmp_path / "test.png")
+    return tmp_path / "test.png", tmp_path / "ref.png"
+
+
+def test_the_command_prints_the_picture_report_and_then_the_comparison(tmp_path, capsys):
+    test, ref = write_pair(tmp_path, shift=(0.3, 0.0))
+    assert main([str(test), "--reference", str(ref), "--out", str(tmp_path / "r.json")]) == 0
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    assert lines[0].startswith(str(test)) and "noise_level" in lines[1]
+    assert lines.index(next(line for line in lines if line.startswith("compared with"))) > 3
+    for name in (
+        "difference_mean",
+        "difference_rms",
+        "shift_x",
+        "shift_y",
+        "gain",
+        "offset",
+        "added_noise",
+    ):
+        assert any(line.startswith(f"  {name}:") for line in lines), name
+    report = json.loads((tmp_path / "r.json").read_text())
+    assert [r["name"] for r in report["results"]] == [
+        "noise_level",
+        "clipped_fraction",
+        "whiteness_ratio",
+    ]
+    block = report["comparison"]
+    assert block["reference"]["width"] == 128 and block["reference"]["source"] == str(ref)
+    shift_x = next(r for r in block["results"] if r["name"] == "shift_x")
+    assert abs(shift_x["value"] - 0.3) <= 3 * shift_x["spread"]
+
+
+def test_without_a_reference_the_command_and_the_report_are_unchanged(tmp_path, capsys):
+    test, _ = write_pair(tmp_path)
+    assert main([str(test), "--out", str(tmp_path / "r.json")]) == 0
+    out = capsys.readouterr().out
+    assert "compared with" not in out and "difference" not in out
+    image = load_image(test)
+    assert json.loads((tmp_path / "r.json").read_text()) == json.loads(
+        json.dumps(build_report(image, analyze(image)))
+    )
+    assert "comparison" not in json.loads((tmp_path / "r.json").read_text())
+
+
+def test_the_command_refuses_a_reference_that_does_not_match(tmp_path, capsys):
+    test, ref = write_pair(tmp_path)
+    other = tmp_path / "small.png"
+    Image.fromarray(as_8bit(scene((64, 64)))).save(other)
+    for bad, text in ((tmp_path / "missing.png", "--reference"), (other, "same size")):
+        with pytest.raises(SystemExit) as exc:
+            main([str(test), "--reference", str(bad)])
+        assert exc.value.code == 2
+        assert text in capsys.readouterr().err
+    np.save(tmp_path / "lin.npy", scene((128, 128)).astype(np.float32))
+    with pytest.raises(SystemExit):
+        main([str(test), "--reference", str(tmp_path / "lin.npy")])
+    assert "--transfer" in capsys.readouterr().err
+    assert main([str(test), "--reference", str(tmp_path / "lin.npy"), "--transfer", "srgb"]) == 0
+
+
+def test_the_command_will_not_write_the_report_over_the_reference(tmp_path, capsys):
+    test, ref = write_pair(tmp_path)
+    before = ref.read_bytes()
+    with pytest.raises(SystemExit):
+        main([str(test), "--reference", str(ref), "--out", str(ref)])
+    assert "reference" in capsys.readouterr().err
+    assert ref.read_bytes() == before
+
+
+def test_the_help_says_the_options_apply_to_both_files(capsys):
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    assert text.count("applies to both files") == 2

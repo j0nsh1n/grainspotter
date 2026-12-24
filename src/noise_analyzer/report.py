@@ -72,8 +72,11 @@ def analyze(image: WorkingImage) -> list[Result]:
     return [level, clipped, white]
 
 
-def build_report(image: WorkingImage, results: list[Result]) -> dict[str, Any]:
-    return {
+def build_report(
+    image: WorkingImage, results: list[Result], comparison: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The report. A `comparison` block is added only when a reference was given."""
+    report: dict[str, Any] = {
         "schema": SCHEMA,
         "source": image.source,
         "image": {
@@ -91,6 +94,9 @@ def build_report(image: WorkingImage, results: list[Result]) -> dict[str, Any]:
         },
         "results": [r.to_dict() for r in results],
     }
+    if comparison is not None:
+        report["comparison"] = comparison
+    return report
 
 
 def write_report(path: str | Path, report: dict[str, Any]) -> None:
