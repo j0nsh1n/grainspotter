@@ -116,22 +116,32 @@ def test_a_planted_offset_gain_and_both_come_back():
         assert r["added_noise"].value == pytest.approx(0, abs=1e-6)
 
 
-def test_the_gain_and_offset_scatter_follow_the_line_fit_formulas():
-    # Planted: gain 0.9, offset 0.04, noise 4 levels. The textbook scatter of a
-    # least-squares slope is sigma / (sd(x) sqrt(n)), of the intercept
-    # sigma sqrt(1/n + mean^2 / (n var)).
+def test_the_gain_and_offset_scatter_follow_the_scatter_over_noise_seeds():
+    # Planted: gain 0.9, offset 0.04, noise 4 levels, 40 noise seeds on one scene. The
+    # standard deviation of the readings is the scatter the stated spread must describe;
+    # that of 40 values is itself known to about 11%, so 30% either way is about 2.7 of
+    # those.
     x = scene(SHAPE, seed=2)
-    sigma = 4 / 255
-    r = read(0.9 * x + 0.04 + sigma * np.random.default_rng(5).standard_normal(SHAPE), x)
-    n = x.size
-    want_gain = sigma / (x.std() * math.sqrt(n))
-    want_offset = sigma * math.sqrt(1 / n + x.mean() ** 2 / (n * x.var()))
-    assert r["gain"].spread == pytest.approx(want_gain, rel=0.05)
-    assert r["offset"].spread == pytest.approx(want_offset, rel=0.05)
-    assert abs(r["gain"].value - 0.9) <= 3 * want_gain
-    assert abs(r["offset"].value - 0.04) <= 3 * want_offset
-    # The remainder is y - gain * x, whose noise is the planted 4 levels.
-    assert_within(r["added_noise"].value, sigma, spreads(SHAPE, 3))
+    gains, offsets, gain_spreads, offset_spreads = [], [], [], []
+    for seed in range(40):
+        r = read(noisy(0.9 * x + 0.04, 4, seed), x)
+        assert not failed(r["gain"]) and not failed(r["offset"])
+        gains.append(r["gain"].value)
+        offsets.append(r["offset"].value)
+        gain_spreads.append(r["gain"].spread)
+        offset_spreads.append(r["offset"].spread)
+    gain_ratio = np.std(gains, ddof=1) / np.mean(gain_spreads)
+    offset_ratio = np.std(offsets, ddof=1) / np.mean(offset_spreads)
+    assert 0.7 <= gain_ratio <= 1.3, gain_ratio
+    assert 0.7 <= offset_ratio <= 1.3, offset_ratio
+    assert abs(np.mean(gains) - 0.9) <= 3 * np.mean(gain_spreads) / math.sqrt(40)
+    assert abs(np.mean(offsets) - 0.04) <= 3 * np.mean(offset_spreads) / math.sqrt(40)
+
+
+def test_the_noise_left_over_is_taken_from_y_minus_gain_times_x():
+    x = scene(SHAPE, seed=2)
+    r = read(noisy(0.9 * x + 0.04, 4, 5), x)
+    assert_within(r["added_noise"].value, 4 / 255, spreads(SHAPE, 3))
     assert r["added_noise"].details["remainder"] == "y minus gain times x"
 
 
@@ -276,41 +286,177 @@ def test_a_flat_reference_has_no_shift_and_no_gain_but_still_gives_the_noise(lev
     for name in ("shift_x", "shift_y"):
         assert r[name].value is None and "has_structure" in failed(r[name])
     assert r["gain"].value is None and r["offset"].value is None
-    # A flat reference has no texture to leak, so no shift can bias anything.
-    # Only the contrast fails.
-    assert failed(r["gain"]) == {"reference_has_contrast"}
-    assert failed(r["offset"]) == {"reference_has_contrast"}
+    # A flat reference has no texture to leak, so no shift can bias anything. The
+    # contrast fails, and with no bins the bin count fails too.
+    assert failed(r["gain"]) == {"reference_has_contrast", "enough_bins"}
+    assert failed(r["offset"]) == failed(r["gain"])
     assert_within(r["added_noise"].value, 4 / 255, spreads(big, 3))
     assert r["added_noise"].checks_passed, failed(r["added_noise"])
     assert r["difference_mean"].value == pytest.approx(0, abs=3 * 4 / 255 / 256)
 
 
 def test_a_reference_with_almost_no_contrast_has_no_gain():
-    # sd 1e-4 of full scale against noise of 5 levels: the slope scatters by
-    # (5/255) / (1e-4 * 128), far over the limit of 0.1.
+    # Detail between 0.03 and 0.3 cycles per pixel at 0.15 of the amplitude, against
+    # noise of 5 levels: the shift is still found, but the coarse end holds so little
+    # that the gain's scatter is over the limit of 0.1 (about 0.14 here).
+    base = scene(SHAPE, seed=3, fmin=0.03, fmax=0.3, power=0.0)
+    x = 0.5 + 0.15 * (base - 0.5)
+    r = read(noisy(x, 5, seed=2), x)
+    assert r["shift_x"].value is not None
+    assert r["gain"].value is None and r["offset"].value is None
+    assert failed(r["gain"]) == {"reference_has_contrast"}
+
+
+def test_a_reference_with_no_shift_to_read_and_no_detail_has_no_gain():
+    # White noise has no structure to align on and nothing at the coarse end.
     x = 0.5 + 1e-4 * np.random.default_rng(1).standard_normal(SHAPE)
     r = read(noisy(x, 5, seed=2), x)
     assert r["gain"].value is None and r["offset"].value is None
-    assert "reference_has_contrast" in failed(r["gain"])
+    assert {"enough_bins", "shift_known"} <= failed(r["gain"])
 
 
 # ---------- what the shift does to the other readings ----------
 
 
-def test_a_shift_biases_the_gain_as_the_autocorrelation_says_and_fails_aligned():
+@pytest.mark.parametrize("shift", [(0, 0), (0.5, -0.3), (-2.4, 1.5)])
+def test_a_shift_does_not_bias_the_gain_because_the_phase_is_taken_out(shift):
+    # A pixel regression of y on x reads the lag autocorrelation (0.94 or less here);
+    # the cross-spectrum with the measured shift removed reads the planted 1.
     x = scene(SHAPE, seed=30, power=0.0)
-    for shift, aligned in (((0, 0), True), ((0.5, -0.3), False)):
-        y = scene(SHAPE, seed=30, power=0.0, shift=shift)
-        r = read(y, x)
-        # The regression slope of y on x is cov(x, y) / var(x), the lag-s autocorrelation.
-        true_slope = float(np.cov(x.ravel(), y.ravel())[0, 1] / x.var(ddof=1))
-        assert r["gain"].value == pytest.approx(true_slope, abs=1e-6)
-        check = next(c for c in r["gain"].checks if c.name == "aligned")
-        assert check.passed is aligned
-        # The loss the shift is predicted to cause, from the spectrum alone. Its error
-        # is the Hann window's, which moves it by up to a tenth of itself here.
-        assert check.value == pytest.approx(1 - true_slope, abs=0.1 * (1 - true_slope) + 1e-4)
-        assert ("aligned" in failed(r["offset"])) is (not aligned)
+    y = scene(SHAPE, seed=30, power=0.0, shift=shift)
+    r = read(y, x)
+    assert not failed(r["gain"]) and not failed(r["offset"])
+    assert abs(r["gain"].value - 1) <= 3 * r["gain"].spread + 1e-4
+    assert abs(r["offset"].value) <= 3 * r["offset"].spread + 1e-4
+    assert "aligned" not in {c.name for c in r["gain"].checks}
+
+
+# ---------- lost detail is not lost contrast ----------
+
+
+def smooth_field(shape, blur, seed):
+    """Gaussian noise blurred by exp(-2 (pi blur f)^2) in the spectrum, unit sd times 0.12."""
+    h, w = shape
+    spectrum = np.fft.fft2(np.random.default_rng(seed).standard_normal(shape))
+    fy, fx = np.fft.fftfreq(h)[:, None], np.fft.fftfreq(w)[None]
+    spectrum *= np.exp(-2 * (np.pi * blur) ** 2 * (fx**2 + fy**2))
+    spectrum[0, 0] = 0
+    s = np.fft.ifft2(spectrum).real
+    return 0.5 + 0.12 * s / s.std()
+
+
+def blurred(values, sigma):
+    """Values through a Gaussian of sd `sigma` pixels: T = exp(-2 (pi sigma f)^2), exact."""
+    h, w = values.shape
+    fy, fx = np.fft.fftfreq(h)[:, None], np.fft.fftfreq(w)[None]
+    gain = np.exp(-2 * (np.pi * sigma) ** 2 * (fx**2 + fy**2))
+    return np.fft.ifft2(np.fft.fft2(values) * gain).real
+
+
+def moved(values, dx, dy):
+    """Values moved by (dx, dy) pixels, exact for a periodic picture: y(p) = x(p - shift)."""
+    h, w = values.shape
+    fy, fx = np.fft.fftfreq(h)[:, None], np.fft.fftfreq(w)[None]
+    return np.fft.ifft2(np.fft.fft2(values) * np.exp(-2j * np.pi * (fx * dx + fy * dy))).real
+
+
+def down_and_up(values, extra=0.0):
+    """A 2x box down and a bilinear 2x up, the second `extra` of an output pixel off."""
+    lo = values.reshape(values.shape[0] // 2, 2, values.shape[1] // 2, 2).mean((1, 3))
+
+    def up(a, axis):
+        m = a.shape[axis]
+        at = (np.arange(2 * m) + 0.5 - extra) / 2 - 0.5
+        i = np.floor(at).astype(int)
+        frac = at - i
+        frac = frac[:, None] if axis == 0 else frac[None]
+        low = np.take(a, i.clip(0, m - 1), axis)
+        return low * (1 - frac) + np.take(a, (i + 1).clip(0, m - 1), axis) * frac
+
+    return up(up(lo, 0), 1)
+
+
+@pytest.mark.parametrize("extra", [0.0, 0.5])
+@pytest.mark.parametrize("blur", [1, 3])
+def test_a_picture_that_lost_its_fine_detail_does_not_read_as_lost_contrast(blur, extra):
+    # The pixel regression of y on x reads 0.66 for blur 1 here, and every check passed.
+    # At the coarse end the transfer is 1, and the fine detail shows only in c.
+    x = smooth_field((512, 512), blur, 3)
+    r = read(as_8bit(down_and_up(x, extra)), as_8bit(x), transfer=None)
+    assert not failed(r["gain"]) and not failed(r["offset"])
+    assert abs(r["gain"].value - 1) <= 0.005, r["gain"].value
+    assert abs(r["gain"].value - 1) <= 3 * r["gain"].spread
+    assert abs(r["offset"].value) <= 3 * r["offset"].spread + 0.5 / 255
+    assert r["gain"].details["curvature_c"] < 0
+    if extra:
+        assert r["shift_x"].value == pytest.approx(extra, abs=0.02)
+
+
+@pytest.mark.parametrize("blur", [1, 3])
+def test_a_gain_of_a_tenth_less_on_top_of_a_loss_of_detail_reads_the_gain(blur):
+    x = smooth_field((512, 512), blur, 3)
+    r = read(0.9 * down_and_up(x), x)
+    assert not failed(r["gain"])
+    assert abs(r["gain"].value - 0.9) <= 0.005 * 0.9, r["gain"].value
+    assert abs(r["gain"].value - 0.9) <= 3 * r["gain"].spread
+
+
+@pytest.mark.parametrize("sigma", [0.5, 0.7, 1.0])
+def test_a_planted_blur_reads_gain_1_and_the_curvature_it_has(sigma):
+    # T(f) = exp(-2 (pi sigma f)^2) = 1 - 2 pi^2 sigma^2 f^2 + ..., so c is -2 pi^2 sigma^2
+    # to first order. The band reaches 0.1 cycles per pixel, where the next term is 5 to 10%
+    # of the first for these blurs, so c is read within 15%.
+    x = smooth_field((256, 256), 1, 3)
+    r = read(blurred(x, sigma), x)
+    assert not failed(r["gain"])
+    assert abs(r["gain"].value - 1) <= max(3 * r["gain"].spread, 1e-3)
+    c = r["gain"].details["curvature_c"]
+    assert c == pytest.approx(-2 * math.pi**2 * sigma**2, rel=0.15)
+    assert "negative means fine detail is weaker" in r["gain"].details["curvature_note"]
+    assert r["gain"].details["model_error"] <= r["gain"].spread
+
+
+def test_a_planted_gain_with_noise_reads_the_gain_and_the_offset_next_to_it():
+    x = smooth_field((256, 256), 2, 4)
+    r = read(noisy(0.9 * x + 0.03, 5, 8), x)
+    assert not failed(r["gain"]) and not failed(r["offset"])
+    assert abs(r["gain"].value - 0.9) <= 3 * r["gain"].spread
+    assert abs(r["offset"].value - 0.03) <= 3 * r["offset"].spread
+    assert_within(r["added_noise"].value, 5 / 255, spreads((256, 256), 3))
+
+
+def test_a_picture_with_too_few_low_frequency_bins_has_no_gain():
+    # 40 pixels a side leave 24 bins below 0.1 cycles per pixel, 5.8 independent ones
+    # (24 - 2 over the window's 3.78), under the 8 wanted. 48 pixels leave 8.5.
+    for side, read_it in ((40, False), (48, True)):
+        x = scene((side, side), seed=3)
+        r = read(noisy(x, 1, 2), x)
+        assert (r["gain"].value is not None) is read_it, side
+        assert ("enough_bins" in failed(r["gain"])) is (not read_it), side
+        assert ("enough_bins" in failed(r["offset"])) is (not read_it), side
+
+
+# ---------- a shift read a pixel off is moved and fitted again ----------
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        ("8bit", 1, 2, (0, 0)),
+        ("float", 15, 3, (0, 0)),
+        ("8bit", 1, 4, (0, 0)),
+        ("float", 5, 5, (3, -2)),
+    ],
+)
+def test_a_smooth_scene_with_no_shift_or_a_planted_one_raises_no_false_shift_warning(setup):
+    kind, level, seed, shift = setup
+    x = smooth_field((512, 512), 8, seed)
+    y = moved(x, *shift)
+    y = noisy(y, level, 100 + seed)
+    r = read(as_8bit(y), as_8bit(x), transfer=None) if kind == "8bit" else read(y, x)
+    for name, planted in (("shift_x", shift[0]), ("shift_y", shift[1])):
+        assert not failed(r[name]), (name, failed(r[name]))
+        assert abs(r[name].value - planted) <= max(4 * r[name].spread, 0.01)
 
 
 def test_the_scene_texture_a_shift_leaves_behind_is_predicted_and_flagged():
@@ -334,7 +480,7 @@ def test_the_scene_texture_a_shift_leaves_behind_is_predicted_and_flagged():
 
 @pytest.mark.parametrize("pinned", ["test", "reference"])
 def test_pixels_at_a_limit_stay_in_the_difference_and_out_of_the_fit(pinned):
-    x = scene(SHAPE, seed=40)
+    x = scene(SHAPE, seed=3)  # a scene with a fair share of power below 0.1 cycles per pixel
     y = noisy(x, 3, seed=3)
     # 6 of 128 rows, 4.7%, are pinned at full scale in one picture and read 0.7 in the other.
     if pinned == "test":
@@ -346,12 +492,14 @@ def test_pixels_at_a_limit_stay_in_the_difference_and_out_of_the_fit(pinned):
     r = read(y, x)
     assert r["difference_mean"].value == pytest.approx(float((y - x).mean()), abs=1e-6)
     assert r["difference_mean"].details["pixels"] == x.size
-    # The line is fitted on the 122 free rows, where the planted gain is 1 and noise 3 levels.
+    # The spectra are read on the 122 free rows, where the planted gain is 1 and noise 3 levels.
     sigma = 3 / 255
-    scatter = sigma / (x[6:].std() * math.sqrt(x[6:].size))
-    assert abs(r["gain"].value - 1) <= 3 * scatter
+    assert abs(r["gain"].value - 1) <= 3 * r["gain"].spread
+    assert r["gain"].spread < 0.01
+    assert abs(r["offset"].value) <= 3 * r["offset"].spread
     assert_within(r["added_noise"].value, sigma, spreads((122, 128), 3))
     # A fit that kept the pinned rows would be pulled far off, which is what the exclusion avoids.
+    scatter = sigma / (x[6:].std() * math.sqrt(x[6:].size))
     kept = np.polyfit(x.ravel(), y.ravel(), 1)[0]
     assert abs(kept - 1) > 10 * scatter
     assert "few_pixels_left_out" not in failed(r["gain"])
@@ -546,16 +694,16 @@ def test_bilinear_resampling_is_read_to_two_hundredths_of_a_pixel():
     assert r["shift_y"].value == pytest.approx(0, abs=0.02)
 
 
-def test_a_shift_too_noisy_to_measure_is_unknown_not_zero_for_the_gain():
-    # Noise of 0.5 of full scale buries the shift, but the gain, which needs no
-    # alignment to be measured, still has a scatter under 0.1. A textured scene
-    # shifted by 0.3 pixel could be biased by an unknown amount, so the check fails.
+def test_a_shift_too_noisy_to_measure_is_unknown_and_the_gain_is_not_read_across_it():
+    # Noise of 0.5 of full scale buries the shift. A textured scene shifted by 0.3 pixel
+    # could be biased by an unknown amount at every bin but those along the stripes' axis,
+    # and a picture with detail along both axes has none of those, so there is no gain.
     x = scene((256, 256), seed=26, power=0.0)
     y = x + 0.5 * np.random.default_rng(3).standard_normal(x.shape)
     r = read(y, x)
     assert r["shift_x"].value is None and "has_structure" in failed(r["shift_x"])
-    assert r["gain"].value is not None and r["gain"].spread < 0.1
-    assert "aligned" in failed(r["gain"])
+    assert r["gain"].value is None and r["offset"].value is None
+    assert "shift_known" in failed(r["gain"])
     assert "texture_cancels" in failed(r["added_noise"])
 
 
@@ -577,16 +725,29 @@ def test_the_stated_shift_spread_matches_the_scatter_over_many_noise_draws():
         assert 0.7 <= ratio <= 1.3, (axis, ratio)
 
 
-def test_a_whole_pixel_step_that_was_missed_is_flagged(monkeypatch):
+def test_a_whole_pixel_step_that_was_missed_is_flagged_when_the_refit_is_off(monkeypatch):
     import noise_analyzer.compare as module
 
     # With the whole pixel part taken as 0, a true shift of 1.4 is left to the plane fit, which
     # finds it but is asked for more than the 0.75 it may have left.
     monkeypatch.setattr(module, "_whole_pixel_part", lambda *_: (0, 0))
+    monkeypatch.setattr(module, "MAX_REFITS", 0)
     x = scene(SHAPE, seed=27, fmax=0.3)
     r = read(scene(SHAPE, seed=27, fmax=0.3, shift=(1.4, 0)), x)
     assert "whole_pixel_step_found" in failed(r["shift_x"])
     assert "whole_pixel_step_found" not in failed(read(x, x)["shift_x"])
+
+
+def test_a_whole_pixel_step_that_was_missed_is_moved_and_fitted_again(monkeypatch):
+    import noise_analyzer.compare as module
+
+    monkeypatch.setattr(module, "_whole_pixel_part", lambda *_: (0, 0))
+    x = scene(SHAPE, seed=27, fmax=0.3)
+    r = read(scene(SHAPE, seed=27, fmax=0.3, shift=(1.4, 0)), x)
+    assert not failed(r["shift_x"]) and not failed(r["shift_y"])
+    assert r["shift_x"].value == pytest.approx(1.4, abs=0.01)
+    assert r["shift_x"].details["refits"] == 1
+    assert r["shift_x"].details["whole_pixels_x"] == 1
 
 
 def test_scene_content_that_differs_in_part_of_the_picture_bends_the_bell_curve():
