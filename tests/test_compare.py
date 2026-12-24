@@ -1,0 +1,412 @@
+"""Build step 2a: a test picture against a clean reference of the same size.
+
+Every expected value is a planted number or comes from the math of the
+reference-comparison section of docs/math-walkthrough.html, never from what the
+code returned. Scenes are sums of sinusoids evaluated at (p - shift), so a
+shifted copy is exact and made without the code under test. The median rule's
+relative scatter from n blocks is 1.1664 / sqrt(n); "k scatters" below means k
+times that.
+"""
+
+import json
+import math
+from functools import cache
+
+import numpy as np
+import pytest
+
+from noise_analyzer import compare, from_array
+from noise_analyzer.measure import compute_bands, noise_level
+
+LUMA_GAIN = math.sqrt(0.2126**2 + 0.7152**2 + 0.0722**2)  # 0.7496
+SCATTER = 1.1664  # derived on the page; not read from the code under test
+ROUNDING = 1 / 12  # variance added by rounding to whole levels
+
+
+@cache
+def _components(seed, n, fmin, fmax, power, only_x):
+    rng = np.random.default_rng(seed)
+    angle = rng.uniform(0, 2 * np.pi, n)
+    radius = np.sqrt(rng.uniform(fmin**2, fmax**2, n))
+    fx, fy = radius * np.cos(angle), radius * np.sin(angle)
+    if only_x:
+        fx, fy = np.abs(fx) + 0.02, np.zeros(n)
+    amp = radius**-power
+    amp = amp / math.sqrt(float((amp**2).sum()) / 2)  # unit variance
+    return fx, fy, amp, rng.uniform(0, 2 * np.pi, n)
+
+
+def scene(shape, seed=0, *, fmax=0.45, power=0.5, fmin=0.01, n=100, only_x=False, shift=(0, 0)):
+    """Brightness in (0.15, 0.85): a sum of sinusoids of unit variance, soft-limited.
+
+    The picture is the analytic function at (column - shift_x, row - shift_y),
+    so y(p) = x(p - shift) holds exactly for any real shift.
+    """
+    fx, fy, amp, phase = _components(seed, n, fmin, fmax, power, only_x)
+    rows = np.arange(shape[0])[:, None, None] - shift[1]
+    cols = np.arange(shape[1])[None, :, None] - shift[0]
+    total = (amp * np.cos(2 * np.pi * (fx * cols + fy * rows) + phase)).sum(axis=2)
+    return 0.5 + 0.35 * np.tanh(0.12 * total / 0.35)
+
+
+def noisy(values, sigma_levels, seed):
+    return values + sigma_levels / 255 * np.random.default_rng(seed).standard_normal(values.shape)
+
+
+def as_8bit(values):
+    return np.clip(np.rint(values * 255), 1, 254).astype(np.uint8)
+
+
+def read(y, x, **kw):
+    kw.setdefault("transfer", "srgb")
+    results = compare(from_array(y, **kw), from_array(x, **kw))
+    return {r.name: r for r in results}
+
+
+def failed(result):
+    return {c.name for c in result.checks if not c.passed}
+
+
+def spreads(shape, k):
+    return k * SCATTER / math.sqrt((shape[0] // 2) * (shape[1] // 2))
+
+
+def assert_within(actual, expected, rel):
+    assert actual is not None
+    off = abs(actual - expected) / abs(expected)
+    assert off <= rel, f"got {actual:.5g}, want {expected:.5g} within {rel:.2%}, off by {off:.2%}"
+
+
+SHAPE = (128, 128)
+
+
+# ---------- the difference ----------
+
+
+def test_identical_pictures_differ_by_nothing_and_every_check_passes():
+    x = scene(SHAPE)
+    r = read(x, x)
+    assert r["difference_mean"].value == 0 and r["difference_rms"].value == 0
+    assert r["difference_rms"].details["psnr_db"] is None
+    assert r["gain"].value == pytest.approx(1, abs=1e-9)
+    assert r["offset"].value == pytest.approx(0, abs=1e-9)
+    # A shift that is exactly 0 gives phases of exactly 0, so the plane fit is exact.
+    assert r["shift_x"].value == pytest.approx(0, abs=1e-9)
+    assert r["shift_y"].value == pytest.approx(0, abs=1e-9)
+    assert r["added_noise"].value == 0
+    for result in r.values():
+        assert result.checks_passed, (result.name, failed(result))
+
+
+def test_a_planted_offset_gain_and_both_come_back():
+    x = scene(SHAPE, seed=1)
+    mean_x = float(x.mean())
+    for gain, offset in ((1.0, 0.05), (0.8, 0.0), (1.1, -0.03)):
+        r = read(gain * x + offset, x)
+        # d = (gain - 1) x + offset, so its mean is (gain - 1) mean(x) + offset. The
+        # tolerance is float32 storage of the brightness, 6e-8 relative.
+        want = (gain - 1) * mean_x + offset
+        assert r["difference_mean"].value == pytest.approx(want, abs=1e-6)
+        assert r["gain"].value == pytest.approx(gain, abs=1e-5)
+        assert r["offset"].value == pytest.approx(offset, abs=1e-5)
+        # Nothing but the line is between the pictures, so nothing is left over.
+        assert r["added_noise"].value == pytest.approx(0, abs=1e-6)
+
+
+def test_the_gain_and_offset_scatter_follow_the_line_fit_formulas():
+    # Planted: gain 0.9, offset 0.04, noise 4 levels. The textbook scatter of a
+    # least-squares slope is sigma / (sd(x) sqrt(n)), of the intercept
+    # sigma sqrt(1/n + mean^2 / (n var)).
+    x = scene(SHAPE, seed=2)
+    sigma = 4 / 255
+    r = read(0.9 * x + 0.04 + sigma * np.random.default_rng(5).standard_normal(SHAPE), x)
+    n = x.size
+    want_gain = sigma / (x.std() * math.sqrt(n))
+    want_offset = sigma * math.sqrt(1 / n + x.mean() ** 2 / (n * x.var()))
+    assert r["gain"].spread == pytest.approx(want_gain, rel=0.05)
+    assert r["offset"].spread == pytest.approx(want_offset, rel=0.05)
+    assert abs(r["gain"].value - 0.9) <= 3 * want_gain
+    assert abs(r["offset"].value - 0.04) <= 3 * want_offset
+    # The remainder is y - gain * x, whose noise is the planted 4 levels.
+    assert_within(r["added_noise"].value, sigma, spreads(SHAPE, 3))
+    assert r["added_noise"].details["remainder"] == "y minus gain times x"
+
+
+def test_the_difference_scatter_follows_the_independent_pixel_formulas():
+    # d is pure Gaussian noise of sigma 5 levels: the mean scatters by sigma / sqrt(n) and
+    # the root mean square by sigma / sqrt(2 n) (variance of a mean square is 2 sigma^4 / n).
+    x = scene((256, 256), seed=3)
+    sigma = 5 / 255
+    r = read(noisy(x, 5, 6), x)
+    n = x.size
+    assert r["difference_mean"].spread == pytest.approx(sigma / math.sqrt(n), rel=0.05)
+    assert r["difference_rms"].spread == pytest.approx(sigma / math.sqrt(2 * n), rel=0.05)
+    assert abs(r["difference_mean"].value) <= 3 * sigma / math.sqrt(n)
+    assert abs(r["difference_rms"].value - sigma) <= 3 * sigma / math.sqrt(2 * n)
+    assert r["difference_rms"].details["psnr_db"] == pytest.approx(-20 * math.log10(sigma), abs=0.1)
+
+
+# ---------- the noise left over ----------
+
+
+def one_picture_reading(y):
+    image = from_array(y, transfer="srgb")
+    return noise_level(compute_bands(image), image).value
+
+
+@pytest.mark.parametrize("sigma", [1, 5, 10])
+@pytest.mark.parametrize("kind", ["float", "8bit", "colour"])
+def test_planted_noise_comes_back_on_a_strongly_textured_scene(kind, sigma):
+    shape = (256, 256)
+    if kind == "colour":
+        x = np.stack([scene(shape, seed=10 + c, power=0.0) for c in range(3)], axis=2)
+    else:
+        x = scene(shape, seed=10, power=0.0)
+    y = noisy(x, sigma, seed=sigma)
+    # Rounding y to whole levels adds 1/12 of a squared level. Brightness of independent
+    # colour channels mixes them with squared weights summing to 0.7496^2.
+    want = sigma / 255
+    if kind != "float":
+        y = as_8bit(y)
+        want = math.sqrt(sigma**2 + ROUNDING) / 255
+    if kind == "colour":
+        want *= LUMA_GAIN
+    r = read(y, x)
+    # Three scatters of the median rule from the 128 x 128 blocks of the remainder.
+    assert_within(r["added_noise"].value, want, spreads(shape, 3))
+    assert r["added_noise"].checks_passed, failed(r["added_noise"])
+    # The picture alone reads the scene's texture as noise, which is the reason for this slice.
+    assert one_picture_reading(y) > 2 * want
+
+
+@pytest.mark.parametrize("sigma", [3, 5])
+def test_two_8bit_files_keep_the_remainder_on_the_grid_of_whole_levels(sigma):
+    shape = (256, 256)
+    x = as_8bit(scene(shape, seed=11, power=0.0))
+    # The noise is rounded, so d is whole numbers and its variance is sigma^2 + 1/12.
+    y = np.clip(x.astype(float) + np.rint(noisy(np.zeros(shape), sigma, 4) * 255), 1, 254)
+    r = read(y.astype(np.uint8), x)
+    assert r["added_noise"].details["rounding_floor"] == pytest.approx(1 / 255 / math.sqrt(12))
+    assert_within(r["added_noise"].value, math.sqrt(sigma**2 + ROUNDING) / 255, spreads(shape, 3))
+    assert r["added_noise"].checks_passed, failed(r["added_noise"])
+
+
+# ---------- the shift ----------
+
+SHIFTS = [
+    (3, 0),
+    (-5, 0),
+    (0, 2),
+    (0, -4),
+    (0.5, 0),
+    (-0.3, 0),
+    (0, 0.25),
+    (0, -0.5),
+    (0.37, -0.62),
+    (7.3, -2.6),
+    (-6.5, 4.4),
+]
+
+
+@pytest.mark.parametrize("shift", SHIFTS)
+def test_planted_shifts_come_back_to_two_hundredths_of_a_pixel_without_noise(shift):
+    # Positive shift_x means y's content sits to the right, positive shift_y lower.
+    x = scene(SHAPE, seed=20)
+    r = read(scene(SHAPE, seed=20, shift=shift), x)
+    # 0.02 pixel is the aim of the slice; the measured error is under 0.002.
+    assert r["shift_x"].value == pytest.approx(shift[0], abs=0.02)
+    assert r["shift_y"].value == pytest.approx(shift[1], abs=0.02)
+    for name in ("shift_x", "shift_y"):
+        assert not {"has_structure", "whole_pixel_step_found", "enough_pixels"} & failed(r[name])
+
+
+@pytest.mark.parametrize("shift", SHIFTS)
+def test_planted_shifts_come_back_within_three_spreads_with_noise(shift):
+    x = scene(SHAPE, seed=21)
+    y = noisy(scene(SHAPE, seed=21, shift=shift), 5, seed=7)
+    r = read(y, x)
+    for axis, name in enumerate(("shift_x", "shift_y")):
+        result = r[name]
+        # The stated spread is checked against the seed-to-seed scatter in
+        # scratch/run/spread_check.py (200 seeds); here the reading must lie within three of it.
+        assert abs(result.value - shift[axis]) <= 3 * result.spread, (name, result.value)
+        assert result.spread < 0.05
+        assert result.checks_passed, failed(result)
+
+
+def test_a_whole_pixel_shift_is_found_through_heavy_noise():
+    x = scene((256, 256), seed=22)
+    y = noisy(scene((256, 256), seed=22, shift=(9, -6)), 20, seed=3)
+    r = read(y, x)
+    assert abs(r["shift_x"].value - 9) <= 3 * r["shift_x"].spread
+    assert abs(r["shift_y"].value + 6) <= 3 * r["shift_y"].spread
+
+
+def test_stripes_in_one_direction_have_no_shift_across_them():
+    # Detail varies along x only. A shift along y moves nothing, so it cannot be measured.
+    x = scene(SHAPE, seed=23, only_x=True, fmax=0.2)
+    for sigma in (0, 5):
+        y = noisy(scene(SHAPE, seed=23, only_x=True, fmax=0.2, shift=(1.3, 0.7)), sigma, seed=2)
+        r = read(y, x)
+        assert r["shift_y"].value is None and r["shift_y"].spread is None
+        assert "has_structure" in failed(r["shift_y"])
+        assert abs(r["shift_x"].value - 1.3) <= max(3 * r["shift_x"].spread, 0.02)
+        assert "has_structure" not in failed(r["shift_x"])
+        # A shift that is not known along y is not taken as zero in the gain's check, but
+        # these stripes have no detail along y, so nothing there can bias anything.
+        assert r["gain"].value is not None
+
+
+def test_noisy_stripes_do_not_invent_a_shift_across_them():
+    x = scene(SHAPE, seed=24, only_x=True, fmax=0.2)
+    y = noisy(scene(SHAPE, seed=24, only_x=True, fmax=0.2), 15, seed=9)
+    assert read(y, x)["shift_y"].value is None
+
+
+def test_a_flat_reference_has_no_shift_and_no_gain_but_still_gives_the_noise():
+    # Under 160 pixels a side the whiteness check cannot vouch for white noise (step 1).
+    big = (256, 256)
+    flat = np.full(big, 0.4)
+    r = read(noisy(flat, 4, seed=1), flat)
+    for name in ("shift_x", "shift_y"):
+        assert r[name].value is None and "has_structure" in failed(r[name])
+    assert r["gain"].value is None and r["offset"].value is None
+    assert "reference_has_contrast" in failed(r["gain"])
+    assert_within(r["added_noise"].value, 4 / 255, spreads(big, 3))
+    assert r["added_noise"].checks_passed, failed(r["added_noise"])
+    assert r["difference_mean"].value == pytest.approx(0, abs=3 * 4 / 255 / 256)
+
+
+def test_a_reference_with_almost_no_contrast_has_no_gain():
+    # sd 1e-4 of full scale against noise of 5 levels: the slope scatters by
+    # (5/255) / (1e-4 * 128), far over the limit of 0.1.
+    x = 0.5 + 1e-4 * np.random.default_rng(1).standard_normal(SHAPE)
+    r = read(noisy(x, 5, seed=2), x)
+    assert r["gain"].value is None and r["offset"].value is None
+    assert "reference_has_contrast" in failed(r["gain"])
+
+
+# ---------- what the shift does to the other readings ----------
+
+
+def test_a_shift_biases_the_gain_as_the_autocorrelation_says_and_fails_aligned():
+    x = scene(SHAPE, seed=30, power=0.0)
+    for shift, aligned in (((0, 0), True), ((0.5, -0.3), False)):
+        y = scene(SHAPE, seed=30, power=0.0, shift=shift)
+        r = read(y, x)
+        # The regression slope of y on x is cov(x, y) / var(x), the lag-s autocorrelation.
+        true_slope = float(np.cov(x.ravel(), y.ravel())[0, 1] / x.var(ddof=1))
+        assert r["gain"].value == pytest.approx(true_slope, abs=1e-6)
+        check = next(c for c in r["gain"].checks if c.name == "aligned")
+        assert check.passed is aligned
+        # The loss the shift is predicted to cause, from the spectrum alone. Its error
+        # is the Hann window's, which moves it by up to a tenth of itself here.
+        assert check.value == pytest.approx(1 - true_slope, abs=0.1 * (1 - true_slope) + 1e-4)
+        assert ("aligned" in failed(r["offset"])) is (not aligned)
+
+
+def test_the_scene_texture_a_shift_leaves_behind_is_predicted_and_flagged():
+    x = scene(SHAPE, seed=31, power=0.0)
+    y = scene(SHAPE, seed=31, power=0.0, shift=(0.4, 0.0))
+    r = read(y, x)
+    # The remainder is d = y - x; its HH has this spread whatever the noise is.
+    diff = y - x
+    hh = (diff[0::2, 0::2] - diff[0::2, 1::2] - diff[1::2, 0::2] + diff[1::2, 1::2]) / 2
+    actual = float(np.sqrt(np.mean(hh**2)))
+    check = next(c for c in r["added_noise"].checks if c.name == "texture_cancels")
+    assert not check.passed
+    assert check.value == pytest.approx(actual, rel=0.15)
+    # With no shift, nothing is left and the check passes.
+    r0 = read(noisy(x, 5, seed=1), x)
+    assert next(c for c in r0["added_noise"].checks if c.name == "texture_cancels").passed
+
+
+# ---------- pixels that are not usable ----------
+
+
+def test_pixels_at_a_limit_stay_in_the_difference_and_out_of_the_fit():
+    x = scene(SHAPE, seed=40)
+    y = noisy(x, 3, seed=3)
+    y[:6] = 1.0  # 6 of 128 rows, 4.7%, pinned at full scale
+    r = read(y, x)
+    assert r["difference_mean"].value == pytest.approx(float((y - x).mean()), abs=1e-6)
+    assert r["difference_mean"].details["pixels"] == x.size
+    # The line is fitted on the 122 free rows, where the planted gain is 1 and noise 3 levels.
+    sigma = 3 / 255
+    scatter = sigma / (x[6:].std() * math.sqrt(x[6:].size))
+    assert abs(r["gain"].value - 1) <= 3 * scatter
+    assert_within(r["added_noise"].value, sigma, spreads((122, 128), 3))
+    # A fit that kept the pinned rows would be pulled far off, which is what the exclusion avoids.
+    kept = np.polyfit(x.ravel(), y.ravel(), 1)[0]
+    assert abs(kept - 1) > 10 * scatter
+    assert "few_pixels_left_out" not in failed(r["gain"])
+
+
+def test_too_many_pinned_pixels_fail_the_check_that_names_them():
+    x = scene(SHAPE, seed=41)
+    y = noisy(x, 3, seed=3)
+    y[:20] = 1.0  # 15.6% of the rows
+    r = read(y, x)
+    for name in ("gain", "offset", "shift_x"):
+        assert "few_pixels_left_out" in failed(r[name])
+    assert not r["added_noise"].checks_passed
+
+
+def test_transparent_pixels_are_left_out_of_every_reading():
+    x = np.dstack([scene(SHAPE, seed=42)] * 3)
+    y = x + 0.03
+    alpha = np.ones(SHAPE)
+    alpha[:16, :16] = 0
+    y[:16, :16] = 0.99  # what a hidden pixel may hold means nothing
+    rgba = lambda a: np.dstack([a, alpha])  # noqa: E731
+    r = read(rgba(y), rgba(x))
+    assert r["difference_mean"].value == pytest.approx(0.03, abs=1e-6)
+    assert r["difference_mean"].details["pixels"] == x.shape[0] * x.shape[1] - 256
+    assert r["offset"].value == pytest.approx(0.03, abs=1e-5)
+    assert r["shift_x"].value == pytest.approx(0, abs=0.01)
+    # The reference's own hidden pixels leave the readings too.
+    alpha_x = alpha.copy()
+    alpha_x[-16:, -16:] = 0
+    mixed = compare(
+        from_array(rgba(y), transfer="srgb"), from_array(np.dstack([x, alpha_x]), transfer="srgb")
+    )
+    assert mixed[0].details["pixels"] == x.shape[0] * x.shape[1] - 512
+
+
+# ---------- pictures that cannot be compared ----------
+
+
+def test_pictures_of_different_size_are_refused_with_both_sizes():
+    a = from_array(scene((64, 64)), transfer="srgb")
+    b = from_array(scene((64, 48)), transfer="srgb")
+    with pytest.raises(ValueError, match=r"reference is 48 x 64 but the test picture is 64 x 64"):
+        compare(a, b)
+    with pytest.raises(ValueError, match="same size"):
+        compare(b, a)
+
+
+def test_pictures_with_different_transfer_are_refused():
+    x = scene((64, 64))
+    with pytest.raises(ValueError, match="test picture is srgb and the reference is linear"):
+        compare(from_array(x, transfer="srgb"), from_array(x, transfer="linear"))
+    with pytest.raises(ValueError, match="--transfer"):
+        compare(from_array(x, transfer="linear"), from_array(x, transfer="srgb"))
+
+
+@pytest.mark.parametrize("size", [1, 2, 4, 15, 20, 33])
+def test_very_small_pictures_give_what_they_can_and_say_what_they_cannot(size):
+    shape = (size, size)
+    x = scene(shape, seed=50)
+    y = noisy(x + 0.02, 3, seed=size)
+    results = compare(from_array(y, transfer="srgb"), from_array(x, transfer="srgb"))
+    r = {res.name: res for res in results}
+    json.dumps([res.to_dict() for res in results], allow_nan=False)
+    assert r["difference_mean"].value is not None
+    if size < 16:
+        assert r["shift_x"].value is None and "enough_pixels" in failed(r["shift_x"])
+    if size * size < 64:
+        assert "enough_pixels" in failed(r["gain"]) and "enough_pixels" in failed(
+            r["difference_rms"]
+        )
+    # A picture this small has too few blocks for a noise level that can be trusted.
+    assert not r["added_noise"].checks_passed
