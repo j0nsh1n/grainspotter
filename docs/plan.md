@@ -102,7 +102,9 @@ per-region grids are both present. Measurement names, first wave:
 (curve, and gain and read noise when the data is linear), `impulse_density`,
 `periodic_peaks`, `block_grid`, `local_noise_map`, `whiteness_ratio`.
 
-Moved up to step 2: `reference_residual`. Second wave: `noise_spectrum`, `resampling_trace`,
+Built in step 2a: `difference_mean`, `difference_rms`, `shift_x`, `shift_y`, `gain`,
+`offset`, `added_noise` (they replace the planned `reference_residual`). Open in 2b:
+detail kept per scale, unrelated energy per scale, and the map. Second wave: `noise_spectrum`, `resampling_trace`,
 `jagged_edges`, `ringing`, `banding`, `quantization_step`.
 
 A reading never stands alone. If a check fails, the report names the check.
@@ -118,18 +120,19 @@ that turns the test red, and a picture.
 | Step | Adds | Pass mark |
 |---|---|---|
 | 1 (built 2026-12-23) | Loading, working image, result shape, report writer. Median rule, clipping mask, whiteness ratio. | Sigma within 5% on smooth scenes for sigma from 1 to 25; on whole-number pixels the target is sigma with the rounding variance 1/12 added. Ratio within 8% of 1 on white noise and of 2/7 after a 3 by 3 blur. |
-| 2 (next, design not yet agreed) | Comparison with a clean reference of the same size: the difference picture, its level, where it sits and what it is made of | To be set with the design. Planted noise must come back within three scatters without the single-picture checks |
+| 2a (built 2026-12-24) | Comparison with a clean reference of the same size: mean and rms of the difference, the shift in x and in y, gain and offset of the line y = gain * x + offset, and the noise left over once the reference is taken out (`added_noise`). Command `noise-analyzer TEST --reference REF`; the report gets one `comparison` block | Planted offset, gain and noise (1, 5 and 10 levels on a strongly textured scene, grey float, 8-bit and colour) come back within three scatters while the one-picture rule reads far too high. Planted shifts, whole and fractional, both signs, both axes, to 0.02 pixel without noise and within three stated spreads with noise. The stated spreads match the scatter over 200 seeds (ratio near 1) |
+| 2b (open) | Detail kept per scale, unrelated energy per scale, and a local map of the difference with its overlay picture | To be set with the design |
 | 3 | Local noise map and its overlay picture | Window scatter within a quarter of 1.17 / sqrt(n) |
 | 4 | Noise against brightness | Gain within four spreads of the planted value |
 | 5 | Impulses | 97% found at 1% density, about 4 false flags per million flat pixels at threshold 5 |
 | 6 | Fourier peaks with a floor that follows direction; grid search over period and offset | A stripe at one tenth of sigma found in a megapixel image; no peaks on straight-edged scenes |
 | 7 | Patch eigenvalues as a second opinion | Within 6% on a regular texture where the median rule reads double |
 
-Step 1 also has a deliberate-break runner, `tools/break_checks.py`. Step 1's
+Step 1 also has a deliberate-break runner, `tools/break_checks.py`; step 2a added its own breaks to it. Step 1's
 miss rate on pictures with known truth is still to be measured (decision 5).
 
 The math for steps 1 and 3 to 7 is in `docs/math-walkthrough.html`; the page
-has no section for the reference comparison yet. The second wave is
+has no section for the reference comparison (step 2a) yet; the lead writes it. The second wave is
 specified in `docs/research/` and starts with the noise spectrum, because it
 decides whether first-wave readings can be trusted on processed images.
 
