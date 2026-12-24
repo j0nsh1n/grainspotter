@@ -5,11 +5,16 @@ changing a rule or its test:
 
     uv run python tools/break_checks.py
 
+To share the list between copies of the project that run side by side, give each
+`--share I/N`: it runs every Nth break from the Ith. `BREAK_LAUNCHER` replaces the
+`uv run` that starts pytest, for a copy that has no environment of its own.
+
 Each entry is a label and the text edits that break the rule. The source files
 are restored after every run, also when a run is interrupted. Do not edit
-`src/` or run the tests while this is running. Takes about five minutes.
+`src/` or run the tests in the same tree while this is running.
 """
 
+import os
 import pathlib
 import re
 import subprocess
@@ -136,7 +141,7 @@ BREAKS = [
     ("pinned pixels left out of the difference", [(CMP, "d = (pair.y - pair.x)[pair.usable]", "d = (pair.y - pair.x)[pair.fit]")]),
     ("8-bit levels given for an unknown scale", [(CMP, "unsure = any(i.white_assumed and i.above_white for i in (pair.test, pair.reference))", "unsure = False")]),
     # the reference comparison: the shift
-    ("no window on the shift", [(CMP, "    return np.sin(np.pi * (np.arange(n) + 0.5) / n) ** 2\n", "    return np.ones(n)\n")]),
+    ("no window on the shift", [(CMP, "    return np.sin(np.pi * (np.arange(n) + offset + 0.5) / n) ** 2\n", "    return np.ones(n)\n")]),
     ("mean not taken out before the window", [(CMP, "    return (values - mean) * weight\n", "    return values * weight\n")]),
     ("shift sign flipped", [(CMP, "a = -2 * np.pi * np.stack(", "a = 2 * np.pi * np.stack(")]),
     ("whole pixel part not removed", [(CMP, "whole = _whole_pixel_part(first, (h, w))", "whole = (0, 0)")]),
@@ -150,22 +155,31 @@ BREAKS = [
     ("whole pixel step not checked", [(CMP, "            abs(fractions[axis]) <= MAX_FRACTION,\n", "            True,\n")]),
     ("small pictures given a shift", [(CMP, "        min(h, w) >= MIN_SIDE and n >= MIN_PIXELS,\n", "        True,\n")]),
     # the reference comparison: gain, offset and what a shift does to them
-    ("gain from the wrong regression", [(CMP, "    gain = float(((x - mean_x) * (y - mean_y)).sum()) / sxx\n", "    gain = float(((x - mean_x) * (y - mean_y)).sum()) / float(((y - mean_y) ** 2).sum())\n")]),
-    ("gain spread uses n", [(CMP, "residual_sd / math.sqrt(sxx)", "residual_sd / math.sqrt(n)")]),
-    ("offset spread without the mean", [(CMP, "math.sqrt(1 / n + mean_x**2 / sxx)", "math.sqrt(1 / n)")]),
-    ("no contrast check", [(CMP, "        gain_spread <= MAX_GAIN_SPREAD,\n", "        True,\n")]),
-    ("flat reference divides by zero", [(CMP, "    if sd_x <= SIGMA_FLOOR:\n", "    if False:\n")]),
-    ("aligned never fails", [(CMP, 'return Check("aligned", predicted[0] <= MAX_GAIN_BIAS, note, predicted[0])', 'return Check("aligned", True, note, predicted[0])')]),
-    ("wide gain bias allowed", [(CMP, "MAX_GAIN_BIAS = 0.01\n", "MAX_GAIN_BIAS = 0.9\n")]),
     ("unknown shift taken as zero", [(CMP, "        unknown = ((self.x is None) & (sp.fx != 0)) | ((self.y is None) & (sp.fy != 0))\n", "        unknown = np.zeros(sp.fx.shape, dtype=bool)\n")]),
-    ("flat reference leaves texture", [(CMP, "        if self.flat:\n            return 0.0, 0.0\n", "")]),
-    ("gain loss without the cosine", [(CMP, "1 - np.cos(theta))).sum() / total)", "np.cos(theta))).sum() / total)")]),
+    ("gain read from one term, so the blur pulls it", [(CMP, "    gain = float(coef[0])\n", "    gain = float(design[:, 0] @ y / (design[:, 0] @ design[:, 0]))\n")]),
+    ("gain read from a wide band", [(CMP, "GAIN_BAND = 0.1\n", "GAIN_BAND = 0.3\n")]),
+    ("shift not taken out of the cross-spectrum phase", [(CMP, "    turn = np.exp(2j * np.pi * (sp.fx[usable] * fraction_x + sp.fy[usable] * fraction_y))\n", "    turn = 1.0\n")]),
+    ("shift taken out the wrong way round", [(CMP, "    turn = np.exp(2j * np.pi * (", "    turn = np.exp(-2j * np.pi * (")]),
+    ("reference read through the unmoved window", [(CMP, "    if fraction_x != 0 or fraction_y != 0:\n", "    if False:\n")]),
+    ("model error left out of the gain's spread", [(CMP, "        math.hypot(spread, model_error),\n", "        spread,\n")]),
+    ("gain spread ignores the window", [(CMP, "* sp.bandwidth * float(inverse[0, 0]))", "* float(inverse[0, 0]))")]),
+    ("bins along an unknown axis not left out", [(CMP, "        usable &= np.abs(sp.fx) <= 1.01 / columns\n", "        pass\n")]),
+    ("unknown shift share never fails", [(CMP, "                transfer.unknown_share <= MAX_UNKNOWN_SHARE,\n", "                True,\n")]),
+    ("bin count never fails", [(CMP, "                transfer.gain is not None or transfer.dof >= MIN_GAIN_DOF,\n", "                True,\n")]),
+    ("gain read from too few bins", [(CMP, "    if m < 3 or dof < MIN_GAIN_DOF:\n", "    if m < 3:\n")]),
+    ("no contrast check", [(CMP, "        transfer.spread <= MAX_GAIN_SPREAD,\n", "        True,\n")]),
+    ("offset spread without the gain's", [(CMP, "        float(x.mean()) * transfer.spread,\n", "        0.0,\n")]),
+    ("offset taken as if the gain were 1", [(CMP, "    leftover = y - gain * x\n", "    leftover = y - x\n")]),
+    ("whole pixel part never refitted", [(CMP, "    while attempt.fit is not None and refits < MAX_REFITS:\n", "    while False:\n")]),
+    ("refit moves the wrong axes", [(CMP, "        step = (round(float(attempt.fit[0][1])), round(float(attempt.fit[0][0])))\n", "        step = (round(float(attempt.fit[0][0])), round(float(attempt.fit[0][1])))\n")]),
+    ("refit without a limit", [(CMP, "MAX_REFITS = 3\n", "MAX_REFITS = 30\n")]),
+    ("texture check never fails", [(CMP, "predicted <= allowed", "True")]),
+    ("remainder always the difference", [(CMP, "abs(gain.value - 1) <= max(3 * gain.spread, SIGMA_FLOOR)", "True")]),
+    ("remainder always gain-corrected", [(CMP, "abs(gain.value - 1) <= max(3 * gain.spread, SIGMA_FLOOR)", "False")]),
+    ("remainder gain-corrected for a gain the floor says is 1", [(CMP, "abs(gain.value - 1) <= max(3 * gain.spread, SIGMA_FLOOR)", "abs(gain.value - 1) <= 3 * gain.spread")]),
     ("leak without the HH filter", [(CMP, "        h2 = 4 * np.sin(np.pi * sp.fx) ** 2 * np.sin(np.pi * sp.fy) ** 2\n", "        h2 = 1.0\n")]),
     # the reference comparison: the noise left over
-    ("texture check never fails", [(CMP, "predicted[1] <= allowed", "True")]),
     ("wide texture allowance", [(CMP, "MAX_LEAK_SHARE = 0.2\n", "MAX_LEAK_SHARE = 50.0\n")]),
-    ("remainder always the difference", [(CMP, "abs(gain.value - 1) <= 3 * gain.spread", "True")]),
-    ("remainder always gain-corrected", [(CMP, "abs(gain.value - 1) <= 3 * gain.spread", "False")]),
     ("pinned pixels kept in the remainder", [(CMP, "piled=pair.usable & ~pair.fit,", "piled=np.zeros_like(pair.usable),")]),
     ("noise level checks dropped from the remainder", [(CMP, "    checks = level.checks + cross_checks(", "    checks = cross_checks(")]),
     ("blind spots left off the added noise", [(CMP, "blind_spots=NOISE_BLIND_SPOTS,\n", "blind_spots=(),\n")]),
@@ -193,7 +207,8 @@ def run_break(label: str, edits: list[tuple[str, str, str]]) -> bool:
     try:
         for name, text in texts.items():
             (SRC / name).write_text(text, newline="\n")
-        command = ["uv", "run", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"]
+        launcher = os.environ.get("BREAK_LAUNCHER", "uv run").split()
+        command = [*launcher, "pytest", "-q", "--no-header", "-p", "no:cacheprovider"]
         run = subprocess.run(command, capture_output=True, text=True, cwd=ROOT)
     finally:
         for name, text in originals.items():
@@ -213,8 +228,13 @@ def run_break(label: str, edits: list[tuple[str, str, str]]) -> bool:
 
 
 def main() -> int:
-    missed = [label for label, edits in BREAKS if not run_break(label, edits)]
-    print(f"{len(BREAKS)} breaks, {len(missed)} not caught")
+    """All breaks, or with `--share I/N` every Nth one from I, for runs in separate trees."""
+    chosen = BREAKS
+    if len(sys.argv) == 3 and sys.argv[1] == "--share":
+        index, count = (int(part) for part in sys.argv[2].split("/"))
+        chosen = BREAKS[index::count]
+    missed = [label for label, edits in chosen if not run_break(label, edits)]
+    print(f"{len(chosen)} breaks, {len(missed)} not caught")
     for label in missed:
         print(f"  not caught: {label}")
     return 1 if missed else 0
