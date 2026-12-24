@@ -16,9 +16,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from noise_analyzer import analyze, build_report, compare, from_array, load_image, write_report
+from noise_analyzer import analyze, build_report, from_array, load_image, write_report
 from noise_analyzer.cli import main
-from noise_analyzer.compare import comparison_block
+from noise_analyzer.compare import compare, comparison_block
 from noise_analyzer.measure import compute_bands, noise_level
 
 LUMA_GAIN = math.sqrt(0.2126**2 + 0.7152**2 + 0.0722**2)  # 0.7496
@@ -266,15 +266,20 @@ def test_noisy_stripes_do_not_invent_a_shift_across_them():
     assert read(y, x)["shift_y"].value is None
 
 
-def test_a_flat_reference_has_no_shift_and_no_gain_but_still_gives_the_noise():
+# 0.123456 is not exact in binary, so removing its mean leaves rounding noise, not zeros.
+@pytest.mark.parametrize("level", [0.4, 0.123456])
+def test_a_flat_reference_has_no_shift_and_no_gain_but_still_gives_the_noise(level):
     # Under 160 pixels a side the whiteness check cannot vouch for white noise (step 1).
     big = (256, 256)
-    flat = np.full(big, 0.4)
+    flat = np.full(big, level)
     r = read(noisy(flat, 4, seed=1), flat)
     for name in ("shift_x", "shift_y"):
         assert r[name].value is None and "has_structure" in failed(r[name])
     assert r["gain"].value is None and r["offset"].value is None
-    assert "reference_has_contrast" in failed(r["gain"])
+    # A flat reference has no texture to leak, so no shift can bias anything.
+    # Only the contrast fails.
+    assert failed(r["gain"]) == {"reference_has_contrast"}
+    assert failed(r["offset"]) == {"reference_has_contrast"}
     assert_within(r["added_noise"].value, 4 / 255, spreads(big, 3))
     assert r["added_noise"].checks_passed, failed(r["added_noise"])
     assert r["difference_mean"].value == pytest.approx(0, abs=3 * 4 / 255 / 256)
@@ -327,10 +332,17 @@ def test_the_scene_texture_a_shift_leaves_behind_is_predicted_and_flagged():
 # ---------- pixels that are not usable ----------
 
 
-def test_pixels_at_a_limit_stay_in_the_difference_and_out_of_the_fit():
+@pytest.mark.parametrize("pinned", ["test", "reference"])
+def test_pixels_at_a_limit_stay_in_the_difference_and_out_of_the_fit(pinned):
     x = scene(SHAPE, seed=40)
     y = noisy(x, 3, seed=3)
-    y[:6] = 1.0  # 6 of 128 rows, 4.7%, pinned at full scale
+    # 6 of 128 rows, 4.7%, are pinned at full scale in one picture and read 0.7 in the other.
+    if pinned == "test":
+        y[:6] = 1.0
+    else:
+        x = x.copy()
+        x[:6] = 1.0
+        y[:6] = 0.7
     r = read(y, x)
     assert r["difference_mean"].value == pytest.approx(float((y - x).mean()), abs=1e-6)
     assert r["difference_mean"].details["pixels"] == x.size
@@ -517,3 +529,94 @@ def test_the_help_says_the_options_apply_to_both_files(capsys):
         main(["--help"])
     text = " ".join(capsys.readouterr().out.split())
     assert text.count("applies to both files") == 2
+
+
+# ---------- limits of the shift and of the remainder ----------
+
+
+def test_bilinear_resampling_is_read_to_two_hundredths_of_a_pixel():
+    # y = 0.7 x(p) + 0.3 x(p - 1) moves the content by 0.3 pixel at low frequency. The phase of
+    # this kernel bends away from a plane at high frequency, which is why the plane is fitted
+    # below 0.25 cycles per pixel. Measured error: 0.018 at that band, 0.078 over the whole range.
+    x = scene(SHAPE, seed=25, fmax=0.45)
+    y = x.copy()
+    y[:, 1:] = 0.7 * x[:, 1:] + 0.3 * x[:, :-1]
+    r = read(y, x)
+    assert r["shift_x"].value == pytest.approx(0.3, abs=0.02)
+    assert r["shift_y"].value == pytest.approx(0, abs=0.02)
+
+
+def test_a_shift_too_noisy_to_measure_is_unknown_not_zero_for_the_gain():
+    # Noise of 0.5 of full scale buries the shift, but the gain, which needs no
+    # alignment to be measured, still has a scatter under 0.1. A textured scene
+    # shifted by 0.3 pixel could be biased by an unknown amount, so the check fails.
+    x = scene((256, 256), seed=26, power=0.0)
+    y = x + 0.5 * np.random.default_rng(3).standard_normal(x.shape)
+    r = read(y, x)
+    assert r["shift_x"].value is None and "has_structure" in failed(r["shift_x"])
+    assert r["gain"].value is not None and r["gain"].spread < 0.1
+    assert "aligned" in failed(r["gain"])
+    assert "texture_cancels" in failed(r["added_noise"])
+
+
+def test_the_stated_shift_spread_matches_the_scatter_over_many_noise_draws():
+    # Measured over 200 draws the ratio of scatter to stated spread is 0.85 to 1.12 for
+    # this case (scratch/run/spread_check.py). With 80 draws the ratio itself scatters by
+    # 1 / sqrt(2 * 80) = 8%, so 0.7 to 1.3 is about three of those around the measured value.
+    shift = (0.37, -0.62)
+    x = scene(SHAPE, seed=70)
+    truth = scene(SHAPE, seed=70, shift=shift)
+    found, stated = [[], []], [[], []]
+    for draw in range(80):
+        r = read(noisy(truth, 5, 1000 + draw), x)
+        for axis, name in enumerate(("shift_x", "shift_y")):
+            found[axis].append(r[name].value - shift[axis])
+            stated[axis].append(r[name].spread)
+    for axis in range(2):
+        ratio = float(np.std(found[axis], ddof=1) / np.mean(stated[axis]))
+        assert 0.7 <= ratio <= 1.3, (axis, ratio)
+
+
+def test_a_whole_pixel_step_that_was_missed_is_flagged(monkeypatch):
+    import noise_analyzer.compare as module
+
+    # With the whole pixel part taken as 0, a true shift of 1.4 is left to the plane fit, which
+    # finds it but is asked for more than the 0.75 it may have left.
+    monkeypatch.setattr(module, "_whole_pixel_part", lambda *_: (0, 0))
+    x = scene(SHAPE, seed=27, fmax=0.3)
+    r = read(scene(SHAPE, seed=27, fmax=0.3, shift=(1.4, 0)), x)
+    assert "whole_pixel_step_found" in failed(r["shift_x"])
+    assert "whole_pixel_step_found" not in failed(read(x, x)["shift_x"])
+
+
+def test_scene_content_that_differs_in_part_of_the_picture_bends_the_bell_curve():
+    shape = (256, 256)
+    x = scene(shape, seed=28, power=0.0)
+    y = noisy(x, 5, seed=4)
+    moved = scene(shape, seed=28, power=0.0, shift=(3, 2))
+    y[:96, :96] = noisy(moved, 5, seed=5)[:96, :96]  # 14% of the picture moved by 3 pixels
+    r = read(y, x)
+    assert "one_bell_curve" in failed(r["added_noise"])
+
+
+def test_every_reading_lists_what_its_checks_cannot_see_and_none_promises_anything():
+    x = scene(SHAPE, seed=29)
+    r = read(noisy(x, 5, 1), x)
+    for name, result in r.items():
+        assert result.blind_spots, name
+        text = " ".join(result.blind_spots + tuple(c.note for c in result.checks)).lower()
+        assert "reliable" not in text and "correct" not in text, name
+    spots = " ".join(r["added_noise"].blind_spots)
+    for phrase in ("rotation", "scaling", "local movement", "noise in the reference", "smoothing"):
+        assert phrase in spots, phrase
+    for name in ("shift_x", "gain", "offset"):
+        assert "rotation" in " ".join(r[name].blind_spots)
+
+
+def test_levels_wait_for_a_scale_that_fits_the_data():
+    # Float data above 1 has no known full scale, so 8-bit levels are not given.
+    x = 3 * scene(SHAPE, seed=30)
+    r = read(x + 0.1, x)
+    assert r["difference_mean"].details["in_8bit_levels"] is None
+    ok = read(scene(SHAPE, seed=30) + 0.1, scene(SHAPE, seed=30))
+    assert ok["difference_mean"].details["in_8bit_levels"] == pytest.approx(25.5, abs=0.01)

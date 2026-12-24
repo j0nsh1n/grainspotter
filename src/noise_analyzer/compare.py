@@ -87,6 +87,7 @@ OFFSET_BLIND_SPOTS = (
     "the offset is where the line meets a black reference, so it carries the gain's error "
     "multiplied by the reference's mean brightness",
     "a tone curve between the pictures is fitted by one straight line",
+    "rotation, scaling and local movement are not modelled and widen the residual",
     "pixels at a limit are left out of the fit",
 )
 NOISE_BLIND_SPOTS = (
