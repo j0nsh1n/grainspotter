@@ -234,11 +234,12 @@ def _hann(n: int) -> np.ndarray:
 class Spectra:
     """Half-plane spectra of a windowed pair, with what is needed to read them.
 
-    `energy` is the sum of squared window values E. `bandwidth` is the window's
-    equivalent noise bandwidth in bins, N E / (sum of window)^2, which is 2.25
-    for a full two-dimensional Hann window: neighbouring bins share noise, so
-    N bins carry only N / 2.25 independent values and a variance computed as if
-    they were independent is that much too small.
+    `energy` is the sum of squared window values E. `bandwidth` is
+    N sum(w^4) / E^2, which is 3.78 for a full two-dimensional Hann window.
+    Noise passes through the window once, and the signal's slope passes through
+    it once more, so a shift estimated from N bins as if they were independent
+    scatters 3.78 times too little in variance. The ratio is that of the window's
+    fourth power sum to the square of its second.
     """
 
     power: np.ndarray
@@ -278,7 +279,7 @@ def _spectra(x: np.ndarray, y: np.ndarray, mask: np.ndarray) -> Spectra:
         np.broadcast_to(multiplicity[None, :], fx_.shape),
         h * w,
         float((window**2).sum()),
-        h * w * float((window**2).sum()) / float(window.sum()) ** 2,
+        h * w * float((window**4).sum()) / float((window**2).sum()) ** 2,
         (h, w),
     )
 
@@ -469,8 +470,9 @@ def align(pair: Pair) -> Alignment:
             details=details,
         )
     shift, cov, misfit, bins, reach = fit
-    scale = max(misfit, 1.0)
-    spreads = [scale * math.sqrt(spectra.bandwidth * float(cov[i, i])) for i in range(2)]
+    # The misfit rescales the model's noise to what the phases show, so noise taken too
+    # high, by scene detail the shift leaves in HH, does not carry into the spread.
+    spreads = [misfit * math.sqrt(spectra.bandwidth * float(cov[i, i])) for i in range(2)]
     fractions = (float(shift[0]), float(shift[1]))
     details.update(
         {
