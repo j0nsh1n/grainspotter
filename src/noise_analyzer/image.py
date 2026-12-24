@@ -25,9 +25,12 @@ _SAMPLE = 200_000
 # How far from its grid a stored value may sit, as a share of the spacing.
 # Half-float storage moves 8-bit levels by up to 6%.
 _ON_GRID = 0.1
-# A limit is inferred where a channel's highest or lowest level holds more than
+# A pile-up is called where a channel's highest or lowest level holds more than
 # its tail allows. This is how far past that it must be, before chance is added.
 _PILE_MARGIN = 1.25
+# The last level must also hold this share of the channel's values. Counts of a
+# handful scatter more than the chance term assumes.
+_PILE_UP = 0.001
 # Whole numbers above this are not exact as 32-bit floats.
 _EXACT_FLOAT32 = 2**24
 
@@ -40,10 +43,12 @@ class WorkingImage:
     unless the caller said otherwise. `above_white` says some value exceeds it.
     `step` is the spacing of the stored values when they sit on an evenly
     spaced grid, measured from the data, else None. `at_low` and `at_high` mark
-    pixels where any colour channel sits exactly at 0, at `white`, or at a
-    value where the data piles up; noise there has been cut off. `invalid`
-    marks pixels that held NaN or infinity or were fully transparent; their
-    brightness is stored as 0 and must not be used.
+    pixels where any colour channel sits exactly at 0 or at `white`; noise
+    there has been cut off. `piled` marks pixels on a level at the end of a
+    channel's range where the values pile up, which is either a limit the file
+    does not state or a flat area. `invalid` marks pixels that held NaN or
+    infinity or were fully transparent; their brightness is stored as 0 and
+    must not be used.
     """
 
     luma: np.ndarray
@@ -57,6 +62,7 @@ class WorkingImage:
     channels: int
     at_low: np.ndarray
     at_high: np.ndarray
+    piled: np.ndarray
     invalid: np.ndarray
     notes: tuple[str, ...]
     source: str
@@ -124,7 +130,8 @@ def _piled_limit(levels: np.ndarray, counts: np.ndarray, highest: bool) -> float
     end, near, far = (float(counts[i]) for i in order)
     allowed = near * near / far
     chance = 3 * allowed * math.sqrt(4 / near + 1 / far) + 3 * math.sqrt(allowed)
-    return float(levels[order[0]]) if end > _PILE_MARGIN * allowed + chance else None
+    piled = end >= _PILE_UP * counts.sum() and end > _PILE_MARGIN * allowed + chance
+    return float(levels[order[0]]) if piled else None
 
 
 def from_array(
@@ -197,6 +204,7 @@ def from_array(
     if usable.shape[0] > _SAMPLE:
         picked = usable[np.random.default_rng(0).integers(0, usable.shape[0], _SAMPLE)]
     at_low, at_high = np.any(colour == 0, axis=2), np.any(colour == full, axis=2)
+    piled = np.zeros(invalid.shape, dtype=bool)
     top = float(usable.max()) if usable.size else full
     limits: set[float] = set()
     # Each channel is looked at alone. A limit at 115 in one channel is hidden
@@ -205,14 +213,14 @@ def from_array(
         levels, counts = np.unique(picked[:, channel], return_counts=True)
         ceiling = _piled_limit(levels, counts, highest=True)
         if ceiling is not None and ceiling != full:
-            at_high |= values[:, :, channel] == ceiling
+            piled |= values[:, :, channel] == ceiling
             limits.add(ceiling)
         floor = _piled_limit(levels, counts, highest=False)
         if floor is not None and floor != 0:
-            at_low |= values[:, :, channel] == floor
+            piled |= values[:, :, channel] == floor
             limits.add(floor)
     for limit in sorted(limits):
-        notes = notes + (f"values pile up at {limit:g}; counted as a limit",)
+        notes = notes + (f"values pile up at {limit:g}; left out as a limit or a flat area",)
     sample = picked.ravel()
     levels, counts = np.unique(sample, return_counts=True)
     white_assumed = white is None and bit_depth not in (1, 8)
@@ -239,6 +247,7 @@ def from_array(
         channels=int(arr.shape[2]),
         at_low=at_low & ~invalid,
         at_high=at_high & ~invalid,
+        piled=piled & ~invalid,
         invalid=invalid,
         notes=notes,
         source=source,
@@ -246,7 +255,7 @@ def from_array(
 
 
 def _pnm_maxval(path: Path) -> int | None:
-    """The largest sample value a PNM file declares, or None for a bitmap."""
+    """The largest sample value a PNM file declares; None for a bitmap or a float map."""
     fields: list[bytes] = []
     with path.open("rb") as f:
         while len(fields) < 4:
@@ -254,7 +263,7 @@ def _pnm_maxval(path: Path) -> int | None:
             if not line:
                 return None
             fields += line.split(b"#")[0].split()
-    return None if fields[0] in (b"P1", b"P4") else int(fields[3])
+    return int(fields[3]) if fields[0] in (b"P2", b"P3", b"P5", b"P6") else None
 
 
 def _file_bits(im: Image.Image, path: Path) -> int:
@@ -292,7 +301,7 @@ def load_image(
     notes: list[str] = []
     with Image.open(p) as im:
         bits = _file_bits(im, p)
-        if im.mode in _EIGHT_BIT_MODES and bits > 8:
+        if im.mode in _EIGHT_BIT_MODES | _TO_RGB_MODES and bits > 8:
             # Pillow hands these back as 8 bits per channel without saying so.
             raise ValueError(f"{p}: this 16-bit file would be cut to 8 bits; convert it to .npy")
         maxval = _pnm_maxval(p) if im.format == "PPM" else None
@@ -320,8 +329,10 @@ def load_image(
                 raise ValueError(f"{p}: 32-bit integer picture outside the 16-bit range")
             notes.append("32-bit integer picture read as 16-bit")
             data = data.astype(np.uint16)
-        if isinstance(key, int) and data.ndim == 2 and data.dtype != bool:
-            if im.format == "PNG" and bits < 8:
+        if isinstance(key, int) and data.ndim == 2:
+            if data.dtype == bool:
+                data, key = data.astype(np.uint8) * 255, key * 255
+            elif im.format == "PNG" and bits < 8:
                 # Pillow stretches low-depth grey to 0-255 and leaves the key as stored.
                 key = key * 255 // (2**bits - 1)
             opaque = np.iinfo(data.dtype).max

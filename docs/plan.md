@@ -39,6 +39,22 @@ being followed from step 1. The rest is the lead's proposal and can change.
      and two do not (a scene class per picture, a periodic-pattern operator).
      All seven are recorded there as proposals; none is built.
 
+## Later decisions (owner, 2026-12-23, after three reviews of step 1)
+
+5. What a passed check means. Three review rounds each found pictures that
+   gave a wrong noise level with every check passed. The owner chose this:
+   the report says "all checks passed" and never "reliable"; the noise
+   level lists what its checks cannot see, and later readings get their own
+   lists; plain bugs get fixed; and the real miss
+   rate is measured on pictures with known truth. Reviews of this code look
+   for bugs, not for any input that can fool it.
+6. Reference pictures. The owner compares against renders at native
+   resolution, so a clean reference of the same size is often at hand.
+   Comparison with a reference moves up to build step 2. It avoids most of
+   the blind spots of the single-picture methods.
+7. Rule files. `AGENTS.md` and `spec.md` are created from the kit's
+   templates, and the owner reads them before they are committed.
+
 ## Shape of the program
 
 ```
@@ -52,21 +68,6 @@ load file -> working image -> detectors -> report -> pictures
 - **Detector.** A function from a working image to one result. Detectors do
   not call each other. Shared intermediate data, such as the HH values that
   four detectors read, is computed once and passed in.
-## Later decisions (owner, 2026-12-23, after three reviews of step 1)
-
-5. What a passed check means. Three review rounds each found pictures that
-   gave a wrong noise level with every check passed. The owner chose this:
-   the report says "all checks passed" and never "reliable"; each reading
-   lists what its checks cannot see; plain bugs get fixed; and the real miss
-   rate is measured on pictures with known truth. Reviews of this code look
-   for bugs, not for any input that can fool it.
-6. Reference pictures. The owner compares against renders at native
-   resolution, so a clean reference of the same size is often at hand.
-   Comparison with a reference moves up to build step 2. It avoids most of
-   the blind spots of the single-picture methods.
-7. Rule files. `AGENTS.md` and `spec.md` are created from the kit's
-   templates, and the owner reads them before they are committed.
-
 - **Result.** Every detector returns the same shape, so the report, the
   pictures and the tests each have one thing to read:
 

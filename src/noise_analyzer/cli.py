@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--out would overwrite the input image")
     results = analyze(image)
     assumed = " (assumed)" if image.transfer_assumed else ""
-    depth = f"{image.bit_depth}-bit" if image.bit_depth else "float"
+    depth = f"{image.bit_depth}-bit" if image.bit_depth else f"full scale {image.white:g}"
     print(f"{image.source}: {image.width} x {image.height}, {depth}, {image.transfer}{assumed}")
     for note in image.notes:
         print(f"  note: {note}")

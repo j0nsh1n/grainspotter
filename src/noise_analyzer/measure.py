@@ -24,7 +24,7 @@ MAX_EXCLUDED = 0.10
 MAX_TIED = 0.02
 # The bell-curve check compares the share of |HH| under two thresholds, near the
 # 25% and 90% points, with what one half-bell curve of the measured width
-# predicts. Plain noise on whole-number pixels sits within 0.005 of the curve
+# predicts. Plain noise on whole-number pixels sits within 0.006 of the curve
 # (measured for sigma from 1 to 10), so 0.01 is allowed before chance is added.
 CURVE_POINTS = (0.25, 0.9)
 MAX_SHARE_GAP = 0.01
@@ -38,8 +38,10 @@ NOISE_LEVEL_BLIND_SPOTS = (
     "when the noise spans only a few stored levels or the limit applies to part of "
     "the picture",
     "clipping that later processing has smoothed over is not seen",
-    "smoothing that lowers the reading by under 5% at 512 pixels a side, "
-    "or by under 9% below 384 pixels, can pass the whiteness check",
+    "smoothing can pass the whiteness check when it lowers the reading by up to "
+    "5% at 512 pixels a side, 8% at 256 or 12% at 160",
+    "noise whose strength varies moderately with brightness or across the picture "
+    "passes and is blended into one number",
     "noise that differs between colour channels is blended into one brightness reading",
     "a flat area of a few percent of the picture passes and lowers the reading by a few percent",
     "bit depth is confirmed for PNG, TIFF, PNM and SGI files only",
@@ -155,9 +157,11 @@ def curve_gaps(values: np.ndarray, sigma: float, step: float | None) -> list[tup
         k = math.floor(sigma * MAD_K / step + 0.5)
         low, high = max(0.0, (k - 0.5) * step), (k + 0.5) * step
         want = predicted(high) - predicted(low)
-        got = float(np.mean((values >= low) & (values < high)))
-        chance = math.sqrt(want * (1 - want) / n) / want
-        gaps.append((got / want - 1, MAX_CELL_GAP + 3 * chance))
+        # A cell so far out or so narrow that the curve gives it nothing has no share to compare.
+        if want > 0:
+            got = float(np.mean((values >= low) & (values < high)))
+            chance = math.sqrt(want * (1 - want) / n) / want
+            gaps.append((got / want - 1, MAX_CELL_GAP + 3 * chance))
     return gaps
 
 
@@ -186,7 +190,7 @@ class Bands:
 
 
 def compute_bands(image: WorkingImage) -> Bands:
-    bad = image.at_low | image.at_high | image.invalid
+    bad = image.at_low | image.at_high | image.piled | image.invalid
     ll, hh = haar_level(image.luma)
     bad1 = _block_any(bad)
     _, hh2 = haar_level(ll)
@@ -213,7 +217,7 @@ def noise_level(bands: Bands, image: WorkingImage) -> Result:
         Check(
             "few_blocks_excluded",
             share <= MAX_EXCLUDED,
-            f"{excluded} blocks touch a pinned, non-finite or transparent pixel",
+            f"{excluded} blocks touch a pinned, piled-up, non-finite or transparent pixel",
             share,
         ),
     )
@@ -278,18 +282,17 @@ def noise_level(bands: Bands, image: WorkingImage) -> Result:
 
 
 def clipped_fraction(image: WorkingImage) -> Result:
-    """Share of pixels with a channel pinned at a limit. An exact count."""
+    """Share of pixels with a channel pinned at 0 or at full scale. An exact count.
+
+    Pixels on a level where values pile up are counted apart, in the details.
+    Such a level is a limit the file does not state or a flat area, and the
+    counts cannot say which.
+    """
     low = int(np.count_nonzero(image.at_low))
     high = int(np.count_nonzero(image.at_high))
     either = int(np.count_nonzero(image.at_low | image.at_high))
-    return Result(
-        "clipped_fraction",
-        either / image.luma.size,
-        "fraction",
-        None,
-        (),
-        {"at_low": low, "at_high": high},
-    )
+    details = {"at_low": low, "at_high": high, "piled": int(np.count_nonzero(image.piled))}
+    return Result("clipped_fraction", either / image.luma.size, "fraction", None, (), details)
 
 
 def whiteness_ratio(bands: Bands) -> Result:

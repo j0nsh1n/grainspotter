@@ -5,6 +5,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from noise_analyzer.image import WorkingImage
 from noise_analyzer.measure import clipped_fraction, compute_bands, noise_level, whiteness_ratio
 from noise_analyzer.result import Check, Result
@@ -17,24 +19,25 @@ MAX_CLIPPED = 0.01
 # 0.009. Mild smoothing moves the ratio about 1.4 times as far as it lowers the
 # noise level, so 0.03 stands for a level about 2% low.
 WHITE_MARGIN = 0.03
-# A ratio that scatters by more than this cannot show smoothing that lowers the
-# noise level by a tenth, so the comparison is not made.
+# Beyond this scatter the ratio says too little and the comparison is not made.
+# At the limit, 160 pixels a side, smoothing that lowers the noise level by a
+# tenth is still caught four times in five (measured).
 MAX_RATIO_SPREAD = 1 / 30
 
 
 def _cross_checks(image: WorkingImage, clipped: Result, white: Result) -> tuple[Check, ...]:
     """Checks on the noise level that need another reading or the whole image."""
-    share = clipped.value or 0.0
+    share = float(np.mean(image.at_low | image.at_high | image.piled))
     checks = [
         Check(
             "little_clipping",
             share <= MAX_CLIPPED,
-            "pinned pixels lost part of their noise, and so did pixels just short of the limit",
+            "pixels at a limit lost part of their noise, and so did pixels just short of it",
             share,
         )
     ]
     if white.value is None or white.spread is None:
-        usable = image.luma[~(image.invalid | image.at_low | image.at_high)]
+        usable = image.luma[~(image.invalid | image.at_low | image.at_high | image.piled)]
         constant = usable.size > 0 and float(usable.max()) == float(usable.min())
         note = "no reading at the next scale to compare with; only a constant image passes"
         checks.append(Check("noise_is_white", constant, note))

@@ -81,8 +81,11 @@ def write_png(path, width, height, bit_depth, colour_type, rows, extra=()):
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + body)
 
 
-def write_tiff(path, pixels):
-    """An uncompressed 16-bit TIFF written by hand; Pillow will not save colour this deep."""
+def write_tiff(path, pixels, photometric=2):
+    """An uncompressed 16-bit TIFF written by hand; Pillow will not save colour this deep.
+
+    `photometric` 2 is RGB and 5 is the four inks of print.
+    """
     height, width, channels = pixels.shape
     raster = pixels.astype("<u2").tobytes()
     count = 10
@@ -97,8 +100,8 @@ def write_tiff(path, pixels):
 
     entries = [
         short(256, width), short(257, height), long(258, 3, channels, bits_at), short(259, 1),
-        short(262, 2), long(273, 4, 1, raster_at), short(277, channels), short(278, height),
-        long(279, 4, 1, len(raster)), short(284, 1),
+        short(262, photometric), long(273, 4, 1, raster_at), short(277, channels),
+        short(278, height), long(279, 4, 1, len(raster)), short(284, 1),
     ]  # fmt: skip
     directory = struct.pack("<H", count) + b"".join(entries) + struct.pack("<I", 0)
     depths = struct.pack(f"<{channels}H", *([16] * channels))
@@ -353,6 +356,26 @@ def test_deep_files_in_rarer_formats_are_refused_too(tmp_path):
             load_image(tmp_path / name)
 
 
+def test_a_float_map_loads_with_its_values(tmp_path):
+    # PFM: Pillow calls its format "PPM" too, and its third header field is a
+    # scale such as -1.0, not a largest value.
+    values = np.array([[0.25, 1.0], [7.5, 0.5]], dtype="<f4")
+    path = tmp_path / "a.pfm"
+    path.write_bytes(b"Pf\n2 2\n-1.0\n" + values.tobytes())
+    image = load_image(path)
+    assert sorted(image.luma.ravel().tolist()) == [0.25, 0.5, 1.0, 7.5]
+    assert image.bit_depth is None
+
+
+def test_16bit_ink_files_are_refused_like_16bit_colour(tmp_path):
+    ink = np.full((2, 2, 4), 30000)
+    write_tiff(tmp_path / "ink.tiff", ink, photometric=5)
+    with Image.open(tmp_path / "ink.tiff") as im:
+        assert im.mode == "CMYK"
+    with pytest.raises(ValueError, match="cut to 8 bits"):
+        load_image(tmp_path / "ink.tiff")
+
+
 def test_a_file_the_reader_rescaled_says_so(tmp_path):
     path = tmp_path / "twelve.pgm"
     path.write_bytes(b"P5\n2 2\n4095\n" + np.array([4095, 2000, 100, 0], dtype=">u2").tobytes())
@@ -370,6 +393,10 @@ def test_a_colour_key_in_low_depth_grey_is_matched_after_the_stretch(tmp_path):
     image = load_image(path)
     assert np.array_equal(image.invalid, np.array([[True, True, True, False]] * 2))
     assert image.luma[0, 3] == 170
+    # One bit per pixel: the row 1, 0, 1, 0 with 0 as the key.
+    path = tmp_path / "key1.png"
+    write_png(path, 4, 1, 1, 0, b"\x00\xa0", extra=[(b"tRNS", struct.pack(">H", 0))])
+    assert load_image(path).invalid.tolist() == [[False, True, False, True]]
 
 
 def test_whole_numbers_too_large_to_stay_exact_are_refused():
@@ -472,22 +499,68 @@ def test_ties_at_the_median_are_flagged_when_no_grid_was_found():
 # ---------- limits the file does not state ----------
 
 
-def test_values_piled_up_below_full_scale_count_as_pinned():
+def test_values_piled_up_below_full_scale_are_left_out_and_counted_apart():
     shape = (512, 512)
     data = np.minimum(np.rint(4095 + noise(shape, 30, seed=97)), 4095).astype(np.uint16)
     image = from_array(data)
     # A value lands on 4095 when the noise is above -0.5 before rounding.
     share = NormalDist().cdf(0.5 / 30)
     three_errors = 3 * math.sqrt(0.25 / data.size)
-    assert abs(float(image.at_high.mean()) - share) <= three_errors
+    assert abs(float(image.piled.mean()) - share) <= three_errors
+    assert not image.at_high.any()
     assert image.white_assumed and any("pile up at 4095" in note for note in image.notes)
     results = by_name(analyze(image))
-    assert abs(results["clipped_fraction"].value - share) <= three_errors
+    # Nothing sits at 0 or at 65535, so the exact count of clipped pixels is 0.
+    # The file cannot say whether 4095 is a limit or a flat area.
+    assert results["clipped_fraction"].value == 0
+    assert results["clipped_fraction"].details["piled"] == int(image.piled.sum())
+    assert not check(results["noise_level"], "little_clipping").passed
     assert not results["noise_level"].checks_passed
     pedestal = np.maximum(np.rint(64 + noise(shape, 3, seed=98)), 64).astype(np.uint16)
     low = from_array(pedestal)
-    assert abs(float(low.at_low.mean()) - NormalDist().cdf(0.5 / 3)) <= three_errors
+    assert abs(float(low.piled.mean()) - NormalDist().cdf(0.5 / 3)) <= three_errors
     assert any("pile up at 64" in note for note in low.notes)
+
+
+def test_a_flat_area_at_the_end_of_the_range_is_left_out_not_called_clipped():
+    shape = (512, 512)
+    x = np.tile(np.arange(512), (512, 1))
+    data = as_8bit(60 + 0.25 * x + noise(shape, 5, seed=103))
+    data[:150] = 240  # a plain background, brighter than the rest
+    image = from_array(data)
+    assert np.array_equal(image.piled, data == 240) and not image.at_high.any()
+    results = by_name(analyze(image))
+    assert results["clipped_fraction"].value == 0
+    assert results["clipped_fraction"].details["piled"] == 150 * 512
+    # The rest of the picture still gives its noise level. Measured together
+    # with the flat 29%, the reading would be 44% low.
+    level = results["noise_level"]
+    assert_within(level.value, math.sqrt(25 + ROUNDING), spreads((362, 512), 5) + 0.01)
+    assert not check(level, "few_blocks_excluded").passed
+
+
+@pytest.mark.parametrize("channels", [1, 3])
+def test_uncut_noise_never_gets_a_pile_up_note(channels):
+    # The last level of a tail holds a handful of pixels, and counts that small
+    # scatter more than a square-root rule allows for.
+    shape = (256, 256) if channels == 1 else (256, 256, 3)
+    for seed in range(100):
+        image = from_array(as_8bit(128 + noise(shape, 5, seed=900 + seed)))
+        assert not image.piled.any() and not image.notes, f"seed {seed}"
+
+
+def test_small_clean_pictures_rarely_get_a_pile_up_note():
+    # At 64 pixels a side, one pixel in a thousand is 4 pixels, so the floor on
+    # the last count no longer keeps chance out. The scatter terms of the rule
+    # have to. They allow three scatters at each of 6 ends, about 1 picture in
+    # 120 for exact bell-shaped scatter. Counts this small scatter more, so the
+    # pass mark is 1 clean picture in 20.
+    pictures = 200
+    noted = sum(
+        bool(from_array(as_8bit(128 + noise((64, 64, 3), 2, seed=1200 + seed))).notes)
+        for seed in range(pictures)
+    )
+    assert noted <= pictures // 20
 
 
 @pytest.mark.parametrize(("mean", "sigma"), [(128, 0.5), (128, 5), (128.42, 0.15)])
@@ -497,7 +570,7 @@ def test_an_ordinary_tail_is_not_taken_for_a_limit(mean, sigma):
     # At sigma 0.15 only 128 and 129 occur and 128 holds 70%: too few levels to
     # call either one a limit.
     image = from_array(as_8bit(mean + noise((512, 512), sigma, seed=99)))
-    assert not image.at_high.any() and not image.at_low.any()
+    assert not image.piled.any()
     assert not any("pile up" in note for note in image.notes)
 
 
@@ -505,7 +578,7 @@ def test_an_even_spread_of_levels_is_not_taken_for_a_limit():
     # Each of 216 levels holds 0.46% of the pixels, the end ones included.
     ramp = np.tile((20 + np.arange(432) // 2).astype(np.uint8), (64, 1))
     image = from_array(ramp)
-    assert not image.at_high.any() and not image.at_low.any()
+    assert not image.piled.any()
 
 
 def test_a_16bit_file_that_uses_few_bits_says_so():
@@ -524,7 +597,7 @@ def test_a_limit_in_one_colour_channel_is_found():
     # 0.9 sigma below its mean. Red runs from about 80 to 120, so 115 is not
     # the lowest value of the picture, only of its green channel.
     three_errors = 3 * math.sqrt(0.25 / (512 * 512))
-    assert abs(float(image.at_low.mean()) - NormalDist().cdf(-0.9)) <= three_errors
+    assert abs(float(image.piled.mean()) - NormalDist().cdf(-0.9)) <= three_errors
     assert any("pile up at 115" in note for note in image.notes)
     assert not by_name(analyze(image))["noise_level"].checks_passed
 
@@ -538,7 +611,7 @@ def test_a_limit_a_little_above_the_mean_is_found(sigma, above):
     data = np.minimum(np.rint(128 + noise((512, 512), sigma, seed=841)), limit).astype(np.uint8)
     image = from_array(data)
     share = 1 - NormalDist().cdf((limit - 0.5 - 128) / sigma)
-    assert abs(float(image.at_high.mean()) - share) <= 3 * math.sqrt(0.25 / data.size)
+    assert abs(float(image.piled.mean()) - share) <= 3 * math.sqrt(0.25 / data.size)
     assert any(f"pile up at {limit}" in note for note in image.notes)
 
 
@@ -815,9 +888,18 @@ def test_a_grid_coarser_than_assumed_shows_in_the_medians_cell():
     # Each half still sits on whole levels, so HH sits on half levels and every
     # other quarter-level cell is empty. The median's cell holds about twice
     # the share the curve gives it, a gap near +1.
-    cell_gap, allowed = gaps_of(levels, white=255)[2]
+    gaps = gaps_of(levels, white=255)
+    assert len(gaps) == 3, "on a grid the median's cell is compared too"
+    cell_gap, allowed = gaps[2]
     assert 0.7 < cell_gap < 1.3 and cell_gap > allowed
     assert not check(read_level(levels, white=255), "one_bell_curve").passed
+
+
+def test_a_cell_the_curve_gives_nothing_is_skipped():
+    # Past 2^53 half a step is lost in rounding, so the median's cell has no
+    # width and no share to compare. That must not stop the other comparisons.
+    values = np.array([1e17, 2e17, 1e17, 2e17, 3.0])
+    assert len(curve_gaps(values, 1e17 / MAD_K, 0.5)) == 2
 
 
 def test_8bit_data_after_a_contrast_stretch_is_flagged():
@@ -1117,7 +1199,8 @@ def test_command_takes_the_full_scale_and_explains_a_refusal(tmp_path, capsys):
         main([str(path)])
     assert stop.value.code == 2 and "full scale" in capsys.readouterr().err
     assert main([str(path), "--white", "255"]) == 0
-    assert "noise_level" in capsys.readouterr().out
+    text = capsys.readouterr().out
+    assert "noise_level" in text and "full scale 255" in text and "float" not in text
 
 
 def test_command_will_not_write_the_report_over_the_picture(tmp_path):
