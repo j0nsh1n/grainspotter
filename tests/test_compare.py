@@ -331,6 +331,18 @@ def test_a_shift_does_not_bias_the_gain_because_the_phase_is_taken_out(shift):
     assert "aligned" not in {c.name for c in r["gain"].checks}
 
 
+@pytest.mark.parametrize("shift", [(0.5, -0.3), (-2.4, 1.5), (0.25, 0.5)])
+def test_the_fraction_of_a_pixel_is_taken_out_before_the_gain_is_read(shift):
+    # Planted 1 with nothing noisy. Leaving the shift's phase in moves the gain by about 1%
+    # on this scene, reading the reference through the unmoved window by 0.3% at 128 pixels
+    # (measured at 1e-4 and under with the window moved), so 0.1% tells both apart.
+    x = scene(SHAPE, seed=31, fmax=0.2)
+    r = read(scene(SHAPE, seed=31, fmax=0.2, shift=shift), x)
+    assert not failed(r["gain"])
+    assert abs(r["gain"].value - 1) <= 1e-3, r["gain"].value
+    assert abs(r["offset"].value) <= 1e-3
+
+
 # ---------- lost detail is not lost contrast ----------
 
 
@@ -736,6 +748,25 @@ def test_a_whole_pixel_step_that_was_missed_is_flagged_when_the_refit_is_off(mon
     r = read(scene(SHAPE, seed=27, fmax=0.3, shift=(1.4, 0)), x)
     assert "whole_pixel_step_found" in failed(r["shift_x"])
     assert "whole_pixel_step_found" not in failed(read(x, x)["shift_x"])
+
+
+def test_a_rest_that_never_settles_is_refitted_three_times_and_flagged(monkeypatch):
+    import noise_analyzer.compare as module
+
+    # A plane fit that always finds a rest of one pixel along x cannot be settled by moving
+    # the whole pixel part; the loop stops after MAX_REFITS and the check keeps the warning.
+    real = module._fit_plane
+
+    def always_one_pixel(spectra, sigma):
+        fit = real(spectra, sigma)
+        shift, cov, misfit, bins, reach = fit
+        return np.array([1.0, 0.0]), cov, misfit, bins, reach
+
+    monkeypatch.setattr(module, "_fit_plane", always_one_pixel)
+    x = scene(SHAPE, seed=27, fmax=0.3)
+    r = read(x, x)
+    assert r["shift_x"].details["refits"] == 3
+    assert "whole_pixel_step_found" in failed(r["shift_x"])
 
 
 def test_a_whole_pixel_step_that_was_missed_is_moved_and_fitted_again(monkeypatch):

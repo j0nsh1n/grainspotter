@@ -355,7 +355,6 @@ class Alignment:
     checks_y: tuple[Check, ...]
     spectra: Spectra | None
     details: dict[str, float | int | str | None]
-    flat: bool = False
 
     def leak(self) -> float | None:
         """Standard deviation, in full-scale units, of the HH values the shift leaves in y - x.
@@ -367,10 +366,8 @@ class Alignment:
 
         A shift that could not be measured is unknown, not zero. Bins that vary
         along that axis then get the worst case, |1 - e^(i theta)|^2 <= 4. Bins that
-        do not vary along it do not care. A flat reference has nothing to leak.
+        do not vary along it do not care. A flat reference has no power, so nothing leaks.
         """
-        if self.flat:
-            return 0.0
         if self.spectra is None:
             return None
         sp = self.spectra
@@ -481,7 +478,6 @@ def align(pair: Pair) -> Alignment:
             checks_x=base_checks + (flat,),
             checks_y=base_checks + (flat,),
             spectra=first,
-            flat=flat_reference,
         )
     attempt = _attempt(pair, whole, first)
     if attempt is None:
