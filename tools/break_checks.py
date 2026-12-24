@@ -18,7 +18,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "noise_analyzer"
 M, IM, R, C = "measure.py", "image.py", "report.py", "cli.py"
-LOAD_ERRORS = "    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
+CMP = "compare.py"
+LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
 NO_SCALE = (
@@ -115,12 +116,66 @@ BREAKS = [
     # the command
     ("report can overwrite the picture", [(C, SAME_FILE, "    if False:\n")]),
     ("overwrite guard compares names only", [(C, SAME_FILE, "    if out is not None and out.resolve() == Path(args.image).resolve():\n")]),
-    ("refusals become tracebacks", [(C, LOAD_ERRORS, "    except KeyError as exc:\n")]),
-    ("empty array file not caught", [(C, LOAD_ERRORS, "    except (OSError, ValueError) as exc:\n")]),
+    ("refusals become tracebacks", [(C, LOAD_ERRORS, "\n    except KeyError as exc:\n")]),
+    ("empty array file not caught", [(C, LOAD_ERRORS, "\n    except (OSError, ValueError) as exc:\n")]),
     ("missing report folder found only after the work", [(C, "    if out is not None and not out.parent.is_dir():\n", "    if False:\n")]),
     ("report path that is a folder found only after the work", [(C, "    if out is not None and out.is_dir():\n", "    if False:\n")]),
     ("verdict worded as a promise", [(C, '"all checks passed"', '"reliable"')]),
     ("whole-number input labelled float", [(C, 'f"full scale {image.white:g}"', '"float"')]),
+    # the reference comparison: pairing
+    ("size mismatch let through", [(CMP, "    if (test.width, test.height) != (reference.width, reference.height):\n", "    if False:\n")]),
+    ("transfer mismatch let through", [(CMP, "    if test.transfer != reference.transfer:\n", "    if False:\n")]),
+    ("reference's missing pixels measured", [(CMP, "usable = ~(test.invalid | reference.invalid)", "usable = ~test.invalid")]),
+    ("reference's pinned pixels fitted", [(CMP, "        | reference.at_low\n        | reference.at_high\n        | reference.piled\n", "")]),
+    ("pinned pixels fitted", [(CMP, "        usable & ~limited,\n", "        usable,\n")]),
+    ("too many left-out pixels pass", [(CMP, "share <= MAX_EXCLUDED, why, share)", "True, why, share)")]),
+    # the reference comparison: the difference
+    ("PSNR of identical pictures not null", [(CMP, "psnr = -20 * math.log10(rms) if rms > 0 else None", "psnr = -20 * math.log10(max(rms, 1e-300))")]),
+    ("rms spread without the factor 2", [(CMP, "/ (2 * rms * math.sqrt(n))", "/ (rms * math.sqrt(n))")]),
+    ("mean spread divides by n", [(CMP, "float(d.std(ddof=1)) / math.sqrt(n) if n > 1 else None", "float(d.std(ddof=1)) / n if n > 1 else None")]),
+    ("pinned pixels left out of the difference", [(CMP, "d = (pair.y - pair.x)[pair.usable]", "d = (pair.y - pair.x)[pair.fit]")]),
+    ("8-bit levels given for an unknown scale", [(CMP, "unsure = any(i.white_assumed and i.above_white for i in (pair.test, pair.reference))", "unsure = False")]),
+    # the reference comparison: the shift
+    ("no window on the shift", [(CMP, "    return np.sin(np.pi * (np.arange(n) + 0.5) / n) ** 2\n", "    return np.ones(n)\n")]),
+    ("mean not taken out before the window", [(CMP, "    return (values - mean) * weight\n", "    return values * weight\n")]),
+    ("shift sign flipped", [(CMP, "a = -2 * np.pi * np.stack(", "a = 2 * np.pi * np.stack(")]),
+    ("whole pixel part not removed", [(CMP, "whole = _whole_pixel_part(first, (h, w))", "whole = (0, 0)")]),
+    ("overlap cropped the wrong way round", [(CMP, "        _crop(pair.x, whole, False),\n        _crop(pair.y, whole, True),\n", "        _crop(pair.x, whole, True),\n        _crop(pair.y, whole, False),\n")]),
+    ("plane fitted over the whole band", [(CMP, "BAND = 0.25\n", "BAND = 0.49\n")]),
+    ("noisy bins kept in the plane fit", [(CMP, "    inside &= var <= PHASE_NOISE_MAX**2\n", "")]),
+    ("window leakage taken for detail", [(CMP, "            and reach[axis] >= MIN_REACH\n", "")]),
+    ("shift spread ignores the window", [(CMP, "misfit * math.sqrt(spectra.bandwidth * float(cov[i, i]))", "misfit * math.sqrt(float(cov[i, i]))")]),
+    ("shift spread floored at the model's", [(CMP, "spreads = [misfit * math.sqrt(", "spreads = [max(misfit, 1.0) * math.sqrt(")]),
+    ("any shift scatter taken as measurable", [(CMP, "            and spreads[axis] <= MAX_SHIFT_SPREAD\n", "")]),
+    ("whole pixel step not checked", [(CMP, "            abs(fractions[axis]) <= MAX_FRACTION,\n", "            True,\n")]),
+    ("small pictures given a shift", [(CMP, "        min(h, w) >= MIN_SIDE and n >= MIN_PIXELS,\n", "        True,\n")]),
+    # the reference comparison: gain, offset and what a shift does to them
+    ("gain from the wrong regression", [(CMP, "    gain = float(((x - mean_x) * (y - mean_y)).sum()) / sxx\n", "    gain = float(((x - mean_x) * (y - mean_y)).sum()) / float(((y - mean_y) ** 2).sum())\n")]),
+    ("gain spread uses n", [(CMP, "residual_sd / math.sqrt(sxx)", "residual_sd / math.sqrt(n)")]),
+    ("offset spread without the mean", [(CMP, "math.sqrt(1 / n + mean_x**2 / sxx)", "math.sqrt(1 / n)")]),
+    ("no contrast check", [(CMP, "        gain_spread <= MAX_GAIN_SPREAD,\n", "        True,\n")]),
+    ("flat reference divides by zero", [(CMP, "    if sd_x <= SIGMA_FLOOR:\n", "    if False:\n")]),
+    ("aligned never fails", [(CMP, 'return Check("aligned", predicted[0] <= MAX_GAIN_BIAS, note, predicted[0])', 'return Check("aligned", True, note, predicted[0])')]),
+    ("wide gain bias allowed", [(CMP, "MAX_GAIN_BIAS = 0.01\n", "MAX_GAIN_BIAS = 0.9\n")]),
+    ("unknown shift taken as zero", [(CMP, "        unknown = ((self.x is None) & (sp.fx != 0)) | ((self.y is None) & (sp.fy != 0))\n", "        unknown = np.zeros(sp.fx.shape, dtype=bool)\n")]),
+    ("flat reference leaves texture", [(CMP, "        if self.flat:\n            return 0.0, 0.0\n", "")]),
+    ("gain loss without the cosine", [(CMP, "1 - np.cos(theta))).sum() / total)", "np.cos(theta))).sum() / total)")]),
+    ("leak without the HH filter", [(CMP, "        h2 = 4 * np.sin(np.pi * sp.fx) ** 2 * np.sin(np.pi * sp.fy) ** 2\n", "        h2 = 1.0\n")]),
+    # the reference comparison: the noise left over
+    ("texture check never fails", [(CMP, "predicted[1] <= allowed", "True")]),
+    ("wide texture allowance", [(CMP, "MAX_LEAK_SHARE = 0.2\n", "MAX_LEAK_SHARE = 50.0\n")]),
+    ("remainder always the difference", [(CMP, "abs(gain.value - 1) <= 3 * gain.spread", "True")]),
+    ("remainder always gain-corrected", [(CMP, "abs(gain.value - 1) <= 3 * gain.spread", "False")]),
+    ("pinned pixels kept in the remainder", [(CMP, "piled=pair.usable & ~pair.fit,", "piled=np.zeros_like(pair.usable),")]),
+    ("noise level checks dropped from the remainder", [(CMP, "    checks = level.checks + cross_checks(", "    checks = cross_checks(")]),
+    ("blind spots left off the added noise", [(CMP, "blind_spots=NOISE_BLIND_SPOTS,\n", "blind_spots=(),\n")]),
+    # the reference comparison: the command and the report
+    ("reference that cannot be read becomes a traceback", [(C, "        except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n", "        except KeyError as exc:\n")]),
+    ("reference that does not match becomes a traceback", [(C, "            comparison = compare(image, reference)\n        except ValueError as exc:\n", "            comparison = compare(image, reference)\n        except KeyError as exc:\n")]),
+    ("report can overwrite the reference", [(C, "        if out.samefile(args.reference):\n", "        if False:\n")]),
+    ("flags not applied to the reference", [(C, "load_image(args.reference, transfer=args.transfer, white=args.white)", "load_image(args.reference)")]),
+    ("comparison block written without a reference", [(R, '    if comparison is not None:\n        report["comparison"] = comparison\n', '    report["comparison"] = comparison\n')]),
+    ("help does not say both files", [(C, '16 bits. "\n        "With --reference it applies to both files",', '16 bits",')]),
 ]  # fmt: skip
 
 
@@ -137,12 +192,12 @@ def run_break(label: str, edits: list[tuple[str, str, str]]) -> bool:
         texts[name] = texts[name].replace(old, new)
     try:
         for name, text in texts.items():
-            (SRC / name).write_text(text)
+            (SRC / name).write_text(text, newline="\n")
         command = ["uv", "run", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"]
         run = subprocess.run(command, capture_output=True, text=True, cwd=ROOT)
     finally:
         for name, text in originals.items():
-            (SRC / name).write_text(text)
+            (SRC / name).write_text(text, newline="\n")
     lines = run.stdout.strip().splitlines()
     failed = re.findall(r"^(?:FAILED|ERROR) tests/\S+?::(\S+)", run.stdout, flags=re.M)
     names = sorted({f.split("[")[0] for f in failed})
