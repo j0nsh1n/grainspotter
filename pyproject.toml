@@ -38,3 +38,7 @@ addopts = ["--basetemp=scratch/pytest-tmp"]
 
 [tool.ty.environment]
 python-version = "3.12"
+
+[tool.ruff.lint.per-file-ignores]
+# The break table holds source lines word for word, whatever their length.
+"tools/break_checks.py" = ["E501"]

@@ -1,0 +1,160 @@
+"""Breaks one rule of the analyzer at a time and expects the tests to turn red.
+
+A test that stays green while its rule is broken proves nothing. Run this after
+changing a rule or its test:
+
+    uv run python tools/break_checks.py
+
+Each entry is a label and the text edits that break the rule. The source files
+are restored after every run, also when a run is interrupted. Do not edit
+`src/` or run the tests while this is running. Takes about five minutes.
+"""
+
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SRC = ROOT / "src" / "noise_analyzer"
+M, IM, R, C = "measure.py", "image.py", "report.py", "cli.py"
+LOAD_ERRORS = "    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
+SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
+PLAIN = "    if step is None:\n        return float(np.median(v))\n"
+NO_SCALE = (
+    "        if white is None:\n"
+    '            raise ValueError(f"{arr.dtype} data has no obvious full scale; state it as white")\n'
+)
+ZERO_CELL = (
+    "    if k == 0:\n        p0 = counts[0] / n\n        if p0 >= 1:\n            return 0.0\n"
+    "        return MAD_K * (step / 2) / NormalDist().inv_cdf((1 + p0) / 2)\n"
+)
+TIED_SCATTER = (
+    "variance = share * (1 - share) + pull**2 / 4 - 2 * pull * (min(share, 0.5) - share / 2)"
+)
+TO_EDGE = (
+    "        if step is not None:\n            t = (max(0, round(t / step - 0.5)) + 0.5) * step\n"
+)
+BREAKS = [
+    # the median
+    ("plain median, grid ignored", [(M, PLAIN, "    if True:\n        return float(np.median(v))\n")]),
+    ("one wild value switches the grid off", [(M, PLAIN, "    if step is None or float(v.max()) > _MAX_CELLS * step:\n        return float(np.median(v))\n")]),
+    ("zero cell uses the even spread too", [(M, ZERO_CELL, "    if k == 0:\n        return float(n / 2 / counts[0] * step / 2)\n")]),
+    ("cells rounded to even at their edges", [(M, "np.floor(v / step + 0.5)", "np.rint(v / step)")]),
+    ("grid used only when nearly all values sit on it", [(M, " < _ON_GRID) >= 0.5)", " < _ON_GRID) >= 0.999)")]),
+    ("next scale given the finest scale's cell", [(M, "coarse_step=image.step / 4 if gridded else None", "coarse_step=image.step / 2 if gridded else None")]),
+    ("next scale's grid ignored", [(M, "coarse_step=image.step / 4 if gridded else None", "coarse_step=None")]),
+    ("next scale not masked", [(M, "fine, coarse = np.abs(hh[~bad1]), np.abs(hh2[~bad2])", "fine, coarse = np.abs(hh[~bad1]), np.abs(hh2).ravel()")]),
+    # checks on the noise level
+    ("no check under one stored step", [(M, "                sigma >= one_step,\n", "                True,\n")]),
+    ("no check for ties at the median", [(M, "                tied <= MAX_TIED,\n", "                True,\n")]),
+    ("bell-curve check dropped", [(M, "                worst <= 1,\n", "                True,\n")]),
+    ("bell curve compared at the 90% point only", [(M, "CURVE_POINTS = (0.25, 0.9)\n", "CURVE_POINTS = (0.9,)\n")]),
+    ("bell curve compared at the 25% point only", [(M, "CURVE_POINTS = (0.25, 0.9)\n", "CURVE_POINTS = (0.25,)\n")]),
+    ("wide allowance for the share gap", [(M, "MAX_SHARE_GAP = 0.01\n", "MAX_SHARE_GAP = 0.05\n")]),
+    ("share scatter ignores its tie to sigma", [(M, TIED_SCATTER, "variance = share * (1 - share)")]),
+    ("thresholds left inside grid cells", [(M, TO_EDGE, "")]),
+    ("median's cell not compared", [(M, "        gaps.append((got / want - 1, MAX_CELL_GAP + 3 * chance))\n", "        pass\n")]),
+    ("wide allowance for the median's cell", [(M, "MAX_CELL_GAP = 0.2\n", "MAX_CELL_GAP = 2.0\n")]),
+    ("colour gain applied to locked channels", [(M, "mixes = image.channels >= 3 and bands.fine_step is None", "mixes = image.channels >= 3")]),
+    ("8-bit levels given for a scale that does not fit", [(M, "    if not (image.white_assumed and image.above_white):\n", "    if True:\n")]),
+    ("blind spots left off the reading", [(M, '"noise_level", sigma, "file units", spread, checks, details, NOISE_LEVEL_BLIND_SPOTS', '"noise_level", sigma, "file units", spread, checks, details')]),
+    # spacing of stored values
+    ("spacing taken from the data type", [(IM, "    if levels.size < 2 or levels.size > flat.size // 4:\n", "    if True:\n")]),
+    ("smallest gap, not the commonest", [(IM, "    most = int(np.argmax(ends - starts))\n", "    most = 0\n")]),
+    ("spacing not refined over a widening range", [(IM, "        if near.all():\n            break\n        reach *= 4\n", "        break\n")]),
+    ("grid needs exact values (half floats fail)", [(IM, "_ON_GRID = 0.1\n", "_ON_GRID = 0.001\n")]),
+    # limits
+    ("no limit inferred from a pile-up", [(IM, "        ceiling = _piled_limit(levels, counts, highest=True)\n", "        ceiling = None\n")]),
+    ("no lower limit inferred", [(IM, "        floor = _piled_limit(levels, counts, highest=False)\n", "        floor = None\n")]),
+    ("channels pooled before looking for a limit", [(IM, "np.unique(picked[:, channel], return_counts=True)", "np.unique(picked.ravel(), return_counts=True)")]),
+    ("last level always taken for a limit", [(IM, "    allowed = near * near / far\n", "    allowed = 0.0\n")]),
+    ("pile-up rule leaves no room for chance", [(IM, "    chance = 3 * allowed * math.sqrt(4 / near + 1 / far) + 3 * math.sqrt(allowed)\n", "    chance = 0.0\n")]),
+    ("pile-up needs three times what the tail allows", [(IM, "_PILE_MARGIN = 1.25\n", "_PILE_MARGIN = 3.0\n")]),
+    ("16-bit scale taken as certain", [(IM, "bit_depth not in (1, 8)", "bit_depth not in (1, 8, 16)")]),
+    # loading
+    ("deep files let through", [(IM, "        if im.mode in _EIGHT_BIT_MODES and bits > 8:\n", "        if False:\n")]),
+    ("deep TIFF not recognised", [(IM, '    if im.format == "TIFF":\n', '    if im.format == "none":\n')]),
+    ("deep PNM not recognised", [(IM, '    if im.format == "PPM":\n        return 16', '    if im.format == "none":\n        return 16')]),
+    ("deep text PNM not recognised", [(IM, '    return None if fields[0] in (b"P1", b"P4") else int(fields[3])\n', '    return int(fields[3]) if fields[0] in (b"P5", b"P6") else None\n')]),
+    ("long header comments cut off", [(IM, "            line = f.readline()\n", "            line = f.readline(512)\n")]),
+    ("deep SGI not recognised", [(IM, '    if im.format == "SGI":\n', '    if im.format == "none":\n')]),
+    ("rescaled file read without a note", [(IM, '            notes.append(f"the reader rescaled values from a maximum of {maxval}")\n', "            pass\n")]),
+    ("colour key ignored, colour", [(IM, '        elif key is not None and im.mode == "RGB":\n', "        elif False:\n")]),
+    ("colour key ignored, grey", [(IM, "        if isinstance(key, int) and data.ndim == 2 and data.dtype != bool:\n", "        if False:\n")]),
+    ("low-depth key not stretched", [(IM, '            if im.format == "PNG" and bits < 8:\n', "            if False:\n")]),
+    ("32-bit integer file read without a note", [(IM, '            notes.append("32-bit integer picture read as 16-bit")\n', "")]),
+    ("CMYK read as colour plus alpha", [(IM, "        elif im.mode in _TO_RGB_MODES:\n", '        elif im.mode == "CMYK":\n            pass\n        elif im.mode in _TO_RGB_MODES:\n'),
+                                        (IM, '_DIRECT_MODES | {"I"}', '_DIRECT_MODES | {"I", "CMYK"}')]),
+    ("palette indices read", [(IM, '            im = im.convert("RGB" if key is None else "RGBA")\n', "            pass\n"),
+                              (IM, '_DIRECT_MODES | {"I"}', '_DIRECT_MODES | {"I", "P"}')]),
+    ("transparent pixels measured", [(IM, "        invalid |= clear\n", "")]),
+    ("float32 overflow kept", [(IM, "    invalid |= overflowed\n    luma[overflowed] = 0.0\n", "")]),
+    ("white not validated", [(IM, "    if white is not None and not (math.isfinite(white) and white > 0):\n", "    if False:\n")]),
+    ("wide integers get a guessed scale", [(IM, NO_SCALE, "        if white is None:\n            white = 65535.0\n")]),
+    ("negative integers accepted", [(IM, "        if int(arr.min()) < 0:\n", "        if False:\n")]),
+    ("inexact whole numbers accepted", [(IM, "        if int(arr.max()) > _EXACT_FLOAT32:\n", "        if False:\n")]),
+    ("no frame note", [(IM, "        if frames > 1:\n", "        if False:\n")]),
+    ("no orientation note", [(IM, "        if orientation not in (None, 1):\n", "        if False:\n")]),
+    # cross-checks
+    ("wide whiteness margin", [(R, "WHITE_MARGIN = 0.03\n", "WHITE_MARGIN = 0.15\n")]),
+    ("whiteness margin without the ratio's scatter", [(R, "    room = WHITE_MARGIN + 3 * white.spread\n", "    room = WHITE_MARGIN\n")]),
+    ("small pictures vouch for white noise", [(R, "        blunt = white.spread / white.value > MAX_RATIO_SPREAD\n", "        blunt = False\n")]),
+    ("a missing ratio passes", [(R, 'checks.append(Check("noise_is_white", constant, note))', 'checks.append(Check("noise_is_white", True, note))')]),
+    ("a missing ratio fails even a constant picture", [(R, 'checks.append(Check("noise_is_white", constant, note))', 'checks.append(Check("noise_is_white", False, note))')]),
+    ("pinned pixels stop a constant picture passing", [(R, "usable = image.luma[~(image.invalid | image.at_low | image.at_high)]", "usable = image.luma[~image.invalid]")]),
+    ("clipping check dropped", [(R, "            share <= MAX_CLIPPED,\n", "            True,\n")]),
+    # the command
+    ("report can overwrite the picture", [(C, SAME_FILE, "    if False:\n")]),
+    ("overwrite guard compares names only", [(C, SAME_FILE, "    if out is not None and out.resolve() == Path(args.image).resolve():\n")]),
+    ("refusals become tracebacks", [(C, LOAD_ERRORS, "    except KeyError as exc:\n")]),
+    ("empty array file not caught", [(C, LOAD_ERRORS, "    except (OSError, ValueError) as exc:\n")]),
+    ("missing report folder found only after the work", [(C, "    if out is not None and not out.parent.is_dir():\n", "    if False:\n")]),
+    ("report path that is a folder found only after the work", [(C, "    if out is not None and out.is_dir():\n", "    if False:\n")]),
+    ("verdict worded as a promise", [(C, '"all checks passed"', '"reliable"')]),
+]  # fmt: skip
+
+
+def run_break(label: str, edits: list[tuple[str, str, str]]) -> bool:
+    """Applies one break, runs the tests, restores. True when the tests turned red."""
+    originals = {name: (SRC / name).read_text() for name, _, _ in edits}
+    texts = dict(originals)
+    for name, old, new in edits:
+        if texts[name].count(old) != 1:
+            print(
+                f"SETUP ERROR  {label}: found {texts[name].count(old)} times in {name}: {old[:50]!r}"
+            )
+            return False
+        texts[name] = texts[name].replace(old, new)
+    try:
+        for name, text in texts.items():
+            (SRC / name).write_text(text)
+        command = ["uv", "run", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"]
+        run = subprocess.run(command, capture_output=True, text=True, cwd=ROOT)
+    finally:
+        for name, text in originals.items():
+            (SRC / name).write_text(text)
+    lines = run.stdout.strip().splitlines()
+    failed = re.findall(r"^(?:FAILED|ERROR) tests/\S+?::(\S+)", run.stdout, flags=re.M)
+    names = sorted({f.split("[")[0] for f in failed})
+    red = run.returncode != 0
+    print(
+        f"{'red  ' if red else 'GREEN (no test guards this)'} {label}: {lines[-1] if lines else '?'}"
+    )
+    for name in names[:3]:
+        print(f"         {name}")
+    if len(names) > 3:
+        print(f"         and {len(names) - 3} more")
+    return red
+
+
+def main() -> int:
+    missed = [label for label, edits in BREAKS if not run_break(label, edits)]
+    print(f"{len(BREAKS)} breaks, {len(missed)} not caught")
+    for label in missed:
+        print(f"  not caught: {label}")
+    return 1 if missed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

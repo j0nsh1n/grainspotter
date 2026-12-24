@@ -13,7 +13,7 @@ from noise_analyzer.report import analyze, build_report, write_report
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="noise-analyzer",
-        description="Measure noise in an image and say when each reading can be trusted.",
+        description="Measure noise in an image and say which checks each reading passed.",
     )
     parser.add_argument(
         "image", help="a picture file, or a .npy array of shape (H, W) or (H, W, C)"
@@ -38,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
     if out is not None and not out.parent.is_dir():
         parser.error(f"--out: the folder {out.parent} does not exist")
+    if out is not None and out.is_dir():
+        parser.error(f"--out: {out} is a folder")
     if out is not None and out.exists() and out.samefile(args.image):
         parser.error("--out would overwrite the input image")
     results = analyze(image)
@@ -50,8 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         value = "no reading" if r.value is None else f"{r.value:.4g} {r.unit}"
         spread = "" if r.spread is None else f" (scatter {r.spread:.2g})"
         failed = [c.name for c in r.checks if not c.passed]
-        trust = "reliable" if r.reliable else "unreliable: " + ", ".join(failed)
-        print(f"  {r.name}: {value}{spread} [{trust}]")
+        verdict = "failed: " + ", ".join(failed) if failed else "all checks passed"
+        print(f"  {r.name}: {value}{spread} [{verdict}]")
     if out is not None:
         write_report(out, build_report(image, results))
         print(f"report written to {out}")

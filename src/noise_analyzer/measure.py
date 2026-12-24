@@ -22,6 +22,29 @@ MIN_BLOCKS_NEXT_SCALE = 256
 MAX_EXCLUDED = 0.10
 # Above this share of values equal to the median, the ordinary median moves in jumps.
 MAX_TIED = 0.02
+# The bell-curve check compares the share of |HH| under two thresholds, near the
+# 25% and 90% points, with what one half-bell curve of the measured width
+# predicts. Plain noise on whole-number pixels sits within 0.005 of the curve
+# (measured for sigma from 1 to 10), so 0.01 is allowed before chance is added.
+CURVE_POINTS = (0.25, 0.9)
+MAX_SHARE_GAP = 0.01
+# On a grid, the median's own cell must hold the share the curve predicts, to
+# within this fraction. A grid coarser or lumpier than assumed misses by half or more.
+MAX_CELL_GAP = 0.2
+# What a noise level with every check passed can still be wrong about.
+NOISE_LEVEL_BLIND_SPOTS = (
+    "texture or grain as fine as single pixels counts as noise",
+    "a limit can cut noise off without leaving a pile-up at the end of the range, "
+    "when the noise spans only a few stored levels or the limit applies to part of "
+    "the picture",
+    "clipping that later processing has smoothed over is not seen",
+    "smoothing that lowers the reading by under 5% at 512 pixels a side, "
+    "or by under 9% below 384 pixels, can pass the whiteness check",
+    "noise that differs between colour channels is blended into one brightness reading",
+    "a flat area of a few percent of the picture passes and lowers the reading by a few percent",
+    "bit depth is confirmed for PNG, TIFF, PNM and SGI files only",
+)
+_NORMAL = NormalDist()
 # A value counts as sitting on a grid when it is within this share of a cell from it.
 _ON_GRID = 0.15
 # The grid-aware median keeps one counter per cell, so a grid this fine is not used.
@@ -63,12 +86,17 @@ def median_abs(values: np.ndarray, step: float | None = None) -> float:
     n = v.size
     if n == 0:
         return math.nan
-    if step is None or float(v.max()) > _MAX_CELLS * step:
+    if step is None:
         return float(np.median(v))
-    cells = np.floor(v / step + 0.5).astype(np.int64)
+    # A single extreme value would otherwise set the number of counters.
+    # Values past the last counter share it, which is harmless far above the median.
+    cells = np.minimum(np.floor(v / step + 0.5), _MAX_CELLS).astype(np.int64)
     counts = np.bincount(cells)
     cum = np.cumsum(counts)
     k = int(np.searchsorted(cum, n / 2, side="left"))
+    if k >= _MAX_CELLS:
+        # The cells are far finer than the spread, so ties are no concern.
+        return float(np.median(v))
     if k == 0:
         p0 = counts[0] / n
         if p0 >= 1:
@@ -88,6 +116,49 @@ def _on_grid(values: np.ndarray, cell: float) -> bool:
         return False
     off = values / cell
     return bool(np.mean(np.abs(off - np.rint(off)) < _ON_GRID) >= 0.5)
+
+
+def _share_scatter(share: float, z: float, n: int) -> float:
+    """Scatter of an observed share below a threshold minus the share the curve predicts.
+
+    The prediction moves with sigma, and sigma comes from the same values
+    through their median, so the two are tied together. `z` is the threshold in
+    units of sigma. The derivation is in section 2 of the walkthrough page.
+    """
+    pull = _NORMAL.pdf(z) * z / (_NORMAL.pdf(MAD_K) * MAD_K)
+    variance = share * (1 - share) + pull**2 / 4 - 2 * pull * (min(share, 0.5) - share / 2)
+    return math.sqrt(max(variance, 0.0) / n)
+
+
+def curve_gaps(values: np.ndarray, sigma: float, step: float | None) -> list[tuple[float, float]]:
+    """How far |HH| sits from one half-bell curve of width `sigma`.
+
+    Returns (gap, allowed) pairs: the share of values under each of two
+    thresholds against the predicted share, and on a grid the share in the
+    median's cell against its prediction. On a grid the thresholds are cell
+    edges, where the observed share needs no interpolation.
+    """
+    n = values.size
+
+    def predicted(t: float) -> float:
+        return 2 * _NORMAL.cdf(t / sigma) - 1
+
+    gaps = []
+    for point in CURVE_POINTS:
+        t = _NORMAL.inv_cdf((1 + point) / 2) * sigma
+        if step is not None:
+            t = (max(0, round(t / step - 0.5)) + 0.5) * step
+        want = predicted(t)
+        got = float(np.mean(values < t))
+        gaps.append((got - want, MAX_SHARE_GAP + 3 * _share_scatter(want, t / sigma, n)))
+    if step is not None:
+        k = math.floor(sigma * MAD_K / step + 0.5)
+        low, high = max(0.0, (k - 0.5) * step), (k + 0.5) * step
+        want = predicted(high) - predicted(low)
+        got = float(np.mean((values >= low) & (values < high)))
+        chance = math.sqrt(want * (1 - want) / n) / want
+        gaps.append((got / want - 1, MAX_CELL_GAP + 3 * chance))
+    return gaps
 
 
 def _tied_share(values: np.ndarray) -> float:
@@ -152,8 +223,23 @@ def noise_level(bands: Bands, image: WorkingImage) -> Result:
         "pixels_left_out": bands.invalid_pixels,
     }
     if n == 0:
-        return Result("noise_level", None, "file units", None, checks, details)
+        return Result(
+            "noise_level", None, "file units", None, checks, details, NOISE_LEVEL_BLIND_SPOTS
+        )
     sigma = median_abs(bands.fine, bands.fine_step) / MAD_K
+    if sigma > 0:
+        worst = max(
+            abs(gap) / allowed for gap, allowed in curve_gaps(bands.fine, sigma, bands.fine_step)
+        )
+        checks += (
+            Check(
+                "one_bell_curve",
+                worst <= 1,
+                "the block values should follow one bell curve; a flat area, a second "
+                "noise level, picture detail or a wrong grid bends it",
+                worst,
+            ),
+        )
     if not (image.white_assumed and image.above_white):
         details["in_8bit_levels"] = sigma / image.white * 255
         if sigma > 0:
@@ -186,7 +272,9 @@ def noise_level(bands: Bands, image: WorkingImage) -> Result:
             ),
         )
     spread = SCATTER * sigma / math.sqrt(n)
-    return Result("noise_level", sigma, "file units", spread, checks, details)
+    return Result(
+        "noise_level", sigma, "file units", spread, checks, details, NOISE_LEVEL_BLIND_SPOTS
+    )
 
 
 def clipped_fraction(image: WorkingImage) -> Result:

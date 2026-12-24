@@ -25,13 +25,11 @@ _SAMPLE = 200_000
 # How far from its grid a stored value may sit, as a share of the spacing.
 # Half-float storage moves 8-bit levels by up to 6%.
 _ON_GRID = 0.1
-# A limit is inferred at the highest or lowest value present when at least this
-# share of all values sits exactly there, and more than twice as many as at the
-# value next to it. A tail that is not cut off thins out towards its end.
-_PILE_UP = 0.001
-# With fewer distinct values than this, the commonest value is often the highest
-# or lowest one with nothing cut off, so no limit is inferred.
-_MIN_LEVELS_FOR_LIMIT = 8
+# A limit is inferred where a channel's highest or lowest level holds more than
+# its tail allows. This is how far past that it must be, before chance is added.
+_PILE_MARGIN = 1.25
+# Whole numbers above this are not exact as 32-bit floats.
+_EXACT_FLOAT32 = 2**24
 
 
 @dataclass(frozen=True)
@@ -110,16 +108,23 @@ def _stored_step(
     return float(max(1, round(step))) if whole else step
 
 
-def _piled_limit(values: np.ndarray, highest: bool) -> float | None:
-    """The highest or lowest value, when the data piles up there as a limit makes it do."""
-    extreme = values.max() if highest else values.min()
-    rest = values[values != extreme]
-    if rest.size == 0:
+def _piled_limit(levels: np.ndarray, counts: np.ndarray, highest: bool) -> float | None:
+    """The highest or lowest level of one channel, when its values pile up there.
+
+    Counts in the tail of a bell curve fall off faster and faster. Each level
+    holds a smaller share of its neighbour than that neighbour holds of the
+    next one in. The last level can then hold at most near * near / far, where
+    near and far are the counts one and two levels in. A limit moves everything
+    beyond it onto the last level, which then holds more than that. The
+    derivation is in section 2 of the walkthrough page.
+    """
+    if levels.size < 3:
         return None
-    count = values.size - rest.size
-    beside = int(np.count_nonzero(rest == (rest.max() if highest else rest.min())))
-    piled = count >= _PILE_UP * values.size and count > 2 * beside
-    return float(extreme) if piled else None
+    order = (-1, -2, -3) if highest else (0, 1, 2)
+    end, near, far = (float(counts[i]) for i in order)
+    allowed = near * near / far
+    chance = 3 * allowed * math.sqrt(4 / near + 1 / far) + 3 * math.sqrt(allowed)
+    return float(levels[order[0]]) if end > _PILE_MARGIN * allowed + chance else None
 
 
 def from_array(
@@ -161,6 +166,8 @@ def from_array(
             raise ValueError(f"{arr.dtype} data has no obvious full scale; state it as white")
         if int(arr.min()) < 0:
             raise ValueError("integer data holds negative values")
+        if int(arr.max()) > _EXACT_FLOAT32:
+            raise ValueError("integer values above 16,777,216 are not exact here; scale them down")
         bit_depth, scale = None, float(white)
     elif kind == "f":
         bit_depth, scale, is_float = None, 1.0, True
@@ -186,20 +193,28 @@ def from_array(
     luma[overflowed] = 0.0
 
     usable = values[~invalid]
-    sample = usable.ravel()
-    if sample.size > _SAMPLE:
-        sample = sample[np.random.default_rng(0).integers(0, sample.size, _SAMPLE)]
-    levels, counts = np.unique(sample, return_counts=True)
+    picked = usable
+    if usable.shape[0] > _SAMPLE:
+        picked = usable[np.random.default_rng(0).integers(0, usable.shape[0], _SAMPLE)]
     at_low, at_high = np.any(colour == 0, axis=2), np.any(colour == full, axis=2)
     top = float(usable.max()) if usable.size else full
-    if levels.size >= _MIN_LEVELS_FOR_LIMIT:
-        ceiling, floor = _piled_limit(usable, highest=True), _piled_limit(usable, highest=False)
+    limits: set[float] = set()
+    # Each channel is looked at alone. A limit at 115 in one channel is hidden
+    # among the values of another.
+    for channel in range(usable.shape[1]):
+        levels, counts = np.unique(picked[:, channel], return_counts=True)
+        ceiling = _piled_limit(levels, counts, highest=True)
         if ceiling is not None and ceiling != full:
-            at_high |= np.any(values == ceiling, axis=2)
-            notes = notes + (f"values pile up at {ceiling:g}; counted as a limit",)
+            at_high |= values[:, :, channel] == ceiling
+            limits.add(ceiling)
+        floor = _piled_limit(levels, counts, highest=False)
         if floor is not None and floor != 0:
-            at_low |= np.any(values == floor, axis=2)
-            notes = notes + (f"values pile up at {floor:g}; counted as a limit",)
+            at_low |= values[:, :, channel] == floor
+            limits.add(floor)
+    for limit in sorted(limits):
+        notes = notes + (f"values pile up at {limit:g}; counted as a limit",)
+    sample = picked.ravel()
+    levels, counts = np.unique(sample, return_counts=True)
     white_assumed = white is None and bit_depth not in (1, 8)
     if white_assumed and top > full:
         notes = notes + (
@@ -230,6 +245,18 @@ def from_array(
     )
 
 
+def _pnm_maxval(path: Path) -> int | None:
+    """The largest sample value a PNM file declares, or None for a bitmap."""
+    fields: list[bytes] = []
+    with path.open("rb") as f:
+        while len(fields) < 4:
+            line = f.readline()
+            if not line:
+                return None
+            fields += line.split(b"#")[0].split()
+    return None if fields[0] in (b"P1", b"P4") else int(fields[3])
+
+
 def _file_bits(im: Image.Image, path: Path) -> int:
     """Bits per channel in the file, for the formats Pillow may cut to 8 without saying."""
     if im.format == "PNG":
@@ -240,11 +267,11 @@ def _file_bits(im: Image.Image, path: Path) -> int:
         bits = getattr(im, "tag_v2", {}).get(_TIFF_BITS_PER_SAMPLE, 8)
         return max(bits) if isinstance(bits, tuple) else int(bits)
     if im.format == "PPM":
+        return 16 if (_pnm_maxval(path) or 0) > 255 else 8
+    if im.format == "SGI":
         with path.open("rb") as f:
-            head = f.read(512)
-        fields = b" ".join(line.split(b"#")[0] for line in head.split(b"\n")).split()
-        deep = len(fields) >= 4 and fields[0] in (b"P5", b"P6") and int(fields[3]) > 255
-        return 16 if deep else 8
+            head = f.read(4)
+        return 16 if len(head) == 4 and head[3] == 2 else 8
     return 8
 
 
@@ -264,9 +291,13 @@ def load_image(
         return from_array(data, transfer=transfer, white=white, source=str(p))
     notes: list[str] = []
     with Image.open(p) as im:
-        if im.mode in _EIGHT_BIT_MODES and _file_bits(im, p) > 8:
+        bits = _file_bits(im, p)
+        if im.mode in _EIGHT_BIT_MODES and bits > 8:
             # Pillow hands these back as 8 bits per channel without saying so.
-            raise ValueError(f"{p}: 16-bit colour is not supported yet; convert it to .npy")
+            raise ValueError(f"{p}: this 16-bit file would be cut to 8 bits; convert it to .npy")
+        maxval = _pnm_maxval(p) if im.format == "PPM" else None
+        if maxval not in (None, 255, 65535):
+            notes.append(f"the reader rescaled values from a maximum of {maxval}")
         frames = getattr(im, "n_frames", 1)
         if frames > 1:
             notes.append(f"file has {frames} frames; only the first was read")
@@ -276,8 +307,8 @@ def load_image(
         key = im.info.get("transparency")
         if im.mode == "P":
             im = im.convert("RGB" if key is None else "RGBA")
-        elif key is not None and im.mode in ("L", "RGB"):
-            im = im.convert("LA" if im.mode == "L" else "RGBA")
+        elif key is not None and im.mode == "RGB":
+            im = im.convert("RGBA")
         elif im.mode in _TO_RGB_MODES:
             notes.append(f"converted from {im.mode} to RGB")
             im = im.convert("RGB")
@@ -289,6 +320,10 @@ def load_image(
                 raise ValueError(f"{p}: 32-bit integer picture outside the 16-bit range")
             notes.append("32-bit integer picture read as 16-bit")
             data = data.astype(np.uint16)
-        if isinstance(key, int) and data.dtype == np.uint16:
-            data = np.dstack([data, np.where(data == key, 0, 65535).astype(np.uint16)])
+        if isinstance(key, int) and data.ndim == 2 and data.dtype != bool:
+            if im.format == "PNG" and bits < 8:
+                # Pillow stretches low-depth grey to 0-255 and leaves the key as stored.
+                key = key * 255 // (2**bits - 1)
+            opaque = np.iinfo(data.dtype).max
+            data = np.dstack([data, np.where(data == key, 0, opaque).astype(data.dtype)])
     return from_array(data, transfer=transfer, white=white, source=str(p), notes=tuple(notes))

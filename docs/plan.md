@@ -1,7 +1,7 @@
 # Analyzer plan
 
-Status: the owner made the four decisions below on 2026-12-23 and asked for
-the functions to work before anything else. The build order further down is
+Status: the owner made the decisions below on 2026-12-23 and asked for the
+functions to work before anything else. The build order further down is
 being followed from step 1. The rest is the lead's proposal and can change.
 
 ## Decisions (owner, 2026-12-23)
@@ -9,9 +9,8 @@ being followed from step 1. The rest is the lead's proposal and can change.
 1. Language: Python first, Rust later for slow parts.
 2. Images: as many kinds as possible, as well as possible. No single kind
    comes first, so the loader and every detector handle 8-bit, 16-bit and
-   float data, tone-curved and linear, from the start. Whether a clean
-   reference image usually exists is still unanswered, so comparison with a
-   reference stays in the second wave.
+   float data, tone-curved and linear, from the start. Comparison with a
+   reference was in the second wave until decision 6 below moved it up.
 3. Interface: working functions first. An app would be nice later. So a
    library and a command now, and a viewer app after the first wave.
 4. Ground truth: the `gtbench` datasets, once that project adds the truth
@@ -53,6 +52,21 @@ load file -> working image -> detectors -> report -> pictures
 - **Detector.** A function from a working image to one result. Detectors do
   not call each other. Shared intermediate data, such as the HH values that
   four detectors read, is computed once and passed in.
+## Later decisions (owner, 2026-12-23, after three reviews of step 1)
+
+5. What a passed check means. Three review rounds each found pictures that
+   gave a wrong noise level with every check passed. The owner chose this:
+   the report says "all checks passed" and never "reliable"; each reading
+   lists what its checks cannot see; plain bugs get fixed; and the real miss
+   rate is measured on pictures with known truth. Reviews of this code look
+   for bugs, not for any input that can fool it.
+6. Reference pictures. The owner compares against renders at native
+   resolution, so a clean reference of the same size is often at hand.
+   Comparison with a reference moves up to build step 2. It avoids most of
+   the blind spots of the single-picture methods.
+7. Rule files. `AGENTS.md` and `spec.md` are created from the kit's
+   templates, and the owner reads them before they are committed.
+
 - **Result.** Every detector returns the same shape, so the report, the
   pictures and the tests each have one thing to read:
 
@@ -61,7 +75,9 @@ load file -> working image -> detectors -> report -> pictures
 | `name` | Which measurement, from the list below |
 | `value`, `unit` | The reading, in gray levels or as a plain ratio |
 | `spread` | Expected scatter of the reading, from the math |
-| `checks` | Whether each assumption held: clipped fraction, whiteness ratio, share of windows with scene detail, agreement with a second method |
+| `checks` | Whether each assumption held: clipped fraction, whiteness ratio, one bell curve, share of windows with scene detail, agreement with a second method |
+| `checks_passed` | True when there is a reading and no check failed. Not a promise that the reading is right |
+| `blind_spots` | What the checks cannot see, in plain sentences |
 | `map` | Optional grid of local readings, with its window size |
 | `findings` | Optional list of located things: a frequency and its height, a grid period and offset, flagged pixel positions |
 
@@ -75,12 +91,12 @@ per-region grids are both present. Measurement names, first wave:
 (curve, and gain and read noise when the data is linear), `impulse_density`,
 `periodic_peaks`, `block_grid`, `local_noise_map`, `whiteness_ratio`.
 
-Second wave: `noise_spectrum`, `reference_residual`, `resampling_trace`,
+Moved up to step 2: `reference_residual`. Second wave: `noise_spectrum`, `resampling_trace`,
 `jagged_edges`, `ringing`, `banding`, `quantization_step`.
 
-A reading never stands alone. If a check fails, the report says the reading
-is unreliable and why. No single quality score is planned: a score hides
-which assumption broke.
+A reading never stands alone. If a check fails, the report names the check.
+If none fails, the report says so and lists what the checks cannot see. No
+single quality score is planned: a score hides which assumption broke.
 
 ## Build order
 
@@ -91,13 +107,18 @@ that turns the test red, and a picture.
 | Step | Adds | Pass mark |
 |---|---|---|
 | 1 (built 2026-12-23) | Loading, working image, result shape, report writer. Median rule, clipping mask, whiteness ratio. | Sigma within 5% on smooth scenes for sigma from 1 to 25; on whole-number pixels the target is sigma with the rounding variance 1/12 added. Ratio within 8% of 1 on white noise and of 2/7 after a 3 by 3 blur. |
-| 2 | Local noise map and its overlay picture | Window scatter within a quarter of 1.17 / sqrt(n) |
-| 3 | Noise against brightness | Gain within four spreads of the planted value |
-| 4 | Impulses | 97% found at 1% density, about 4 false flags per million flat pixels at threshold 5 |
-| 5 | Fourier peaks with a floor that follows direction; grid search over period and offset | A stripe at one tenth of sigma found in a megapixel image; no peaks on straight-edged scenes |
-| 6 | Patch eigenvalues as a second opinion | Within 6% on a regular texture where the median rule reads double |
+| 2 (next, design not yet agreed) | Comparison with a clean reference of the same size: the difference picture, its level, where it sits and what it is made of | To be set with the design. Planted noise must come back within three scatters without the single-picture checks |
+| 3 | Local noise map and its overlay picture | Window scatter within a quarter of 1.17 / sqrt(n) |
+| 4 | Noise against brightness | Gain within four spreads of the planted value |
+| 5 | Impulses | 97% found at 1% density, about 4 false flags per million flat pixels at threshold 5 |
+| 6 | Fourier peaks with a floor that follows direction; grid search over period and offset | A stripe at one tenth of sigma found in a megapixel image; no peaks on straight-edged scenes |
+| 7 | Patch eigenvalues as a second opinion | Within 6% on a regular texture where the median rule reads double |
 
-The math for all six is in `docs/math-walkthrough.html`. The second wave is
+Step 1 also has a deliberate-break runner, `tools/break_checks.py`. Step 1's
+miss rate on pictures with known truth is still to be measured (decision 5).
+
+The math for steps 1 and 3 to 7 is in `docs/math-walkthrough.html`; the page
+has no section for the reference comparison yet. The second wave is
 specified in `docs/research/` and starts with the noise spectrum, because it
 decides whether first-wave readings can be trusted on processed images.
 

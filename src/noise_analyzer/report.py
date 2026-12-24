@@ -34,7 +34,7 @@ def _cross_checks(image: WorkingImage, clipped: Result, white: Result) -> tuple[
         )
     ]
     if white.value is None or white.spread is None:
-        usable = image.luma[~image.invalid]
+        usable = image.luma[~(image.invalid | image.at_low | image.at_high)]
         constant = usable.size > 0 and float(usable.max()) == float(usable.min())
         note = "no reading at the next scale to compare with; only a constant image passes"
         checks.append(Check("noise_is_white", constant, note))

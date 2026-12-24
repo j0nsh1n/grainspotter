@@ -20,12 +20,13 @@ class Check:
 
 @dataclass(frozen=True)
 class Result:
-    """A reading with its expected scatter and the checks that say whether to trust it.
+    """A reading with its expected scatter and the checks it depends on.
 
     `value` is None when the image cannot give the reading at all, for example a
     ratio whose denominator is zero. `spread` is one standard deviation of the
     reading from chance alone; it says nothing about bias, which is what the
-    checks are for.
+    checks are for. `blind_spots` lists what the checks cannot see, so a reading
+    with every check passed is still not a guarantee.
     """
 
     name: str
@@ -34,9 +35,11 @@ class Result:
     spread: float | None = None
     checks: tuple[Check, ...] = ()
     details: Mapping[str, float | int | str] = field(default_factory=dict)
+    blind_spots: tuple[str, ...] = ()
 
     @property
-    def reliable(self) -> bool:
+    def checks_passed(self) -> bool:
+        """True when there is a reading and no check failed."""
         return self.value is not None and all(c.passed for c in self.checks)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,7 +48,8 @@ class Result:
             "value": self.value,
             "unit": self.unit,
             "spread": self.spread,
-            "reliable": self.reliable,
+            "checks_passed": self.checks_passed,
             "checks": [c.to_dict() for c in self.checks],
             "details": dict(self.details),
+            "blind_spots": list(self.blind_spots),
         }
