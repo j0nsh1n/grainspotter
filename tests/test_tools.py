@@ -17,16 +17,26 @@ LUMA_GAIN = math.sqrt(0.2126**2 + 0.7152**2 + 0.0722**2)
 
 
 def still(pack, name, picture, sigma_8bit, bits=None):
-    """One still in the layout of gtbench.manifest/1, with the fields the tool reads."""
+    """One still in the layout of gtbench.manifest/1, with the fields the tool reads.
+
+    The `truth` of each step is what the gtbench specification says that step
+    records: sections 3.1 (clip), 3.2 (Gaussian noise) and 3.9 (quantize).
+    """
     folder = pack / "stills" / name
     folder.mkdir(parents=True)
     np.save(folder / "degraded.npy", picture.astype(np.float32))
+    sigma = sigma_8bit / 255
     steps = [
-        {"index": 0, "op": {"name": "to_srgb"}, "truth": {}},
-        {"index": 1, "op": {"sigma": sigma_8bit / 255}, "truth": {"sigma_8bit": sigma_8bit}},
+        {"index": 0, "truth": {}},
+        {"index": 1, "truth": {"sigma": sigma, "variance": sigma**2, "sigma_8bit": sigma_8bit}},
     ]
     if bits:
-        steps.append({"index": 2, "op": {"bits": bits}, "truth": {}})
+        levels = 2**bits
+        step = 1 / (levels - 1)
+        clipped = float(np.mean((picture < 0) | (picture > 1)))
+        steps.append({"index": 2, "truth": {"clipped_fraction": clipped}})
+        quantize = {"levels": levels, "step": step, "uniform_error_sigma": step / math.sqrt(12)}
+        steps.append({"index": 3, "truth": quantize})
     entry = {"path": f"stills/{name}/degraded.npy", "transfer": "srgb"}
     return {"id": name, "degraded": entry, "steps": steps}
 
@@ -35,12 +45,28 @@ def test_the_expected_reading_follows_from_the_planted_noise():
     # Independent channel noise shrinks by the root of the summed squared
     # brightness weights, 0.7496. Rounding to 8 bits first adds 1/12 of a
     # squared level to each channel.
-    assert miss_rate.expected_reading(5 / 255, False, 3) == pytest.approx(5 * LUMA_GAIN / 255)
+    rounding = 1 / 255 / math.sqrt(12)
+    assert miss_rate.expected_reading(5 / 255, 0.0, 3) == pytest.approx(5 * LUMA_GAIN / 255)
     with_rounding = math.sqrt(25 + 1 / 12) * LUMA_GAIN / 255
-    assert miss_rate.expected_reading(5 / 255, True, 3) == pytest.approx(with_rounding)
-    assert miss_rate.expected_reading(5 / 255, True, 1) == pytest.approx(
+    assert miss_rate.expected_reading(5 / 255, rounding, 3) == pytest.approx(with_rounding)
+    assert miss_rate.expected_reading(5 / 255, rounding, 1) == pytest.approx(
         math.sqrt(25 + 1 / 12) / 255
     )
+
+
+def test_the_truth_is_read_from_what_each_step_records(tmp_path):
+    picture = np.full((8, 8, 3), 0.5)
+    plain = still(tmp_path, "plain", picture, 10)
+    assert miss_rate.planted(plain) == (pytest.approx(10 / 255), 0.0, 0.0)
+    picture[0, 0] = 1.5  # 3 of 192 samples lie above full scale
+    cut = still(tmp_path, "cut", picture, 10, bits=8)
+    sigma, rounding, clipped = miss_rate.planted(cut)
+    assert sigma == pytest.approx(10 / 255)
+    assert rounding == pytest.approx(1 / 255 / math.sqrt(12))
+    assert clipped == pytest.approx(3 / 192)
+    twice = dict(plain, steps=plain["steps"] + plain["steps"])
+    with pytest.raises(ValueError, match="2 noise steps"):
+        miss_rate.planted(twice)
 
 
 def test_each_still_gets_the_right_verdict(tmp_path, capsys):

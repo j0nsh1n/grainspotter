@@ -3,8 +3,9 @@
     uv run python tools/miss_rate.py PACK [--out FILE.json]
 
 PACK is a gtbench dataset folder (`manifest.json`, schema gtbench.manifest/1)
-whose stills carry planted Gaussian noise. For every still the degraded picture
-is analyzed and the noise level compared with the planted one.
+whose stills carry planted Gaussian noise, added as the last change to the
+picture apart from a clip and a rounding step. For every still the degraded
+picture is analyzed and the noise level compared with the planted one.
 
 A reading counts as off when it differs from the truth by more than 5%. The
 numbers that matter, per decision 5 of docs/plan.md:
@@ -15,8 +16,10 @@ numbers that matter, per decision 5 of docs/plan.md:
 
 The truth for the brightness reading follows from the planted noise. Noise of
 strength s that is independent in the three channels gives s * 0.7496 in
-brightness, where 0.7496 is the root of the summed squared weights. Rounding to
-8 bits first adds 1/12 of a squared level to each channel's variance.
+brightness, where 0.7496 is the root of the summed squared weights. A rounding
+step first adds its own spread to each channel, the step over the root of 12.
+A clip step changes the picture's noise without changing the planted number, so
+each row also shows the share of samples the clip changed.
 """
 
 import argparse
@@ -43,6 +46,7 @@ class Row:
     error: float | None
     checks_passed: bool
     failed: tuple[str, ...]
+    clipped: float
 
     @property
     def verdict(self) -> str:
@@ -52,28 +56,30 @@ class Row:
         return "caught" if off else "lost"
 
 
-def planted_sigma(still: dict) -> tuple[float, bool]:
-    """The planted noise strength as a fraction of full scale, and whether 8-bit rounding followed.
+def planted(still: dict) -> tuple[float, float, float]:
+    """The planted noise strength, the spread rounding added, and the share of samples clipped.
 
-    The noise step records `truth.sigma_8bit`, the strength on the 0 to 255
-    scale. A step whose operator has `bits` of 8 rounded the picture afterwards.
+    All three come from the `truth` of the still's steps, as the gtbench
+    specification defines them. The noise step records `sigma_8bit`, the
+    strength on the 0 to 255 scale. A quantize step records
+    `uniform_error_sigma`, its step over the root of 12, on the 0 to 1 scale.
+    A clip step records `clipped_fraction`.
     """
-    sigma, rounded = None, False
-    for step in still["steps"]:
-        truth = step.get("truth") or {}
-        if "sigma_8bit" in truth:
-            sigma = float(truth["sigma_8bit"]) / 255
-        if (step.get("op") or {}).get("bits") == 8:
-            rounded = True
-    if sigma is None:
-        raise ValueError(f"still {still['id']}: no step records truth.sigma_8bit")
-    return sigma, rounded
+    truths = [step.get("truth") or {} for step in still["steps"]]
+
+    def recorded(key: str) -> list[float]:
+        return [float(truth[key]) for truth in truths if key in truth]
+
+    noise = recorded("sigma_8bit")
+    if len(noise) != 1:
+        raise ValueError(f"still {still['id']}: {len(noise)} noise steps, expected 1")
+    rounding = math.sqrt(sum(s * s for s in recorded("uniform_error_sigma")))
+    return noise[0] / 255, rounding, max(recorded("clipped_fraction"), default=0.0)
 
 
-def expected_reading(sigma: float, rounded: bool, channels: int) -> float:
+def expected_reading(sigma: float, rounding: float, channels: int) -> float:
     """What the brightness noise level should read, in the units of the stored picture."""
-    per_channel = math.sqrt(sigma**2 + (1 / 255) ** 2 / 12) if rounded else sigma
-    return per_channel * (LUMA_GAIN if channels >= 3 else 1.0)
+    return math.hypot(sigma, rounding) * (LUMA_GAIN if channels >= 3 else 1.0)
 
 
 def measure(pack: Path) -> list[Row]:
@@ -86,11 +92,12 @@ def measure(pack: Path) -> list[Row]:
         data = np.load(pack / entry["path"], allow_pickle=False)
         image = from_array(data, transfer=entry.get("transfer"), source=still["id"])
         level = next(r for r in analyze(image) if r.name == "noise_level")
-        sigma, rounded = planted_sigma(still)
-        truth = expected_reading(sigma, rounded, image.channels)
+        sigma, rounding, clipped = planted(still)
+        truth = expected_reading(sigma, rounding, image.channels)
         error = None if level.value is None else level.value / truth - 1
         failed = tuple(c.name for c in level.checks if not c.passed)
-        rows.append(Row(still["id"], truth, level.value, error, level.checks_passed, failed))
+        row = Row(still["id"], truth, level.value, error, level.checks_passed, failed, clipped)
+        rows.append(row)
     return rows
 
 
@@ -110,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     for row in rows:
         reading = "no reading" if row.error is None else f"{row.error:+7.1%}"
         failed = ", ".join(row.failed)
-        print(f"{row.verdict:<7}{row.still:<28}{reading:>10}  {failed}")
+        print(f"{row.verdict:<7}{row.still:<28}{reading:>10}  clipped {row.clipped:6.2%}  {failed}")
     counts = summary(rows)
     passed = counts["right"] + counts["miss"]
     rate = counts["miss"] / passed if passed else float("nan")
