@@ -55,6 +55,16 @@ being followed from step 1. The rest is the lead's proposal and can change.
 7. Rule files. `AGENTS.md` and `spec.md` are created from the kit's
    templates, and the owner reads them before they are committed.
 
+## Later decisions (owner, 2026-12-24, relayed by his assistant)
+
+8. Where the work happens. The project moves to the owner's Windows PC.
+   The copy on the Linux PC stays until the Windows copy has passed a
+   checksum comparison.
+9. GPU. The analyzer is to become GPU-accelerated at some point. No GPU
+   work starts until the owner asks. The lead's note, which is not a
+   decision: the measurements are whole-array NumPy operations today, the
+   form a GPU array library takes over most directly. No library is chosen.
+
 ## Shape of the program
 
 ```
