@@ -1089,12 +1089,16 @@ BREAKS = [
     ('stray blind: the dark side not counted', [(ST, '        total += int(np.count_nonzero(valid & (bright > reach))) + int(\n            np.count_nonzero(valid & (dark > reach))\n        )\n', '        total += int(np.count_nonzero(valid & (bright > reach)))\n')]),
     ('stray blind: pixels not tested counted', [(ST, 'np.count_nonzero(valid & (dark > reach))', 'np.count_nonzero(dark > reach)')]),
     ('stray blind: the reach without sigma', [(ST, '        reach = BLIND_AT * sig\n', '        reach = BLIND_AT\n')]),
-    ('stray blind: share over pixels, not pairs', [(ST, '        return self.blind / (2 * self.tested)\n', '        return self.blind / self.tested\n')]),
+    ('stray blind: share over pixels, not pairs', [(ST, '        return self.blind / (2 * looked) if looked else None\n', '        return self.blind / looked if looked else None\n')]),
     ('stray blind: a comparator of the sorting network left out', [(ST, '(1, 4), (3, 6), (1, 2), (3, 4), (5, 6),\n', '(1, 4), (1, 2), (3, 4), (5, 6),\n')]),
     ('stray blind: not worked out', [(ST, '    blind = blind_sides(luma, ok, sigma, k) if isolate else None\n', '    blind = None\n')]),
     ('stray blind: the check left out of the reading', [(ST, '    if found.blind_share is not None:\n        extra.append(_blind_check(found))\n', '')]),
     ('stray blind: the block says nothing of it', [(ST, '        "blind_share_at_the_stray_height": found.blind_share,\n        "blind_stray_height_in_sigmas": BLIND_AT,\n        "isolation": _RULE', '        "isolation": _RULE')]),
     ('stray blind: the details say nothing of it', [(ST, '            "blind_share_at_the_stray_height": found.blind_share,\n', '')]),
+    ('stray blind: the sample is the top rows', [(ST, '    return ((np.arange(wanted) + 0.5) * rows / wanted).astype(np.int64)\n', '    return np.arange(wanted)\n')]),
+    ('stray blind: always all rows', [(ST, '    if tested <= BLIND_SAMPLE or rows == 0:\n', '    if True:\n')]),
+    ('stray blind: share over all pixels when sampled', [(ST, '        looked = self.tested if self.blind_pixels is None else self.blind_pixels\n', '        looked = self.tested\n')]),
+    ('stray blind: sampled from half a million', [(ST, 'BLIND_SAMPLE = 1_000_000\n', 'BLIND_SAMPLE = 500_000\n')]),
 ]  # fmt: skip
 
 

@@ -55,7 +55,9 @@ stray in place of the pixel and m is the fifth smallest of its eight neighbours 
 side (the pixel is above all of them, so it is the top of the nine and the median is the fifth
 of the others) and the fourth on the dark side. Where h is over BLIND_AT sigma a stray of that
 many times the noise would be missed. The share of such (pixel, side) pairs is the blind share,
-and the check strays_would_show fails above BLIND_MAX.
+and the check strays_would_show fails above BLIND_MAX. With more than BLIND_SAMPLE pixels tested
+it is read on evenly spread rows, no seed, enough for about that many pixels; the details say how
+many it rests on.
 
 Which pixels are tested: those with a full 3 x 3 window of valid values. The first and last row
 and column have no such window and are not tested; a pixel with an invalid pixel (not a number,
@@ -96,6 +98,10 @@ ISOLATED_SHARE = 0.665
 # strays_would_show fails when more than this share of them are.
 BLIND_AT = 10.0
 BLIND_MAX = 0.05
+# With more pixels tested than this the blind share rests on evenly spread rows, enough of them
+# for about this many pixels, no seed: the share is a mean over pixels and a 4K picture's would
+# take over a second.
+BLIND_SAMPLE = 1_000_000
 # Pixels listed in the report, strongest first; the full count stands beside them.
 MAX_LISTED = 1000
 # The bell curve check looks at the share of pixels beyond this many residual spreads.
@@ -204,14 +210,33 @@ def _sorted_around(planes: list[np.ndarray]) -> list[np.ndarray]:
     return p
 
 
-def blind_sides(luma: np.ndarray, ok: np.ndarray, sigma: np.ndarray | float, k: float = K) -> int:
+def blind_rows(ok: np.ndarray) -> np.ndarray | None:
+    """The rows (of `ok`) the blind share rests on: None for all of them when no more than
+    BLIND_SAMPLE pixels are tested, else evenly spread rows, at the middle of equal bands, enough
+    for about BLIND_SAMPLE tested pixels."""
+    rows = ok.shape[0]
+    tested = int(np.count_nonzero(ok))
+    if tested <= BLIND_SAMPLE or rows == 0:
+        return None
+    wanted = max(1, math.ceil(BLIND_SAMPLE / (tested / rows)))
+    return ((np.arange(wanted) + 0.5) * rows / wanted).astype(np.int64)
+
+
+def blind_sides(
+    luma: np.ndarray,
+    ok: np.ndarray,
+    sigma: np.ndarray | float,
+    k: float = K,
+    rows: np.ndarray | None = None,
+) -> int:
     """How many (pixel, side) pairs among the pixels tested need a stray to stand more than
     BLIND_AT sigma above the window's median, as the module text says.
 
     `ok` marks the pixels with a full window of valid values (two rows and columns fewer than
     `luma`, as `residuals` gives) and `sigma` the sigma at each (or one for all). On the bright
     side the eight neighbours sorted up are n1 .. n8 and m = n5, s = n7, t = n8; on the dark side
-    m = n4, s = n2, t = n1, with the distances taken the other way.
+    m = n4, s = n2, t = n1, with the distances taken the other way. `rows` are the rows of `ok`
+    to look at (all when None), as `blind_rows` gives them.
     """
     height, width = luma.shape
     if height < 3 or width < 3:
@@ -219,16 +244,13 @@ def blind_sides(luma: np.ndarray, ok: np.ndarray, sigma: np.ndarray | float, k: 
     wide = np.broadcast_to(np.asarray(sigma, dtype=np.float64), (height - 2, width - 2))
     page = k * RESIDUAL_SPREAD
     total = 0
-    for top in range(0, height - 2, _CHUNK_ROWS):
-        bottom = min(top + _CHUNK_ROWS, height - 2)
-        part = luma[top : bottom + 2]
-        n = [
-            part[dy : dy + bottom - top, dx : dx + width - 2].astype(np.float64)
-            for dy, dx in _AROUND
-        ]
+    chosen = np.arange(height - 2) if rows is None else rows
+    for start in range(0, chosen.size, _CHUNK_ROWS):
+        here = chosen[start : start + _CHUNK_ROWS]
+        n = [luma[here + dy, dx : dx + width - 2].astype(np.float64) for dy, dx in _AROUND]
         n = _sorted_around(n)
-        sig = wide[top:bottom]
-        valid = ok[top:bottom]
+        sig = wide[here]
+        valid = ok[here]
         reach = BLIND_AT * sig
         bright = np.maximum.reduce(
             [page * sig, n[7] - n[4] + GAP * sig, (1 + LEAN) * (n[6] - n[4])]
@@ -385,6 +407,7 @@ class StrayPixels:
     isolated: bool = True
     page_expected_at_bar: float = 0.0
     blind: int | None = None
+    blind_pixels: int | None = None
 
     @property
     def flagged(self) -> int:
@@ -414,7 +437,8 @@ class StrayPixels:
         None when it was not worked out (no isolation asked, or nothing tested)."""
         if self.blind is None or self.tested == 0:
             return None
-        return self.blind / (2 * self.tested)
+        looked = self.tested if self.blind_pixels is None else self.blind_pixels
+        return self.blind / (2 * looked) if looked else None
 
     @property
     def page_flagged(self) -> int:
@@ -513,7 +537,11 @@ def find_strays(
         judged = judged_windows[iy[:, None], ix[None, :]] & ok
         bell_beyond = int(np.count_nonzero(judged & (np.abs(r) > edge[iy[:, None], ix[None, :]])))
 
-    blind = blind_sides(luma, ok, sigma, k) if isolate else None
+    blind = blind_pixels = None
+    if isolate:
+        chosen = blind_rows(ok)
+        blind = blind_sides(luma, ok, sigma, k, chosen)
+        blind_pixels = tested if chosen is None else int(np.count_nonzero(ok[chosen]))
     mark = np.zeros((height, width), dtype=bool)
     mark[ys + 1, xs + 1] = True
     neighbours = np.zeros((height, width), dtype=np.int64)
@@ -526,6 +554,7 @@ def find_strays(
         height, width, k, ys + 1, xs + 1, r[ys, xs], np.asarray(used, dtype=np.float64),
         tested, border, int(np.count_nonzero(near_invalid)), touching, floor, picture_sigma,
         expected_at_bar, bell_tested, bell_beyond, page_only, isolate, page_expected, blind,
+        blind_pixels,
     )  # fmt: skip
 
 
@@ -674,6 +703,8 @@ def _reading(
             "blind_share_at_the_stray_height": found.blind_share,
             "blind_stray_height_in_sigmas": BLIND_AT,
             "blind_pixel_sides": found.blind,
+            "blind_pixels_looked_at": found.blind_pixels,
+            "blind_rows_sampled": found.blind_pixels != found.tested,
         }
     if found.isolated:
         details |= {

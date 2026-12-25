@@ -992,7 +992,7 @@ def test_the_stray_map_with_a_reference_shows_the_pixels_added_and_the_title_say
 # ---------- speed ----------
 
 
-def test_the_stray_pixels_of_a_4k_picture_take_under_a_few_seconds():
+def test_the_stray_pixels_of_a_4k_picture_take_about_a_second_or_less():
     x = 100 + 4 * np.random.default_rng(21).standard_normal((2160, 3840))
     image = from_array(x, transfer="linear", white=255.0)
     level = analyze(image)[0]
@@ -1002,9 +1002,7 @@ def test_the_stray_pixels_of_a_4k_picture_take_under_a_few_seconds():
     found = stray_module.analyze_strays(image, level, local)
     took = time.perf_counter() - start
     assert found.tested == 2158 * 3838
-    # about 1.7 s on the development machine (1.1 s of it the blind share), with other programs
-    # running
-    assert took < 4.0
+    assert took < 2.5  # about 0.6 s on the development machine, with other programs running
 
 
 def test_a_coarse_grid_of_stored_steps_has_more_honest_flags_than_the_page_says():
@@ -1930,3 +1928,35 @@ def test_the_number_expected_is_the_larger_of_the_pages_and_the_one_at_the_bar_u
         check(high, "more_than_noise_alone").passed == check(plain, "more_than_noise_alone").passed
     )
     assert high.spread == pytest.approx(math.sqrt(max(count, page)) / found.tested)
+
+
+def test_over_a_million_pixels_the_blind_share_rests_on_evenly_spread_rows_and_agrees(monkeypatch):
+    # 1500 x 2000 with text-like marks over a fifth of it, from row 900 on: the top rows alone
+    # would say 0, the whole picture about 2.6%
+    rg = np.random.default_rng(12)
+    scene = np.full((1500, 2000), 120.0)
+    scene[900:1200] = text_like_marks(2000, gap=18)[:300]
+    y = eight_bit(scene + 2 * rg.standard_normal(scene.shape))
+    image = from_array(y, transfer="srgb")
+    level = analyze(image)[0]
+    local = analyze_local(image)
+    sampled = stray_module.analyze_strays(image, level, local)
+    monkeypatch.setattr(stray_module, "BLIND_SAMPLE", 10**9)
+    full = stray_module.analyze_strays(image, level, local)
+    assert full.blind_pixels == full.tested == 1498 * 1998
+    assert 1_000_000 <= sampled.blind_pixels < 1_050_000 < sampled.tested
+    assert full.blind_share > 0.02
+    assert sampled.blind_share == pytest.approx(full.blind_share, abs=0.005)
+    result = stray_module.stray_reading(sampled, image)
+    assert result.details["blind_pixels_looked_at"] == sampled.blind_pixels
+    assert result.details["blind_rows_sampled"] is True
+    assert stray_module.stray_reading(full, image).details["blind_rows_sampled"] is False
+
+
+def test_the_rows_of_the_blind_share_are_all_or_evenly_spread_and_none_at_a_million_or_less():
+    assert stray_module.blind_rows(np.ones((1000, 1000), bool)) is None
+    rows = stray_module.blind_rows(np.ones((2000, 1500), bool))
+    # 1,000,000 / 1500 = 666.7, so 667 rows, one in the middle of each band of 2000 / 667
+    assert rows.size == 667
+    assert rows[0] == int(0.5 * 2000 / 667) and rows[-1] == int(666.5 * 2000 / 667)
+    assert np.all(np.diff(rows) >= 2) and np.all(np.diff(rows) <= 3)
