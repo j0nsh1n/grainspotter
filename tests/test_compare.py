@@ -20,7 +20,7 @@ from PIL import Image
 import noise_analyzer.compare as compare_module
 from noise_analyzer import analyze, build_report, from_array, load_image, write_report
 from noise_analyzer.cli import main
-from noise_analyzer.compare import compare, comparison_block
+from noise_analyzer.compare import compare, compare_with_curve, comparison_block
 from noise_analyzer.measure import compute_bands, noise_level
 
 LUMA_GAIN = math.sqrt(0.2126**2 + 0.7152**2 + 0.0722**2)  # 0.7496
@@ -99,8 +99,13 @@ def test_identical_pictures_differ_by_nothing_and_every_check_passes():
     assert r["shift_x"].value == pytest.approx(0, abs=1e-9)
     assert r["shift_y"].value == pytest.approx(0, abs=1e-9)
     assert r["added_noise"].value == 0
-    for result in r.values():
-        assert result.checks_passed, (result.name, failed(result))
+    # The curve of identical pictures never falls through one half: no reading, and it says why.
+    assert r["detail_kept_half"].value is None
+    assert "stays at or above one half" in r["detail_kept_half"].details["reason"]
+    assert r["unrelated_noise"].value == pytest.approx(0, abs=1e-9)
+    for name, result in r.items():
+        if name != "detail_kept_half":
+            assert result.checks_passed, (name, failed(result))
 
 
 def test_a_planted_offset_gain_and_both_come_back():
@@ -616,8 +621,8 @@ def test_very_small_pictures_give_what_they_can_and_say_what_they_cannot(size):
 def test_the_report_of_identical_pictures_is_valid_json(tmp_path):
     x = scene(SHAPE)
     image = from_array(x, transfer="srgb")
-    results = compare(image, image)
-    block = comparison_block(image, results)
+    results, curve = compare_with_curve(image, image)
+    block = comparison_block(image, results, curve)
     write_report(tmp_path / "r.json", build_report(image, analyze(image), block))
     loaded = json.loads((tmp_path / "r.json").read_text())
     names = [r["name"] for r in loaded["comparison"]["results"]]
@@ -629,7 +634,11 @@ def test_the_report_of_identical_pictures_is_valid_json(tmp_path):
         "gain",
         "offset",
         "added_noise",
+        "detail_kept_half",
+        "unrelated_noise",
     ]
+    assert isinstance(loaded["comparison"]["detail_curve"], list)
+    assert loaded["comparison"]["detail_curve"]
     assert loaded["comparison"]["results"][1]["details"]["psnr_db"] is None
 
 

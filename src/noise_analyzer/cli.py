@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from noise_analyzer.compare import compare, comparison_block
+from noise_analyzer.compare import compare_with_curve, comparison_block
 from noise_analyzer.image import WorkingImage, load_image
 from noise_analyzer.report import analyze, build_report, write_report
 from noise_analyzer.result import Result
@@ -77,10 +77,10 @@ def main(argv: list[str] | None = None) -> int:
     if out is not None and args.reference is not None and out.exists():
         if out.samefile(args.reference):
             parser.error("--out would overwrite the reference image")
-    comparison = None
+    comparison, curve = None, []
     if reference is not None:
         try:
-            comparison = compare(image, reference)
+            comparison, curve = compare_with_curve(image, reference)
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
     results = analyze(image)
@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         block = (
             None
             if reference is None or comparison is None
-            else comparison_block(reference, comparison)
+            else comparison_block(reference, comparison, curve)
         )
         write_report(out, build_report(image, results, block))
         print(f"report written to {out}")

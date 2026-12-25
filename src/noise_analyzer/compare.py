@@ -6,11 +6,20 @@ reference-comparison section of docs/math-walkthrough.html.
 """
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
+from noise_analyzer.detail import (
+    MIN_PLATEAU_DOF,
+    RING_WIDTH,
+    Ring,
+    half_point,
+    noise_plateau,
+    plateau_rings,
+    ring_table,
+)
 from noise_analyzer.image import WorkingImage
 from noise_analyzer.measure import (
     MAD_K,
@@ -113,6 +122,11 @@ PEAK_CANDIDATES = 4
 PEAK_CLEARANCE = 2
 # Candidates are judged on about this many pixel pairs.
 CANDIDATE_PIXELS = 1_000_000
+# added_noise and unrelated_noise may differ by this share of the larger one, over what
+# their scatters explain, before the first check fails. Measured on planted noise.
+NOISE_AGREEMENT = 0.10
+# ... and by this many of their combined scatters.
+NOISE_AGREEMENT_SCATTERS = 3.0
 
 DIFFERENCE_BLIND_SPOTS = (
     "the scatter treats pixels as independent; scene detail that differs between the "
@@ -177,7 +191,39 @@ NOISE_BLIND_SPOTS = (
     "noise whose strength varies with brightness or across the picture is blended into one number",
     "rounding of the test picture adds 1/12 of a squared level to the reading",
     "fine texture that the test picture lost is counted as noise, and the reading can pass "
-    "every check: a 2x Lanczos upscale with no noise at all read 4.0 levels",
+    "every check on its own: a 2x Lanczos upscale with no noise at all read 4.0 levels. The "
+    "check agrees_with_unrelated_noise compares it with the energy that is not in the "
+    "reference, which lost detail does not enter",
+)
+DETAIL_BLIND_SPOTS = (
+    "one transfer for each ring: detail that is lost in one direction and kept in another "
+    "is averaged over the ring",
+    "noise in the reference lowers the curve, as it lowers the gain, at the frequencies where "
+    "the reference's detail is weak",
+    "detail the test picture gained that is not in the reference, such as invented texture, "
+    "is counted as unrelated energy, not as transfer",
+    "rotation, scaling and local movement are not modelled and widen the unrelated energy",
+    "the point where the curve falls through one half is read on a parabola through three "
+    "rings of width 0.025 cycles per pixel; the gain it is divided by is read below 0.1 "
+    "cycles per pixel, and a blur that is strong there (half point under about 0.07) biases "
+    "the gain low and the half point high, by about 2 stated scatters at 0.0625",
+)
+UNRELATED_BLIND_SPOTS = (
+    "the reading is the level the highest rings agree on; noise that was smoothed, or that "
+    "sits at low frequency, is not seen where the highest rings hold none of it",
+    "copies of the reference's fine detail that are aliased into a ring count as unrelated "
+    "energy there: a 2x upscale shows it at middle frequencies, and the check "
+    "unrelated_is_white fails when the rings disagree",
+    "rotation, scaling and local movement are not modelled and add to the energy",
+    "the transfer is one number per ring, so detail of the reference that a strong blur changes "
+    "quickly inside one ring is left in the energy there; with noise of one level behind a blur "
+    "of one pixel this alone makes the rings disagree",
+    "noise in the reference itself is counted; rounding of both pictures adds 1/12 of a "
+    "squared level each",
+    "noise of about one level or less on a smooth picture of whole levels shares its rounding "
+    "with the reference, and the rings can disagree for that reason alone",
+    "the all_rings_sd detail is the energy over every ring, for noise that was smoothed; it "
+    "also holds aliased detail and anything else that is not in the reference",
 )
 
 
@@ -338,6 +384,10 @@ class Spectra:
     reference: np.ndarray
     mask: np.ndarray
     test_values: np.ndarray
+    # The last moved spectrum, keyed by the fractions of a pixel that moved the window.
+    moved_cache: dict[tuple[float, float], tuple[np.ndarray, np.ndarray]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
 
 def _windowed(values: np.ndarray, weight: np.ndarray) -> np.ndarray:
@@ -375,21 +425,33 @@ def _spectra(x: np.ndarray, y: np.ndarray, mask: np.ndarray) -> Spectra:
     )
 
 
-def _moved_reference(
+def _moved_spectrum(
     sp: Spectra, fraction_x: float, fraction_y: float
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The window moved by the fraction of a pixel, and x seen through it.
+) -> tuple[np.ndarray, np.ndarray]:
+    """The window moved by the fraction of a pixel, and the spectrum of x seen through it.
 
     y(p) = x(p - r) seen through the window W(p) is x seen through W(q + r), moved by
     r. The same window on both would leave a bias of the order of r times the window's
     slope, which is large at the coarse end of a small picture. The Hann part moves
     exactly. The mask of missing pixels is not moved: a moved mask would have to be
     interpolated, and the ringing of a sharp one costs more than it gives.
-    Returns the moved window, the reference's power and the cross-spectrum S = Y conj(X).
     """
+    key = (fraction_x, fraction_y)
+    if key in sp.moved_cache:
+        return sp.moved_cache[key]
     rows, columns = sp.shape
     moved = np.outer(_hann(rows, fraction_y), _hann(columns, fraction_x)) * sp.mask
-    shifted = np.fft.rfft2(_windowed(sp.reference, moved))
+    found = moved, np.fft.rfft2(_windowed(sp.reference, moved))
+    sp.moved_cache.clear()
+    sp.moved_cache[key] = found
+    return found
+
+
+def _moved_reference(
+    sp: Spectra, fraction_x: float, fraction_y: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The moved window, the reference's power through it and the cross-spectrum S = Y conj(X)."""
+    moved, shifted = _moved_spectrum(sp, fraction_x, fraction_y)
     return moved, np.abs(shifted) ** 2, sp.test * np.conj(shifted)
 
 
@@ -1033,6 +1095,16 @@ def _unknown_fraction_error(alignment: Alignment) -> float:
     return math.sqrt(total)
 
 
+def _limits_check(pair: Pair) -> Check:
+    return Check(
+        "limits_match",
+        pair.mismatch <= MAX_LIMIT_MISMATCH,
+        "pixels that sit at a limit in one picture and not in the other carry cut noise; "
+        f"they may be at most {MAX_LIMIT_MISMATCH:.1%} of the usable pixels",
+        pair.mismatch,
+    )
+
+
 def gain_offset(pair: Pair, alignment: Alignment) -> tuple[Result, Result]:
     """Gain from the coarse end of the cross-spectrum, offset from windowed means.
 
@@ -1053,15 +1125,7 @@ def gain_offset(pair: Pair, alignment: Alignment) -> tuple[Result, Result]:
         "band": GAIN_BAND,
     }
     checks.extend(alignment.plane)
-    checks.append(
-        Check(
-            "limits_match",
-            pair.mismatch <= MAX_LIMIT_MISMATCH,
-            "pixels that sit at a limit in one picture and not in the other carry cut noise; "
-            f"they may be at most {MAX_LIMIT_MISMATCH:.1%} of the usable pixels",
-            pair.mismatch,
-        )
-    )
+    checks.append(_limits_check(pair))
     if alignment.spectra is not None:
         checks.append(
             Check(
@@ -1227,8 +1291,194 @@ def added_noise(pair: Pair, gain: Result, alignment: Alignment) -> Result:
     )
 
 
-def compare(test: WorkingImage, reference: WorkingImage) -> list[Result]:
-    """All step 2a readings of `test` against `reference`.
+# ---------- detail kept per scale and the energy that is not in the reference ----------
+
+
+def _detail_rings(alignment: Alignment) -> list[Ring] | None:
+    """The rings of the aligned spectra, or None when the shift is not known on both axes."""
+    sp = alignment.spectra
+    if sp is None:
+        return None
+    flat = float(sp.reference[sp.mask].std()) <= SIGMA_FLOOR
+    if (alignment.x is None or alignment.y is None) and not flat:
+        return None
+    # A reference with no detail needs no shift: nothing of it is taken out of the phase.
+    fraction_x = 0.0 if alignment.x is None else alignment.x - alignment.whole[1]
+    fraction_y = 0.0 if alignment.y is None else alignment.y - alignment.whole[0]
+    _, shifted = _moved_spectrum(sp, fraction_x, fraction_y)
+    # The phase is separable, so two short exponentials and an outer product do the work
+    # of one over the whole plane.
+    turn = np.exp(2j * np.pi * sp.fy[:, :1] * fraction_y) * np.exp(
+        2j * np.pi * sp.fx[:1, :] * fraction_x
+    )
+    return ring_table(sp.test * turn, shifted, sp.fx, sp.fy, sp.shape[1], sp.energy, sp.bandwidth)
+
+
+def detail_readings(
+    pair: Pair, alignment: Alignment, gain: Result
+) -> tuple[Result, Result, list[dict[str, Any]]]:
+    """`detail_kept_half`, `unrelated_noise` and the rows of the detail curve.
+
+    Each ring holds T, the transfer, and U, the variance per pixel of what is not in the
+    reference (see detail.py). The curve is T over the gain; the half point is where it
+    first falls through 0.5; the unrelated noise is the level of U that the highest
+    rings agree on.
+    """
+    n = int(np.count_nonzero(pair.usable))
+    checks: list[Check] = [_enough_pixels(n), _few_left_out(pair.usable, FIT_LEFT_OUT)]
+    checks.extend(alignment.plane)
+    checks.append(_limits_check(pair))
+    sp = alignment.spectra
+    rings = _detail_rings(alignment)
+    checks.append(
+        Check(
+            "shift_known",
+            rings is not None,
+            "the rings need the shift along both axes, to take it out of the phase",
+        )
+    )
+    unit = "fraction of full scale"
+    if rings is None or sp is None:
+        return (
+            Result(
+                "detail_kept_half",
+                None,
+                "cycles per pixel",
+                None,
+                tuple(checks),
+                {},
+                DETAIL_BLIND_SPOTS,
+            ),
+            Result("unrelated_noise", None, unit, None, tuple(checks), {}, UNRELATED_BLIND_SPOTS),
+            [],
+        )
+    g, g_spread = gain.value, gain.spread
+    # The gain's relative error moves every T over the gain together; the rings' own
+    # scatters are independent, and half_point keeps the two apart.
+    scale_error = abs((g_spread or 0.0) / g) if g else 0.0
+    rows: list[tuple[int, float, float | None, float | None]] = []
+    curve: list[dict[str, Any]] = []
+    for ring in rings:
+        over: float | None = None
+        noise_part: float | None = None
+        total: float | None = None
+        if ring.transfer is not None and ring.transfer_spread is not None and g:
+            over = ring.transfer / g
+            noise_part = ring.transfer_spread / abs(g)
+            total = math.hypot(noise_part, abs(over) * scale_error)
+        rows.append((ring.index, ring.f, over, noise_part))
+        curve.append(
+            {
+                "f": ring.f,
+                "transfer_over_gain": over,
+                "spread": total,
+                "unrelated": math.sqrt(ring.variance),
+                "unrelated_8bit_levels": _in_8bit_levels(pair, math.sqrt(ring.variance)),
+                "bins": ring.bins,
+            }
+        )
+    point, point_spread, reason = half_point(rows, scale_error)
+    if g is None:
+        point, point_spread, reason = None, None, "the gain could not be read"
+    half_details: dict[str, float | int | str | None] = {
+        "ring_width": RING_WIDTH,
+        "wavelength_pixels": None if point is None else 1 / point,
+        "reason": reason,
+        "rings_read": sum(1 for r in rows if r[2] is not None),
+    }
+    half_checks = tuple(checks) + (
+        Check(
+            "half_point_found",
+            point is not None,
+            reason or "the curve fell through one half between two rings that could be read",
+            point,
+        ),
+    )
+    kept = Result(
+        "detail_kept_half",
+        point,
+        "cycles per pixel",
+        point_spread,
+        half_checks,
+        half_details,
+        DETAIL_BLIND_SPOTS,
+    )
+    plateau = noise_plateau(rings, sp.bandwidth)
+    if plateau is None:
+        short = Check(
+            "enough_rings",
+            False,
+            f"a ring of width {RING_WIDTH} cycles per pixel needs {MIN_PLATEAU_DOF:g} independent "
+            "degrees of freedom to be tested, and none has",
+        )
+        none = Result(
+            "unrelated_noise", None, unit, None, (*checks, short), {}, UNRELATED_BLIND_SPOTS
+        )
+        return kept, none, curve
+    pooled, pooled_scatter, chosen = plateau
+    level = math.sqrt(max(pooled, 0.0))
+    tested = plateau_rings(rings, sp.bandwidth)
+    outside = 1 - len(chosen) / len(tested)
+    noise_checks = (
+        *checks,
+        Check(
+            "unrelated_is_white",
+            not outside,
+            "white noise leaves the same energy in every ring; rings that disagree with the "
+            "highest ones hold something else, such as aliased detail or smoothed noise. "
+            "The value is the share of tested rings that disagree",
+            outside,
+        ),
+    )
+    total_bins = sum(r.bins for r in rings)
+    all_rings = sum(r.bins * r.variance for r in rings) / total_bins
+    noise_details: dict[str, float | int | str | None] = {
+        "rings_tested": len(tested),
+        "rings_agreeing": len(chosen),
+        "agreeing_from_f": chosen[0].f,
+        "all_rings_sd": math.sqrt(max(all_rings, 0.0)),
+        "in_8bit_levels": _in_8bit_levels(pair, level),
+    }
+    unrelated = Result(
+        "unrelated_noise",
+        level,
+        unit,
+        pooled_scatter / (2 * level) if level > 0 else None,
+        noise_checks,
+        noise_details,
+        UNRELATED_BLIND_SPOTS,
+    )
+    return kept, unrelated, curve
+
+
+def _agrees_with(noise: Result, unrelated: Result) -> Check:
+    """Whether added_noise and unrelated_noise agree within their scatters and a margin."""
+    note = (
+        "the noise left over once the reference is taken out should equal the energy that "
+        "is not in the reference, within their scatters and "
+        f"{NOISE_AGREEMENT:.0%} of the larger; lost fine detail is one reason it does not. "
+        "The value is the difference in units of what is allowed"
+    )
+    if noise.value is None or unrelated.value is None:
+        return Check(
+            "agrees_with_unrelated_noise", False, "the unrelated energy could not be read; " + note
+        )
+    scatter = math.hypot(noise.spread or 0.0, unrelated.spread or 0.0)
+    allowed = (
+        NOISE_AGREEMENT_SCATTERS * scatter
+        + NOISE_AGREEMENT * max(noise.value, unrelated.value)
+        + SIGMA_FLOOR
+    )
+    difference = noise.value - unrelated.value
+    return Check(
+        "agrees_with_unrelated_noise", abs(difference) <= allowed, note, difference / allowed
+    )
+
+
+def compare_with_curve(
+    test: WorkingImage, reference: WorkingImage
+) -> tuple[list[Result], list[dict[str, Any]]]:
+    """All readings of `test` against `reference`, and the rows of the detail curve.
 
     Raises ValueError when the pictures differ in size or in transfer.
     """
@@ -1237,11 +1487,28 @@ def compare(test: WorkingImage, reference: WorkingImage) -> list[Result]:
     alignment = align(pair)
     shift_x, shift_y = shift_readings(alignment)
     gain, offset = gain_offset(pair, alignment)
-    return [mean, rms, shift_x, shift_y, gain, offset, added_noise(pair, gain, alignment)]
+    noise = added_noise(pair, gain, alignment)
+    kept, unrelated, curve = detail_readings(pair, alignment, gain)
+    noise = replace(noise, checks=noise.checks + (_agrees_with(noise, unrelated),))
+    return [mean, rms, shift_x, shift_y, gain, offset, noise, kept, unrelated], curve
 
 
-def comparison_block(reference: WorkingImage, results: list[Result]) -> dict[str, Any]:
-    """The `comparison` entry of the report: the reference's description and the readings."""
+def compare(test: WorkingImage, reference: WorkingImage) -> list[Result]:
+    """All readings of `test` against `reference`.
+
+    Raises ValueError when the pictures differ in size or in transfer.
+    """
+    return compare_with_curve(test, reference)[0]
+
+
+def comparison_block(
+    reference: WorkingImage, results: list[Result], curve: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """The `comparison` entry of the report: the reference's description and the readings.
+
+    `detail_curve` is a list of rows, one for each ring of frequency, with nulls where a
+    value could not be read.
+    """
     return {
         "reference": {
             "source": reference.source,
@@ -1255,4 +1522,5 @@ def comparison_block(reference: WorkingImage, results: list[Result]) -> dict[str
             "notes": list(reference.notes),
         },
         "results": [r.to_dict() for r in results],
+        "detail_curve": curve if curve is not None else [],
     }
