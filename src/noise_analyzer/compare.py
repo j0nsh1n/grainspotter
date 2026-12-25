@@ -1386,10 +1386,14 @@ def detail_readings(
         "reason": reason,
         "rings_read": sum(1 for r in rows if r[2] is not None),
     }
+    # A curve that never falls through one half is a finding, that no scale lost more than
+    # half its detail, and not a fault of the reading.
+    read = [row[2] for row in rows if row[2] is not None]
+    never_below = bool(read) and min(read) >= 0.5
     half_checks = tuple(checks) + (
         Check(
-            "half_point_found",
-            point is not None,
+            "half_point_known",
+            point is not None or never_below,
             reason or "the curve fell through one half between two rings that could be read",
             point,
         ),

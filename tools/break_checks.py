@@ -270,6 +270,9 @@ BREAKS = [
     ("rings read through the unmoved window", [(CMP, "    _, shifted = _moved_spectrum(sp, fraction_x, fraction_y)\n", "    _, shifted = _moved_spectrum(sp, 0.0, 0.0)\n")]),
     ("blind spots left off the unrelated noise", [(CMP, "        noise_details,\n        UNRELATED_BLIND_SPOTS,\n", "        noise_details,\n        (),\n")]),
     ("blind spots left off the half point", [(CMP, "        half_details,\n        DETAIL_BLIND_SPOTS,\n", "        half_details,\n        (),\n")]),
+    ("a curve that never falls through one half called a failure", [(CMP, "            point is not None or never_below,\n", "            point is not None,\n")]),
+    ("a curve that cannot be read at one half called a finding", [(CMP, "    never_below = bool(read) and min(read) >= 0.5\n", "    never_below = bool(read)\n")]),
+    ("command does not say why there is no reading", [(C, "        if r.value is None and r.details.get(\"reason\"):\n", "        if False:\n")]),
 ]  # fmt: skip
 
 

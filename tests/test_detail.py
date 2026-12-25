@@ -323,7 +323,7 @@ def test_the_report_carries_the_curve_as_a_list_with_nulls(tmp_path):
     assert names[-2:] == ["detail_kept_half", "unrelated_noise"]
 
 
-def test_the_command_line_writes_the_curve(tmp_path):
+def test_the_command_line_writes_the_curve(tmp_path, capsys):
     x = scene((128, 128), seed=60)
     Image.fromarray(as_8bit(x)).save(tmp_path / "ref.png")
     Image.fromarray(as_8bit(noisy(x, 5, 8))).save(tmp_path / "test.png")
@@ -332,6 +332,9 @@ def test_the_command_line_writes_the_curve(tmp_path):
         [str(tmp_path / "test.png"), "--reference", str(tmp_path / "ref.png"), "--out", str(out)]
     )
     assert code == 0
+    line = next(s for s in capsys.readouterr().out.splitlines() if "detail_kept_half" in s)
+    assert "no reading, the curve stays at or above one half" in line
+    assert line.endswith("[all checks passed]")
     comparison = json.loads(out.read_text())["comparison"]
     assert comparison["detail_curve"]
     unrelated = next(r for r in comparison["results"] if r["name"] == "unrelated_noise")
@@ -428,14 +431,15 @@ def test_noise_on_top_of_a_blur_is_read_in_the_rings_where_the_blur_still_leaves
     else:
         assert unrelated.checks_passed, failed(unrelated)
     if not s:
-        assert kept.value is None
+        # No detail was lost. That is a finding and not a failed check.
+        assert kept.value is None and not failed(kept)
         assert "stays at or above one half" in kept.details["reason"]
     elif level < 15:
         assert kept.value == pytest.approx(half_of_blur(s), abs=3 * kept.spread + 0.001)
     else:
         # The rings next to the half point hold less power than the noise: the point is not read.
         assert kept.value is None and "cannot be read between" in kept.details["reason"]
-        assert "half_point_found" in failed(kept)
+        assert "half_point_known" in failed(kept)
 
 
 def test_no_new_reading_or_check_calls_itself_reliable_or_correct():

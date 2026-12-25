@@ -23,6 +23,8 @@ def _describe(image: WorkingImage) -> str:
 def _print_results(results: list[Result]) -> None:
     for r in results:
         value = "no reading" if r.value is None else f"{r.value:.4g} {r.unit}"
+        if r.value is None and r.details.get("reason"):
+            value += f", {r.details['reason']}"
         spread = "" if r.spread is None else f" (scatter {r.spread:.2g})"
         failed = [c.name for c in r.checks if not c.passed]
         verdict = "failed: " + ", ".join(failed) if failed else "all checks passed"
