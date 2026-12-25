@@ -26,6 +26,7 @@ from noise_analyzer.stray import (
     MAX_LISTED,
     MAX_SHARE,
     RESIDUAL_SPREAD,
+    STRAY_BLIND_SPOTS,
     chance_rate,
     find_strays,
     residuals,
@@ -1283,7 +1284,7 @@ def test_white_noise_gives_the_new_rule_about_two_thirds_of_the_page_s_flags():
     assert found.expected == pytest.approx(found.tested * chance_rate(5) * ISOLATED_SHARE)
 
 
-# ---------- the check on detail one pixel wide ----------
+# ---------- the check that strays outnumber the other marks ----------
 
 
 @pytest.mark.parametrize(
@@ -1315,9 +1316,11 @@ def test_pixels_past_only_the_page_s_test_fail_the_check_when_they_outnumber_the
         page_expected_at_bar=0.0,
     )
     image = from_array(np.zeros((6, 6)), transfer="linear", white=1.0)
-    c = check(stray_module.stray_reading(found, image), "no_detail_one_pixel_wide")
+    c = check(stray_module.stray_reading(found, image), "strays_outnumber_other_marks")
     assert c.passed is passes and c.value == page_only
-    assert "10.4" in c.note and "one pixel wide" in c.note
+    assert "10.4" in c.note
+    for word in ("corners", "thin lines", "text", "blobs of three or more"):
+        assert word in c.note
 
 
 def test_a_scene_of_one_pixel_lines_fails_the_check_and_marks_none_of_them():
@@ -1326,7 +1329,7 @@ def test_a_scene_of_one_pixel_lines_fails_the_check_and_marks_none_of_them():
     base = 100 + 3 * rg.standard_normal(shape)
     base[16:250:16, :] += 80  # one pixel lines, as mortar: 15 of them, 256 pixels each
     _, found, reading = analysed(eight_bit(base))
-    c = check(reading, "no_detail_one_pixel_wide")
+    c = check(reading, "strays_outnumber_other_marks")
     # Each line pixel has two neighbours on the line, so none is single or a pair; 254 of each
     # line pass the page's test (not the two at the borders). Chance gives about 0.7.
     assert not c.passed and found.page_only >= 15 * 254 - 5
@@ -1338,13 +1341,13 @@ def test_a_scene_of_one_pixel_lines_fails_the_check_and_marks_none_of_them():
     assert block["pixels_passing_only_the_page_test"] == found.page_only
 
 
-def test_planted_pictures_and_white_noise_pass_the_check_on_one_pixel_detail():
+def test_planted_pictures_and_white_noise_pass_the_check_on_other_marks():
     for density in (0.01, 0.05):
         _, pixels, _ = salt_and_pepper(density, seed=15, shape=(512, 512))
         _, found, reading = analysed(pixels)
-        assert check(reading, "no_detail_one_pixel_wide").passed, (density, found.page_only)
+        assert check(reading, "strays_outnumber_other_marks").passed, (density, found.page_only)
     noise = np.random.default_rng(3).standard_normal((1500, 1500)) * 4 + 100
-    assert check(analysed(noise)[2], "no_detail_one_pixel_wide").passed
+    assert check(analysed(noise)[2], "strays_outnumber_other_marks").passed
 
 
 # ---------- with a reference: the page's test on the aligned difference ----------
@@ -1410,7 +1413,7 @@ def test_the_added_reading_carries_the_checks_that_make_the_difference_valid_and
         "gain_known",
     ]
     assert "has_3x3_window" in names and "more_than_noise_alone" in names
-    assert "no_detail_one_pixel_wide" not in names  # there is no isolation to lose detail by
+    assert "strays_outnumber_other_marks" not in names
     text = " ".join(result.blind_spots)
     for word in ("shift", "moved", "noise in the reference", "clipping"):
         assert word in text
@@ -1510,3 +1513,189 @@ def test_with_an_identical_reference_the_map_shows_no_pixel_though_the_picture_h
     assert main([test, "--reference", same, "--stray-map", str(tmp_path / "s.png")]) == 0
     titles = [s for s in drawn if s.startswith("stray pixels added")]
     assert len(titles) == 1 and "0 pixels flagged" in titles[0]
+
+
+# ---------- the stored step of the difference, and the detail the difference holds ----------
+
+
+def smooth8(shape, seed=3, noise=6.0):
+    """A scene in 8 bits with noise; `shape` rows and columns."""
+    yy, xx = np.mgrid[: shape[0], : shape[1]]
+    scene = 110 + 40 * np.sin(xx / 7.0) * np.cos(yy / 5.0)
+    return eight_bit(scene + noise * np.random.default_rng(seed).standard_normal(shape))
+
+
+PLACES = [(60, 70), (150, 200), (230, 350), (300, 500), (90, 410)]
+
+
+def case_one_stray_on_a_clean_scene():
+    x = smooth8((400, 600), noise=0.0)
+    y = x.copy()
+    y[60, 70] = 255
+    return y, x, PLACES[:1]
+
+
+def case_one_level_changes_on_one_percent():
+    x = smooth8((400, 600))
+    changed = np.random.default_rng(4).random(x.shape) < 0.01
+    return eight_bit(x + changed * 1.0), x, []
+
+
+def case_a_picture_of_a_gain_of_0_02_and_an_offset():
+    x = smooth8((400, 600))
+    y = eight_bit(0.02 * x.astype(np.float64) + 100)
+    y[60, 70] = 255
+    return y, x, PLACES[:1]
+
+
+def case_flat_against_flat_with_five_spikes():
+    x = np.full((400, 600), 90, np.uint8)
+    y = x.copy()
+    for place in PLACES:
+        y[place] = 255
+    return y, x, PLACES
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        case_one_stray_on_a_clean_scene,
+        case_one_level_changes_on_one_percent,
+        case_a_picture_of_a_gain_of_0_02_and_an_offset,
+        case_flat_against_flat_with_five_spikes,
+    ],
+)
+def test_the_difference_is_read_on_the_stored_step_of_the_pictures_and_finds_what_was_planted(case):
+    # The stored step of the difference is the larger of the two pictures' steps, 1/255 in each
+    # case (the reference's times |g| is under it for the gain of 0.02), so the floor of the bar
+    # is half a level and the rounding of 8-bit values is never a stray. Without it a float
+    # difference reads no grid: the floor falls to a millionth, or to half a spike when the
+    # picture's few levels are read as a grid of 165.
+    from noise_analyzer.compare import compare_all
+
+    y, x, planted_at = case()
+    both = compare_all(from_array(y), from_array(x))
+    found = both.difference_map.strays_in_picture()
+    assert found.floor == pytest.approx(0.5 / 255)
+    assert spots(found) == set(planted_at)
+
+
+def test_a_step_read_from_two_levels_is_not_a_step_and_a_real_one_stays():
+    from noise_analyzer.compare import _credible_step
+
+    spiked = np.full((50, 50), 90, np.uint8)
+    spiked[5, 5] = 255
+    assert from_array(spiked).step == 165.0
+    assert _credible_step(from_array(spiked)) == 1.0
+    # 12-bit values stored in 16 bits: a step of 16 over many levels is read and kept.
+    wide = (np.random.default_rng(1).integers(0, 200, (60, 60)) * 16).astype(np.uint16)
+    assert from_array(wide).step == 16.0 and _credible_step(from_array(wide)) == 16.0
+
+
+def test_the_details_give_the_pixels_the_resampling_margin_leaves_out():
+    both, _ = compared({(40, 50): 255})
+    result = next(r for r in both.results if r.name == "stray_pixels_added")
+    margin = both.difference_map.row0
+    assert margin > 0
+    assert result.details["resampling_margin_pixels_not_tested"] == 120 * 160 - (
+        120 - 2 * margin
+    ) * (160 - 2 * margin)
+
+
+def fine_row(f, t, spread):
+    return {"f": f, "transfer_over_gain": t, "spread": spread}
+
+
+@pytest.mark.parametrize(
+    ("rows", "passes"),
+    [
+        ([fine_row(0.1, 1.0, 0.01), fine_row(0.2, 0.95, 0.001)], True),  # off by 0.05, under 0.1
+        ([fine_row(0.1, 1.0, 0.01), fine_row(0.2, 0.8, 0.1)], True),  # off by 0.2 but 2 scatters
+        ([fine_row(0.1, 1.0, 0.01), fine_row(0.2, 0.8, 0.05)], False),  # 0.2 over 4 scatters
+        ([fine_row(0.1, 1.0, 0.01), fine_row(0.2, 1.3, 0.05)], False),  # a gain of detail too
+        ([fine_row(0.2, None, None), fine_row(0.3, 0.9, 0.01)], True),  # 0.1 is not more than 0.1
+        ([fine_row(0.2, None, None)], False),  # no ring read
+        ([], False),
+        (None, False),
+    ],
+)
+def test_the_detail_check_fails_when_a_ring_is_off_by_over_a_tenth_and_three_scatters(rows, passes):
+    from noise_analyzer.stray import fine_detail_check
+
+    c = fine_detail_check(rows)
+    assert c.name == "fine_detail_kept" and c.passed is passes
+    if not rows or all(r["transfer_over_gain"] is None for r in rows):
+        assert "could not be checked" in c.note
+
+
+def lines_and_dots():
+    scene = np.full((400, 600), 100.0)
+    for i in range(10, 390, 23):
+        scene[i, 10:590] = 180
+    for i in range(15, 590, 31):
+        scene[40:350:9, i] = 30
+    return scene
+
+
+def blurred(a, sigma):
+    fy = np.fft.fftfreq(a.shape[0])[:, None]
+    fx = np.fft.rfftfreq(a.shape[1])[None]
+    gain = np.exp(-2 * (np.pi * sigma) ** 2 * (fx**2 + fy**2))
+    return np.fft.irfft2(np.fft.rfft2(a) * gain, s=a.shape)
+
+
+def test_a_blurred_test_picture_leaves_its_lost_detail_in_the_difference_and_the_check_says_so():
+    from noise_analyzer.compare import compare_all
+
+    scene = lines_and_dots()
+    x = eight_bit(scene)
+    rg = np.random.default_rng(6)
+    copy = eight_bit(scene + 1.5 * rg.standard_normal(scene.shape))
+    soft = eight_bit(blurred(scene, 0.8) + 1.5 * rg.standard_normal(scene.shape))
+    kept = compare_all(from_array(copy), from_array(x))
+    lost = compare_all(from_array(soft), from_array(x))
+    same = next(r for r in kept.results if r.name == "stray_pixels_added")
+    blur = next(r for r in lost.results if r.name == "stray_pixels_added")
+    assert check(same, "fine_detail_kept").passed and same.value < 1e-4
+    # The blur turns lines and dots into flags that are no strays.
+    assert not check(blur, "fine_detail_kept").passed
+    assert blur.value > 0.005
+    text = " ".join(blur.blind_spots)
+    for word in ("blur", "sharpening", "denoising", "fine_detail_kept"):
+        assert word in text
+
+
+def test_the_added_reading_does_not_say_the_scene_is_gone_without_a_qualification():
+    both, _ = compared({(40, 50): 255})
+    result = next(r for r in both.results if r.name == "stray_pixels_added")
+    words = " ".join((*result.blind_spots, str(result.details)))
+    assert "scene is gone" not in words and "mostly gone" in words
+    block = both.difference_map
+    from noise_analyzer.compare import map_block
+
+    note = map_block(block, both.pair)["stray_pixels_added"]["note"]
+    assert "scene is gone" not in note and "detail the test picture lost" in note
+
+
+def test_the_blind_spots_name_the_coarse_step_the_spike_step_the_chain_and_the_reference_spike():
+    own = " ".join(STRAY_BLIND_SPOTS)
+    for words in (
+        "coarse stored steps",
+        "reads its stored step from the spikes",
+        "rising values can all be flagged as a chain",
+        "strays_outnumber_other_marks",
+    ):
+        assert words in own
+    both, _ = compared({(40, 50): 255})
+    added = " ".join(next(r for r in both.results if r.name == "stray_pixels_added").blind_spots)
+    assert "cluster of rings" in added and "fraction of a pixel" in added
+
+
+def test_three_in_a_row_with_rising_values_are_a_chain_and_all_flagged():
+    # 5, 19, 20 on zeros, sigma 1. The 5 passes the page's test (r = 5 > 4.8575); its top
+    # neighbour 19 is near: s = 5, 19 - 5 = 14 > 3 and 14 > 2 (5 - 0). The 19 has the 20 as its
+    # top neighbour (gap 1, not single), which is near (s = 0). The 20 has the 19 as top. All
+    # three are flagged, though the 19 is not the 5's partner by choice of the 5: the end pixel
+    # is the 19's second neighbour and not its top.
+    found = read_by_hand(hand(size=(7, 9), p33=5, p34=19, p35=20))
+    assert spots(found) == {(3, 3), (3, 4), (3, 5)}

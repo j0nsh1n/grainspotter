@@ -928,7 +928,7 @@ BREAKS = [
     ('stray2: detail check without the outnumbering', [(ST, '    many = only > flagged and only > beyond\n', '    many = only > beyond\n')]),
     ('stray2: detail check without the chance number', [(ST, '    many = only > flagged and only > beyond\n', '    many = only > flagged\n')]),
     ('stray2: detail check chance without its roots', [(ST, '    beyond = chance + 3 * math.sqrt(chance)\n    only, flagged', '    beyond = chance\n    only, flagged')]),
-    ('stray2: detail check left out of the reading', [(ST, '    if found.isolated:\n        checks.append(_one_pixel_detail(found))\n', '')]),
+    ('stray2: detail check left out of the reading', [(ST, '    if found.isolated:\n        checks.append(_outnumbered(found))\n', '')]),
     ('stray2: table keeps version 1', [(RD, '    "stray_pixels": Reading(\n        2,', '    "stray_pixels": Reading(\n        1,')]),
     ('stray2: the line says nothing of the pixels left out', [(C, '        f"{found.expected:.2g}; {found.touching} touch another flagged pixel; {found.page_only} "\n        "more pass only the page\'s test and are not counted"\n', '        f"{found.expected:.2g}; {found.touching} touch another flagged pixel"\n')]),
     ('stray2: the map says nothing of the pixels left out', [(SI, '        f"; {found.page_only} more pass only the page\'s test and are not marked"\n', '        ""\n')]),
@@ -941,6 +941,16 @@ BREAKS = [
     ('added: the command draws its own strays with a reference', [(C, '            strays if reference is None else (None if found is None else found.strays_in_picture())\n', '            strays\n')]),
     ('added: the title does not say so', [(SI, '    what = "stray pixels added to the reference" if added else "stray pixels"\n', '    what = "stray pixels"\n')]),
     ('added: table entry missing', [(RD, '    "stray_pixels_added": Reading(\n        1,\n        "judge",', '    "stray_pixels_added": Reading(\n        1,\n        "steer",')]),
+    ('added: the step of the pair not passed on', [(CMP, 'added_strays(y - g * x_s - b, usable, _difference_step(pair, g))', 'added_strays(y - g * x_s - b, usable)')]),
+    ('added: the step not set on the working difference', [(ST, '    image = replace(image, step=step)\n', '')]),
+    ('added: a step read from two levels believed', [(CMP, '    return image.step if np.unique(sample).size >= 4 else 1.0\n', '    return image.step\n')]),
+    ('added: the smaller of the two steps', [(CMP, '    return max(steps, default=None)\n', '    return min(steps, default=None)\n')]),
+    ('added: fine detail check left out', [(CMP, '            (*checks, fine_detail_check(curve)),\n', '            checks,\n')]),
+    ('added: fine detail off by 0.5 before it fails', [(ST, 'FINE_OFF = 0.1\n', 'FINE_OFF = 0.5\n')]),
+    ('added: fine detail scatter ignored', [(ST, '        if distance > FINE_OFF and distance > FINE_SCATTERS * float(r.get("spread") or 0.0):\n', '        if distance > FINE_OFF:\n')]),
+    ('added: fine detail off by any scatter fails', [(ST, 'FINE_SCATTERS = 3.0\n', 'FINE_SCATTERS = 0.0\n')]),
+    ('added: no ring read passes the fine detail check', [(ST, '    if not rows:\n        return Check(\n            name,\n            False,\n', '    if not rows:\n        return Check(\n            name,\n            True,\n')]),
+    ('stray2: the outnumber note names only one pixel wide lines', [(ST, 'scene holds corners, thin lines, text or blobs of three or more pixels, and the pixels "\n        "flagged may be some of the same"', 'scene holds lines one pixel wide"')]),
 ]  # fmt: skip
 
 

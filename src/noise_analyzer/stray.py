@@ -122,9 +122,16 @@ STRAY_BLIND_SPOTS = (
     "the first and last row and column and the pixels beside an invalid pixel are not tested",
     "a picture on a coarse grid of stored steps has a residual on the same grid, and the chance "
     "number is the one for a smooth density",
-    "the check on detail one pixel wide compares counts only: a scene with such detail and a "
-    "few real strays among it shows the check and the strays together, and the strays are not "
-    "told apart from the detail",
+    "the check strays_outnumber_other_marks compares counts only: a scene with corners, thin "
+    "lines, text or blobs of three or more pixels and a few real strays among them shows the "
+    "check and the strays together, and the strays are not told apart from the rest",
+    "the expected number of strays uses the share 0.665 of the pixels past the page's test that "
+    "are isolated, measured for smooth noise; on coarse stored steps the share is lower (0.41 "
+    "was seen), so the number expected is too high and real strays can be called honest there",
+    "a flat 8-bit picture with a few spikes reads its stored step from the spikes and finds "
+    "none, so its floor is a millionth of full scale and the bar rests on the noise level alone",
+    "three pixels in a row with rising values can all be flagged as a chain, since the partner "
+    "of a pixel need not name the pixel as its own most extreme neighbour",
 )
 
 
@@ -341,7 +348,7 @@ class StrayPixels:
 
     @property
     def expected(self) -> float:
-        """The flags honest noise alone would give among the pixels tested: 2.9e-6 of each."""
+        """The flags honest noise alone would give among the pixels tested: 2.83e-6 of each."""
         return self.expected_page * self.isolated_share
 
 
@@ -359,7 +366,7 @@ def find_strays(
     """Flags the pixels of `luma` that pass the page's test and are isolated, as the module says.
 
     The page's test is |residual| > k x 0.9715 sigma. With `isolate` False every pixel that
-    passes it is flagged, as on a difference picture, where the scene is gone.
+    passes it is flagged, as on a difference picture, where the scene is mostly gone.
 
     `invalid` marks pixels that hold no value; `picture_sigma` is the noise level of the whole
     picture (None when none could be read, then 0); `local` the local noise map; `step` the
@@ -456,14 +463,19 @@ def analyze_strays(
     )  # fmt: skip
 
 
-def added_strays(difference: np.ndarray, usable: np.ndarray) -> StrayPixels:
+def added_strays(
+    difference: np.ndarray, usable: np.ndarray, step: float | None = None
+) -> StrayPixels:
     """The page's test, with no isolation, on the aligned difference y - g x_s - b.
 
-    The scene is gone from the difference, so a pixel that stands out of it needs no company
-    check. `usable` marks the pixels that hold a difference. The difference is held in a working
+    The scene is mostly gone from the difference, so no company check is asked of a pixel that
+    stands out of it (detail that the test picture lost is still in it: see `fine_detail_check`).
+    `usable` marks the pixels that hold a difference. The difference is held in a working
     image (moved up by one half so that it lies between 0 and 1 where it is small) and goes
     through the readings of a picture: the noise level of the whole difference, the local noise
     map and the bar of each window, so sigma comes from the difference in the same way.
+    `step` is the stored step of the difference on the scale of full scale 1: that of the
+    pictures, which a float difference does not show (None when neither picture has one).
     """
     image = from_array(
         np.where(usable, difference + 0.5, np.nan),
@@ -471,6 +483,7 @@ def added_strays(difference: np.ndarray, usable: np.ndarray) -> StrayPixels:
         white=1.0,
         source="difference",
     )
+    image = replace(image, step=step)
     level = noise_level(compute_bands(image), image)
     return analyze_strays(image, level, analyze_local(image), isolate=False)
 
@@ -479,30 +492,32 @@ def _in_levels(image: WorkingImage) -> float | None:
     return None if (image.white_assumed and image.above_white) else 255 / image.white
 
 
-def _one_pixel_detail(found: StrayPixels) -> Check:
+def _outnumbered(found: StrayPixels) -> Check:
     """Whether the pixels that pass only the page's test are more than strays and chance.
 
     They fail it when they outnumber the flagged pixels and exceed the number honest noise gives
-    past the page's test by three of its roots. Then the scene holds detail one pixel wide, and
-    the pixels flagged may be corners, dots or text of it.
+    past the page's test by three of its roots. Then marks that are not isolated are the main
+    thing the page's test finds: corners, thin lines, text, or strays in blobs of three or more
+    pixels, and the pixels flagged may be some of the same.
     """
     chance = max(found.expected_page, found.page_expected_at_bar)
     beyond = chance + 3 * math.sqrt(chance)
     only, flagged = found.page_only, found.flagged
     many = only > flagged and only > beyond
     return Check(
-        "no_detail_one_pixel_wide",
+        "strays_outnumber_other_marks",
         not many,
         f"{only} pixels pass only the page's test and {flagged} are stray; it fails when they "
         f"outnumber the stray ones and are more than {beyond:.3g} (honest noise gives about "
         f"{chance:.2g} past the page's test, and three roots of that by chance), which says the "
-        "scene holds detail one pixel wide and the marks may be corners, dots or text",
+        "scene holds corners, thin lines, text or blobs of three or more pixels, and the pixels "
+        "flagged may be some of the same",
         only,
     )
 
 
 def _count_checks(found: StrayPixels, expected: float) -> list[Check]:
-    """The checks on the count: more than noise alone, detail one pixel wide, and breakdown."""
+    """The checks on the count: more than noise alone, strays outnumbering the rest, breakdown."""
     flagged, share = found.flagged, found.flagged / found.tested
     beyond = expected + 3 * math.sqrt(expected)
     checks = [
@@ -522,7 +537,7 @@ def _count_checks(found: StrayPixels, expected: float) -> list[Check]:
         )
     ]
     if found.isolated:
-        checks.append(_one_pixel_detail(found))
+        checks.append(_outnumbered(found))
     checks.append(
         Check(
             "share_under_breakdown",
@@ -542,6 +557,7 @@ def _reading(
     first: tuple[Check, ...],
     rule: str,
     blind_spots: tuple[str, ...],
+    more: dict[str, float | int | str | None] | None = None,
 ) -> Result:
     """The reading `name`: the share of pixels tested that are flagged, with its details.
 
@@ -570,6 +586,7 @@ def _reading(
         "sigma_floor": found.floor,
         "sigma_floor_in_8bit_levels": None if factor is None else found.floor * factor,
         "rule": rule,
+        **(more or {}),
     }
     if found.isolated:
         details |= {
@@ -632,15 +649,18 @@ ADDED_BLIND_SPOTS = (
     "a shift the alignment did not take out, a part of the picture that moved or an object that "
     "was redrawn leaves edges in the difference, and a pixel on such an edge stands out of its "
     "neighbours as an added stray does",
-    "noise in the reference is in the difference: a pixel of the reference that was a spike "
-    "shows as a hole in the test picture, and a noisy reference raises the bar of the whole "
-    "difference and hides weak strays",
+    "noise in the reference is in the difference: a spike of the reference shows as a hole in "
+    "the test picture, or, when the pictures are shifted by a fraction of a pixel, as a cluster "
+    "of rings round the place and not one hole, and a noisy reference raises the bar of the "
+    "whole difference and hides weak strays",
     "clipping hides spikes: a pixel at a limit holds the limit and not the scene, so a stray "
     "that clips, or lies where the picture is already black or white, shows less than it is or "
     "not at all in the difference",
-    "no isolation is asked here, since the scene is gone: a blob of five or more pixels that "
-    "differs from the reference agrees with itself and is not flagged, and two touching pixels "
-    "are both counted",
+    "no isolation is asked here, since the scene is mostly gone, but detail that the test "
+    "picture lost (a blur, sharpening or denoising) is in the difference and is flagged as "
+    "added; the check fine_detail_kept looks for such a loss in the detail curve and sees only "
+    "a large one. A blob of five or more pixels that differs from the reference agrees with "
+    "itself and is not flagged, and two touching pixels are both counted",
     "the gain and offset of the fit are those of the whole picture, so a region that differs in "
     "brightness over a large area shows only at its edges",
     "the first and last row and column of the part both pictures share, the margin of the "
@@ -648,16 +668,61 @@ ADDED_BLIND_SPOTS = (
 )
 
 
-def added_reading(found: StrayPixels, checks: tuple[Check, ...], factor: float | None) -> Result:
+# A ring of the detail curve has lost detail when T over the gain is off from 1 by more than this
+# and by more than FINE_SCATTERS of its scatters.
+FINE_OFF = 0.1
+FINE_SCATTERS = 3.0
+
+
+def fine_detail_check(curve: list[dict[str, Any]] | None) -> Check:
+    """Whether the test picture kept the detail of the reference, from the detail curve.
+
+    It fails when a ring that was read has T over the gain off from 1 by more than FINE_OFF and
+    by more than FINE_SCATTERS of the ring's scatter: a blur, sharpening or denoising leaves
+    what it took out, or put in, in the difference, where the page's test reads it as added
+    pixels. With no ring read the check cannot be made and fails, and says so.
+    """
+    name = "fine_detail_kept"
+    rows = [r for r in curve or [] if r.get("transfer_over_gain") is not None]
+    if not rows:
+        return Check(
+            name,
+            False,
+            "no ring of the detail curve could be read, so a loss or a gain of detail in the test "
+            "picture, which the difference holds as added pixels, could not be checked",
+        )
+    off = []
+    for r in rows:
+        distance = abs(float(r["transfer_over_gain"]) - 1)
+        if distance > FINE_OFF and distance > FINE_SCATTERS * float(r.get("spread") or 0.0):
+            off.append((distance, float(r["f"])))
+    worst = max((d for d, _ in off), default=None)
+    return Check(
+        name,
+        not off,
+        f"{len(off)} of {len(rows)} rings read have T over the gain off from 1 by more than "
+        f"{FINE_OFF:g} and by more than {FINE_SCATTERS:g} of their scatters"
+        + (f", the worst by {worst:.2f}: the test picture lost or gained detail" if off else ""),
+        worst,
+    )
+
+
+def added_reading(
+    found: StrayPixels, checks: tuple[Check, ...], factor: float | None, margin: int = 0
+) -> Result:
     """The reading `stray_pixels_added`: the share of pixels of the aligned difference y - g x_s - b
-    that the page's test flags, with the checks that make the difference valid first."""
+    that the page's test flags, with the checks that make the difference valid first.
+
+    `margin` is the number of pixels the resampling kernel cannot fill, left out of the test.
+    """
     rule = (
         f"a pixel of the aligned difference y - g x_s - b is flagged when |d - median of its "
         f"3 x 3 window| exceeds {found.k:g} x {RESIDUAL_SPREAD} x sigma, sigma the largest of the "
         "difference's own noise level, the reading of its 32 x 32 window and half a stored step; "
-        "no isolation is asked, since the scene is gone"
+        "no isolation is asked, since the scene is mostly gone"
     )
-    return _reading("stray_pixels_added", found, factor, checks, rule, ADDED_BLIND_SPOTS)
+    more = {"resampling_margin_pixels_not_tested": margin}
+    return _reading("stray_pixels_added", found, factor, checks, rule, ADDED_BLIND_SPOTS, more)
 
 
 def _bell_check(found: StrayPixels, stray_share: float) -> Check:
@@ -757,6 +822,7 @@ def added_block(
         **_listed(found, factor, row0, column0),
         "unit": "fraction of full scale",
         "note": "pixels of the aligned difference y - g x_s - b that do not fit among their "
-        "neighbours, with no isolation asked, since the scene is gone; an edge the alignment "
-        "left, a moved object and the noise of the reference stand out too",
+        "neighbours, with no isolation asked, since the scene is mostly gone; an edge the "
+        "alignment left, a moved object, detail the test picture lost and the noise of the "
+        "reference stand out too",
     }
