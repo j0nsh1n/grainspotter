@@ -1345,7 +1345,10 @@ def test_the_other_titles_write_the_largest_value_after_a_colon(monkeypatch):
 
 
 @pytest.mark.parametrize("width", [48, 96, 192, 399, 2400])
-def test_no_title_runs_into_the_next_column_however_narrow_the_picture(monkeypatch, width):
+@pytest.mark.parametrize("long_name", [True, False])
+def test_no_title_runs_into_the_next_column_however_narrow_the_picture(
+    monkeypatch, width, long_name
+):
     from noise_analyzer.mapimage import render_map
 
     shape = (64, width)
@@ -1361,7 +1364,9 @@ def test_no_title_runs_into_the_next_column_however_narrow_the_picture(monkeypat
         return original(self, xy, string, *args, font=font, **kwargs)
 
     monkeypatch.setattr(ImageDraw.ImageDraw, "text", text)
-    name = "a_very_long_file_name_of_a_picture_" * 3 + ".png"
+    # With a long file name the first column is wide enough for any title; without one the
+    # panels' own lines must set the width.
+    name = "a_very_long_file_name_of_a_picture_" * 3 + ".png" if long_name else ""
     image = np.asarray(render_map(np.full(shape, 100, np.uint8), found, 255.0, name))
     shown = min(width, 1600)
     pitch = _pitch(image.shape[1], shown)
@@ -1525,3 +1530,41 @@ def test_the_blind_spot_on_colour_carries_the_numbers_that_a_run_gives(capsys):
     assert "gave 0.0000 in all three parts" in text
     assert "do not differ" in where_line(found.difference_map, 255.0)
     assert "weights 0.2126, 0.7152 and 0.0722" in text
+
+
+def test_a_tile_that_follows_the_reference_closely_at_a_steeper_slope_is_read_and_called_detail():
+    # t = 6 g with no noise: the slope's scatter is 0 once the slope itself is taken out. Counting
+    # the slope as scatter would give 6 / sqrt(1022) = 0.19, above a tenth of g, and drop the tile.
+    shape = (64, 64)
+    x = texture(shape, 9)
+    y = x.copy()
+    block = (slice(0, 32), slice(0, 32))
+    y[block] = x[block].mean() + 6 * (x[block] - x[block].mean())
+    split = split_tiles(x, y, np.ones(shape, bool), 1.0, 0.0)
+    assert split.readable[0, 0] and split.readable.sum() == 4
+    assert split.slope_over_gain()[0, 0] == pytest.approx(6.0, rel=1e-9)
+    assert split.unrelated[0, 0] < 1e-7
+
+
+def test_more_than_five_different_tiles_give_the_five_with_most_and_no_more():
+    shape = (256, 256)
+    x = texture(shape, 8)
+    y = x.copy()
+    for k in range(7):
+        row, column = divmod(k, 4)
+        y[row * 64 : row * 64 + 32, column * 64 : column * 64 + 32] += (k + 1) * 5 * LEVEL
+    found = top_tiles(split_tiles(x, y, np.ones(shape, bool)))
+    assert len(found) == 5
+    assert [(t["x"], t["y"]) for t in found] == [
+        (64 * c, 64 * r) for r, c in ((1, 2), (1, 1), (1, 0), (0, 3), (0, 2))
+    ]
+
+
+def test_the_blind_spot_about_a_blur_names_the_number_of_slopes_the_tile_fits():
+    from noise_analyzer.compare import MAP_BLIND_SPOTS
+
+    words = {1: "one", 2: "two", 3: "three", 4: "four"}
+    bands = reference_bands(texture((64, 64), 1), np.ones((64, 64), bool)).shape[0]
+    split = split_tiles(texture((64, 64), 1), texture((64, 64), 2), np.ones((64, 64), bool))
+    assert int(split.rank.max()) == bands
+    assert f"each tile fits {words[bands]} slopes" in " ".join(MAP_BLIND_SPOTS)

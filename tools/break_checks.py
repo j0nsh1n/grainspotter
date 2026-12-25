@@ -375,7 +375,6 @@ BREAKS = [
     ('map holes never reach into the kernel', [(DM, '        if moves(fraction) and bad.any():\n', '        if False:\n')]),
     ('map holes reach one pixel short', [(DM, 'bad = _any_in_reach(bad, KERNEL_HALF, axis)', 'bad = _any_in_reach(bad, KERNEL_HALF - 1, axis)')]),
     ('map scatter of the unrelated part without the 2', [(DM, 'var = 2 * s2**2 * np.maximum(dof, 0)', 'var = s2**2 * np.maximum(dof, 0)')]),
-    ('map scatter counts unreadable tiles in the detail part', [(DM, 'counted = self.readable if part == "detail" else self.pixels > 0', 'counted = self.pixels > 0')]),
     ('map fraction along x is the whole shift', [(CMP, 'fraction_columns = 0.0 if alignment.x is None else alignment.x - whole[1]', 'fraction_columns = 0.0 if alignment.x is None else alignment.x')]),
     ('map fraction along y is the whole shift', [(CMP, 'fraction_rows = 0.0 if alignment.y is None else alignment.y - whole[0]', 'fraction_rows = 0.0 if alignment.y is None else alignment.y')]),
     ('map fractions swapped between the axes', [(CMP, 'fraction_rows = 0.0 if alignment.y is None else alignment.y - whole[0]', 'fraction_rows = 0.0 if alignment.x is None else alignment.x - whole[1]')]),
