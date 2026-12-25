@@ -1260,3 +1260,137 @@ def test_the_shift_scatter_of_a_central_subject_matches_what_is_seen():
     ratio = np.std(found, ddof=1) / np.mean(stated)
     assert len(found) >= 50
     assert 0.7 <= ratio <= 1.25, ratio
+
+
+# ---------- the whole pixel step on a scene of a few strong waves ----------
+
+
+def waves(dx=0.0, dy=0.0, slope=0.4, low=0.25, size=512):
+    """A ramp with two strong waves and a fine one: a repeating texture of few frequencies."""
+    rows, columns = np.mgrid[:size, :size].astype(float)
+    a, b = columns - dx, rows - dy
+    return (
+        low
+        + slope * a / size
+        + 0.05 * np.sin(a / 6 + np.sin(b / 17)) * np.cos(b / 9)
+        + 0.04 * np.sin(a / 2.7 + b / 3.1)
+    )
+
+
+def as_exact_8bit(values):
+    return np.rint(255 * np.clip(values, 0, 1)).astype(np.uint8)
+
+
+WAVE_SHIFTS = [(0.0, 0.0), (0.5, 0.5), (3.0, 0.0), (8.0, -2.0), (-5.25, 3.0)]
+
+
+@pytest.mark.parametrize("gain", [1.0, 0.5])
+@pytest.mark.parametrize("shift", WAVE_SHIFTS)
+def test_a_scene_of_a_few_strong_waves_gets_the_planted_shift_at_gain_1_and_one_half(shift, gain):
+    # With the peak of the whitened cross-spectrum alone, noise bins outvoted the strong ones:
+    # a planted (0.5, 0.5) read (36.78, -1.95) and (8, -2) read (-28.27, 0.43), every check
+    # passed. The candidate that leaves the least of y after the gain and offset, as here, is
+    # the planted step; the plain difference y - x picks (0, -28) at gain 0.5 for (8, -2).
+    y = gain * waves(*shift) + 0.1 * (1 - gain)
+    r = read(as_exact_8bit(noisy(y, 1, 7)), as_exact_8bit(waves()))
+    for name, planted in (("shift_x", shift[0]), ("shift_y", shift[1])):
+        assert not failed(r[name]), (name, failed(r[name]))
+        assert abs(r[name].value - planted) <= 3 * r[name].spread, (name, r[name].value)
+        assert r[name].spread < 0.02
+    assert not failed(r["gain"])
+    assert abs(r["gain"].value - gain) <= 3 * r["gain"].spread
+
+
+def test_an_unrelated_picture_against_a_scene_of_waves_fails_for_all_four_readings():
+    r = read(as_8bit(smooth_field((512, 512), 2, 99)), as_exact_8bit(waves()))
+    for name in ("shift_x", "shift_y", "gain", "offset"):
+        assert failed(r[name]) & {"plane_fits", "pictures_correlate", "has_structure"}, name
+
+
+def test_the_step_is_the_candidate_that_leaves_least_of_y_after_gain_and_offset():
+    shape = (512, 512)
+    for gain in (1.0, 0.5):
+        x = as_exact_8bit(waves()) / 255
+        y = as_exact_8bit(noisy(gain * waves(8, -2) + 0.1 * (1 - gain), 1, 7)) / 255
+        sp = compare_module._spectra(x, y, np.ones(shape, dtype=bool))
+        found = compare_module._step_candidates(sp, shape)
+        assert found[0][1] == (-2, 8)
+        # The next candidate leaves at least 1.4 times as much (measured 1.5 to 2.5 here).
+        assert found[1][0] >= 1.4 * found[0][0]
+
+
+@pytest.mark.parametrize(
+    ("shift", "name"),
+    [((8, -2), "only the plain surface peaks at it"), ((12, 12), "only the whitened one does")],
+)
+def test_the_step_is_found_when_only_one_of_the_two_surfaces_peaks_at_it(shift, name):
+    # Smooth scenes of blur 12 with 5 levels of noise: the whitened surface misses (8, -2)
+    # and the plain one misses (12, 12) among its four highest peaks; either alone is wrong.
+    x = smooth_field((264, 264), 12, 2)
+    y = noisy(moved(x, *shift), 5, 5)
+    sp = compare_module._spectra(x, y, np.ones(x.shape, dtype=bool))
+    assert compare_module._whole_pixel_part(sp, x.shape) == (shift[1], shift[0]), name
+
+
+def test_no_shift_is_always_a_candidate_and_a_candidate_with_a_small_crop_is_dropped():
+    rng = np.random.default_rng(1)
+    x = rng.standard_normal((20, 300))
+    y = np.roll(x, 8, 0)
+    sp = compare_module._spectra(x, y, np.ones(x.shape, dtype=bool))
+    steps = [whole for _, whole in compare_module._step_candidates(sp, x.shape)]
+    # y is x moved by 8 rows exactly, but 12 rows are left of 20, under the smallest side of 16.
+    assert (8, 0) not in steps
+    unrelated = rng.standard_normal((264, 264))
+    sp = compare_module._spectra(
+        unrelated, rng.standard_normal((264, 264)), np.ones((264, 264), bool)
+    )
+    assert (0, 0) in [whole for _, whole in compare_module._step_candidates(sp, (264, 264))]
+
+
+# ---------- planarity with parts that carry no detail ----------
+
+
+def _black_half(values):
+    yy, xx = np.mgrid[: values.shape[0], : values.shape[1]]
+    return np.where(xx < values.shape[1] // 2, 0.0, values)
+
+
+def _exact(values):
+    return np.rint(255 * np.clip(values, 0, 1)).astype(np.uint8)
+
+
+def test_an_aligned_picture_with_one_half_black_in_both_passes_the_planarity_checks():
+    # Black at 0 in both gives HH of exactly 0 over half the blocks; the noise level taken
+    # from their median was zero (a misfit of 8468) and the quarters' scatter with it.
+    x = smooth_field((264, 264), 1.5, 2)
+    y = _black_half(noisy(x, 3, 1))
+    r = read(_exact(y), _exact(_black_half(x)))
+    for name in ("shift_x", "shift_y", "gain", "offset"):
+        assert not failed(r[name]) & PLANE_CHECKS, (name, failed(r[name]))
+    assert r["shift_x"].details["misfit"] < 3
+    assert abs(r["shift_x"].value) <= 3 * r["shift_x"].spread
+
+
+@pytest.mark.parametrize(
+    ("name", "degrees", "zoom"),
+    [("rotation 0.3 degree", 0.3, 1), ("rotation 1 degree", 1, 1), ("zoom 1%", 0, 1.01)],
+)
+def test_rotation_and_zoom_of_a_picture_with_one_half_black_still_fail_the_planarity_checks(
+    name, degrees, zoom
+):
+    # Only the two right quarters can be read, one above the other; a rotation of 0.3 degree
+    # reads a strain of 0.0051 there against the limit 0.003.
+    x = smooth_field((264, 264), 1.5, 2)
+    y = _black_half(_affine(x, degrees, zoom))
+    r = read(_exact(noisy(y, 1, 1)), _exact(_black_half(x)))
+    for reading in ("shift_x", "shift_y", "gain", "offset"):
+        assert "plane_fits" in failed(r[reading]), (name, reading)
+
+
+def test_a_quarter_that_cannot_be_read_does_not_vote_in_the_strain():
+    # Left quarters black: only the two right ones can be compared, one above the other.
+    x = _black_half(smooth_field((264, 264), 1.5, 2))
+    y = _black_half(noisy(smooth_field((264, 264), 1.5, 2), 3, 1))
+    sp = compare_module._spectra(x, y, np.ones(x.shape, dtype=bool))
+    strain = compare_module.shift_strain(sp, 3 / 255)
+    assert strain is not None and strain <= 0.003

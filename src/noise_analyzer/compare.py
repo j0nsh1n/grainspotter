@@ -103,6 +103,12 @@ MAX_LEAK_SHARE = 0.2
 SIGMA_FLOOR = 1e-6
 # Bins whose power is below this share of the strongest are rounding noise.
 POWER_FLOOR = 1e-9
+# The whole pixel part is chosen among this many highest peaks of each of the two
+# correlation surfaces, with a clearance around each peak taken.
+PEAK_CANDIDATES = 4
+PEAK_CLEARANCE = 2
+# Candidates are judged on about this many pixel pairs.
+CANDIDATE_PIXELS = 1_000_000
 
 DIFFERENCE_BLIND_SPOTS = (
     "the scatter treats pixels as independent; scene detail that differs between the "
@@ -115,7 +121,10 @@ SHIFT_BLIND_SPOTS = (
     "a picture whose content was resampled or warped can pass with a shift that is "
     "a blend of different local shifts",
     "the scatter assumes the pictures differ by noise only; unrelated detail is not seen",
-    "content that repeats with a short period can give a whole pixel part off by one period",
+    "content that repeats with a short period can give a whole pixel part off by one period: "
+    "the step taken is the candidate that leaves the least of y after a gain and offset, and no "
+    "check reports how clearly it beat the next (1.1 to 1.3 times on smooth or noisy scenes, "
+    "1.0 on unrelated pictures, which the planarity checks fail instead)",
     "pixels with no value (transparency) have a mask that does not move with the scene; it "
     "pulls a fractional shift towards 0 by up to 1.3 times the share of missing pixels times "
     "the fraction, which the scatter carries as an upper bound",
@@ -380,18 +389,78 @@ def _moved_reference(
     return moved, np.abs(shifted) ** 2, sp.test * np.conj(shifted)
 
 
-def _whole_pixel_part(spectra: Spectra, shape: tuple[int, int]) -> tuple[int, int] | None:
-    """Peak of the inverse transform of S / |S|: whole pixel shift as (rows, columns)."""
+def _peaks(surface: np.ndarray, count: int) -> list[tuple[int, int]]:
+    """The `count` highest peaks of a correlation surface as (rows, columns) shifts.
+
+    The surface is spoiled around each peak taken, so the next one is a different one.
+    """
+    rows, columns = surface.shape
+    found = []
+    for _ in range(count):
+        iy, ix = (int(i) for i in np.unravel_index(int(np.argmax(surface)), surface.shape))
+        found.append(
+            (iy - rows if iy > rows // 2 else iy, ix - columns if ix > columns // 2 else ix)
+        )
+        for dy in range(-PEAK_CLEARANCE, PEAK_CLEARANCE + 1):
+            for dx in range(-PEAK_CLEARANCE, PEAK_CLEARANCE + 1):
+                surface[(iy + dy) % rows, (ix + dx) % columns] = -np.inf
+    return found
+
+
+def _step_candidates(
+    spectra: Spectra, shape: tuple[int, int]
+) -> list[tuple[float, tuple[int, int]]]:
+    """Candidate whole pixel shifts as (rows, columns), each with what it leaves, the least first.
+
+    The candidates are the highest peaks of the inverse transform of S / |S|, the highest
+    peaks of that of S itself, and (0, 0). The whitened surface gives every bin the same
+    say, which suits a scene of many frequencies, but a scene of a few strong waves has
+    most of its bins at noise, and noise then picks the peak. The plain surface gives the
+    strong bins their weight. Neither is right every time, so each candidate is judged
+    by what is left of y over the pixels that both pictures show and that have a value,
+    once y is fitted by a gain and an offset times x: the standard deviation of the
+    residual. A candidate whose shared part is too small is dropped.
+
+    The residual, not the standard deviation of y - x, because a gain other than 1 changes
+    which candidate wins on the plain difference: its variance is (g^2 + 1 - 2 g r) times
+    that of x, which for g = 0.5 on a scene with a slope differs by 1% between candidates
+    and follows the width of the shared crop (the wrong step (0, -28) read 14.87 levels
+    against 15.31 for the true (-2, 8)). The residual is sigma_y sqrt(1 - r^2) for every
+    gain above 0 and does not depend on the offset, so the least is where r is greatest.
+    """
     mag = np.abs(spectra.cross)
     top = float(mag.max())
     if top == 0:
-        return None
+        return []
     unit = np.where(mag > POWER_FLOOR * top, spectra.cross / np.where(mag > 0, mag, 1), 0)
-    surface = np.fft.irfft2(unit, s=shape)
-    iy, ix = (int(i) for i in np.unravel_index(int(np.argmax(surface)), surface.shape))
-    return (iy - shape[0] if iy > shape[0] // 2 else iy), (
-        ix - shape[1] if ix > shape[1] // 2 else ix
-    )
+    candidates = {(0, 0)}
+    for z in (unit, spectra.cross):
+        candidates.update(_peaks(np.fft.irfft2(z, s=shape), PEAK_CANDIDATES))
+    # Every stride-th pixel pair is enough to rank the candidates and keeps a 4K picture fast.
+    stride = max(1, math.isqrt(spectra.pixels // CANDIDATE_PIXELS))
+    found = []
+    for whole in sorted(candidates):
+        xc = _crop(spectra.reference, whole, False)
+        yc = _crop(spectra.test_values, whole, True)
+        mc = _crop(spectra.mask, whole, True) & _crop(spectra.mask, whole, False)
+        if min(xc.shape) < MIN_SIDE or int(np.count_nonzero(mc)) < MIN_PIXELS:
+            continue
+        a, b = (
+            xc[::stride, ::stride][mc[::stride, ::stride]],
+            yc[::stride, ::stride][mc[::stride, ::stride]],
+        )
+        var_x = float(a.var())
+        if var_x <= 0:
+            continue
+        cov = float(((a - a.mean()) * (b - b.mean())).mean())
+        found.append((math.sqrt(max(float(b.var()) - cov**2 / var_x, 0.0)), whole))
+    return sorted(found)
+
+
+def _whole_pixel_part(spectra: Spectra, shape: tuple[int, int]) -> tuple[int, int] | None:
+    """The whole pixel shift as (rows, columns) that leaves the least difference, or None."""
+    found = _step_candidates(spectra, shape)
+    return found[0][1] if found else None
 
 
 def _crop(a: np.ndarray, whole: tuple[int, int], moved: bool) -> np.ndarray:
@@ -503,8 +572,14 @@ def shift_strain(sp: Spectra, sigma: float) -> float | None:
     The crop is cut into four quarters and the plane fitted to each. Left against
     right gives the change of both shifts along x, top against bottom along y; the
     centres of the two sides are half the width (height) apart. Each change has twice
-    its scatter taken off, so noise does not make a strain. The largest of the four is
-    returned, or None when no pair of sides could be read.
+    its scatter taken off, so noise does not make a strain. The largest of the changes
+    is returned.
+
+    A quarter whose plane could not be fitted (a black bar, a flat sky, too little detail
+    for its own shift) does not vote. When all four quarters are read the two quarters of
+    each side are averaged. When one is missing, only the pairs that lie side by side or
+    one above the other and have both quarters read are compared, each quarter on its own.
+    None when no such pair exists.
     """
     rows, columns = sp.shape
     r, c = rows // 2, columns // 2
@@ -513,23 +588,35 @@ def shift_strain(sp: Spectra, sigma: float) -> float | None:
         for i, a in enumerate(((0, r), (r, rows)))
         for j, b in enumerate(((0, c), (c, columns)))
     }
+    complete = all(q is not None for q in quarter.values())
     found: list[float] = []
     for axis, distance in ((1, columns / 2), (0, rows / 2)):
-        sides = []
-        for side in (0, 1):
-            parts = [quarter[(k, side) if axis == 1 else (side, k)] for k in (0, 1)]
-            if any(p is None for p in parts):
-                sides = []
-                break
-            mean = (parts[0][0] + parts[1][0]) / 2
-            scatter = np.sqrt(parts[0][1] ** 2 + parts[1][1] ** 2) / 2
-            sides.append((mean, scatter))
-        if not sides:
-            continue
-        change = np.abs(sides[1][0] - sides[0][0])
-        noise = 2 * np.hypot(sides[0][1], sides[1][1])
-        for value, limit in zip(change, noise, strict=True):
-            found.append(float(max(0.0, value - limit)) / distance if np.isfinite(limit) else 0.0)
+        # The quarters at the near and far side of this axis, in rows or columns of the grid.
+        lines = [[(k, side) if axis == 1 else (side, k) for side in (0, 1)] for k in (0, 1)]
+        if complete:
+            sides = []
+            for side in (0, 1):
+                parts = [quarter[line[side]] for line in lines]
+                sides.append(
+                    (
+                        (parts[0][0] + parts[1][0]) / 2,
+                        np.sqrt(parts[0][1] ** 2 + parts[1][1] ** 2) / 2,
+                    )
+                )
+            votes = [(sides[0], sides[1])]
+        else:
+            votes = [
+                (quarter[near], quarter[far])
+                for near, far in lines
+                if quarter[near] is not None and quarter[far] is not None
+            ]
+        for (first, first_scatter), (second, second_scatter) in votes:
+            change = np.abs(second - first)
+            noise = 2 * np.hypot(first_scatter, second_scatter)
+            for value, limit in zip(change, noise, strict=True):
+                found.append(
+                    float(max(0.0, value - limit)) / distance if np.isfinite(limit) else 0.0
+                )
     return max(found) if found else None
 
 
@@ -621,7 +708,11 @@ def _attempt(pair: Pair, whole: tuple[int, int], first: Spectra) -> _Attempt | N
     if min(xc.shape) < MIN_SIDE or int(np.count_nonzero(mc)) < MIN_PIXELS:
         return None
     spectra = first if whole == (0, 0) else _spectra(xc, yc, mc)
-    sigma = block_sigma(yc - xc, ~mc)
+    # Blocks where a picture sits at a limit in either carry no noise of the kind measured
+    # (black bars at 0 in both pictures give HH of exactly 0), and enough of them would pull
+    # the median down to nothing.
+    kept = _crop(pair.fit, whole, True) & _crop(pair.fit, whole, False)
+    sigma = block_sigma(yc - xc, ~kept)
     sigma = SIGMA_FLOOR if sigma is None else max(sigma, SIGMA_FLOOR)
     return _Attempt(whole, spectra, sigma, _fit_plane(spectra, sigma))
 
