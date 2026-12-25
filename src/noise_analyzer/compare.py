@@ -27,8 +27,9 @@ from noise_analyzer.result import Check, Result
 
 # Fewer usable pixels than this and a fit has too little to stand on.
 MIN_PIXELS = 64
-# The shift needs a crop of at least this many pixels on each side. At 16 the
-# low-frequency band below still holds about twenty independent bins.
+# The shift needs a crop of at least this many pixels on each side. At 16 the band
+# below holds 24 bins, but the window makes them share noise: 24 / 3.78 is about 6
+# independent ones, few for a plane of three numbers.
 MIN_SIDE = 16
 # The plane is fitted below this radius, in cycles per pixel. After the whole
 # pixel part is taken out the rest is under one pixel, and 2 pi * 0.25 * 1 is a
@@ -46,13 +47,36 @@ PHASE_NOISE_MAX = 0.3
 MIN_REACH = 2.0
 # The whole pixel part is moved and the plane fitted again at most this many times.
 MAX_REFITS = 3
+# A mask of missing pixels does not move with the scene, and its edge pulls a fractional
+# shift towards 0 by about this many times the share of missing pixels times the fraction
+# (measured on a shift of 0.5: scattered pixels 1.3, 1 to 8%; a block or a disc 0.5 to
+# 0.75, 1 to 40%). The scatter carries the larger as an upper bound.
+HOLE_PULL = 1.3
 # A shift scatter above a quarter pixel cannot tell a half-pixel shift from none.
 MAX_SHIFT_SPREAD = 0.25
 # After the whole pixel part, the rest must lie within this. A larger rest means
 # the whole pixel part was probably taken wrong.
 MAX_FRACTION = 0.75
-# The residual of the plane fit, in units of the phase noise that bin should have.
-MAX_PLANE_MISFIT = 2.0
+# The shift read in the left and right (and top and bottom) halves of the picture may
+# differ by this many pixels per pixel of distance between the halves' centres, after
+# 2 scatters of the difference are taken off. Passing sets (aligned 2x to 4x upscales by
+# bilinear, bicubic and Lanczos, median and bilateral denoised, JPEG 50 to 95, pure
+# shifts, smooth scenes, noise to 30 levels): 0.0007 and under on 528 pixel pictures of
+# 3 scenes, 0.0021 at worst on 264 pixel pictures of a scene that is all fine detail
+# (4x Lanczos). Failing sets (0.3 to 1 degree of rotation, 1 to 2% zoom): 0.0040 and over.
+MAX_STRAIN = 0.003
+# The test picture's detail must follow the reference's: below BAND, in four rings of
+# equal width, the cosine of the cross-spectrum against the two powers, averaged over
+# the rings where the reference stands above the noise. Averaging by ring keeps a shared
+# slope, which dominates the lowest bins of two unrelated pictures, from standing for
+# agreement. Measured: 0.60 and over on the passing sets above (the lowest is a 4x
+# upscale of a scene that is all fine detail); 0.05 to 0.27 on five unrelated pairs and
+# 0.57 on a sixth that shared a strong slope, which the strain and the structure check
+# caught instead. The limit lies in that 0.27 to 0.60 gap, nearer the middle.
+MIN_CORRELATION = 0.4
+# A ring of bins takes part in that correlation when the reference's mean power there is
+# at least this many times the noise power in a bin.
+RING_SNR = 4.0
 # The gain is read below this radius, in cycles per pixel. It is the coarse end, where
 # a blur that keeps the mean is T(f) = g (1 + c f^2) to second order. The band holds
 # 0.0157 N bins of an N pixel picture. On a 2x box down and bilinear up of a fine scene
@@ -66,6 +90,10 @@ GAIN_BAND = 0.1
 MIN_GAIN_DOF = 8
 # Bins left out for want of a known shift may hold this share of the band's power.
 MAX_UNKNOWN_SHARE = 0.05
+# Pixels at a limit in one picture and not in the other carry noise that was cut off at
+# the limit, which lifts the mean there. Past this share of the usable pixels, gain and
+# offset fail. A background at the limit in both pictures does not count.
+MAX_LIMIT_MISMATCH = 0.01
 # A gain scatter above this says nothing, as the reference has too little contrast.
 MAX_GAIN_SPREAD = 0.1
 # Scene texture left in the remainder by the measured shift may add this share of
@@ -88,6 +116,11 @@ SHIFT_BLIND_SPOTS = (
     "a blend of different local shifts",
     "the scatter assumes the pictures differ by noise only; unrelated detail is not seen",
     "content that repeats with a short period can give a whole pixel part off by one period",
+    "pixels with no value (transparency) have a mask that does not move with the scene; it "
+    "pulls a fractional shift towards 0 by up to 1.3 times the share of missing pixels times "
+    "the fraction, which the scatter carries as an upper bound",
+    "the scatter assumes the noise is independent from pixel to pixel; noise that is "
+    "correlated, as after resampling or compression, is larger than stated",
 )
 GAIN_BLIND_SPOTS = (
     "noise in the reference itself lowers the gain: the fitted slope is its true value "
@@ -99,13 +132,25 @@ GAIN_BLIND_SPOTS = (
     "leaves an error, estimated from the fit and added to the scatter, and left in the gain",
     "a change of the picture that is not a smooth transfer, such as sharpening with "
     "ringing, is read at the coarse end only",
+    "noise cut off at black or white biases the gain towards 0 and the offset up; pixels "
+    "at a limit are kept, and the check allows 1% of them in one picture only. Measured "
+    "with noise of 2 to 8 levels, the gain read 0.0001 to 0.0010 low and the offset 0.01 to "
+    "0.1 level high at 0.4 to 0.9% of such pixels, and 0.0006 to 0.007 low and 0.04 to 0.5 "
+    "level high at 3 to 5%",
+    "the window factor of 3.78 holds for detail spread evenly; a subject in the middle of "
+    "a plain ground, which concentrates the low frequencies, scattered the gain by 1.07 to "
+    "1.14 times the stated spread in a measurement",
 )
 OFFSET_BLIND_SPOTS = (
     "the offset is where the line meets a black reference, so it carries the gain's error "
     "multiplied by the reference's mean brightness",
     "a tone curve between the pictures is fitted by one straight line",
     "rotation, scaling and local movement are not modelled and widen the residual",
-    "pixels at a limit are left out of the fit",
+    "noise cut off at black or white lifts the offset: pixels at a limit are kept, and the "
+    "check allows 1% of them in one picture only; at 0.4 to 0.9% the offset read 0.01 to 0.1 "
+    "level high, at 3 to 5% 0.04 to 0.5 level high (noise of 2 to 8 levels)",
+    "the offset is read as the windowed means: pictures that differ in a way the window "
+    "weights unevenly, such as a vignette, move it more than the stated scatter",
 )
 NOISE_BLIND_SPOTS = (
     "rotation, scaling and local movement are not modelled; an edge that sits in a "
@@ -118,6 +163,8 @@ NOISE_BLIND_SPOTS = (
     "scene texture in the remainder",
     "noise whose strength varies with brightness or across the picture is blended into one number",
     "rounding of the test picture adds 1/12 of a squared level to the reading",
+    "fine texture that the test picture lost is counted as noise, and the reading can pass "
+    "every check: a 2x Lanczos upscale with no noise at all read 4.0 levels",
 )
 
 
@@ -131,6 +178,7 @@ class Pair:
     x: np.ndarray
     usable: np.ndarray
     fit: np.ndarray
+    mismatch: float
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -142,7 +190,10 @@ def pair_images(test: WorkingImage, reference: WorkingImage) -> Pair:
 
     A pixel is usable when both pictures hold a value there. It is fit-worthy
     when no picture has it at a limit or on a level where values pile up, since
-    noise there has been cut off.
+    noise there has been cut off. Only the noise reading leaves those pixels out:
+    a pixel at a limit holds clip(scene), which moves with the scene, so the shift,
+    the gain and the offset keep it. `mismatch` is the share of usable pixels that
+    sit at a limit in one picture and not in the other.
     """
     if (test.width, test.height) != (reference.width, reference.height):
         raise ValueError(
@@ -155,21 +206,18 @@ def pair_images(test: WorkingImage, reference: WorkingImage) -> Pair:
             "state --transfer to say how both files relate to light"
         )
     usable = ~(test.invalid | reference.invalid)
-    limited = (
-        test.at_low
-        | test.at_high
-        | test.piled
-        | reference.at_low
-        | reference.at_high
-        | reference.piled
-    )
+    limited_test = test.at_low | test.at_high | test.piled
+    limited_reference = reference.at_low | reference.at_high | reference.piled
+    count = int(np.count_nonzero(usable))
+    differ = int(np.count_nonzero(usable & (limited_test ^ limited_reference)))
     return Pair(
         test,
         reference,
         test.luma.astype(np.float64) / test.white,
         reference.luma.astype(np.float64) / reference.white,
         usable,
-        usable & ~limited,
+        usable & ~(limited_test | limited_reference),
+        differ / count if count else 0.0,
     )
 
 
@@ -182,12 +230,16 @@ def _enough_pixels(n: int) -> Check:
     return Check("enough_pixels", n >= MIN_PIXELS, f"{n} usable pixels; {MIN_PIXELS} wanted", n)
 
 
-FIT_LEFT_OUT = "pixels with no value, or at a limit, in either picture are left out of the fit"
+FIT_LEFT_OUT = "pixels with no value in either picture are left out of the fit"
+
+
+def _scale_unknown(pair: Pair) -> bool:
+    """True when a picture holds values above an assumed full scale, so levels mean nothing."""
+    return any(i.white_assumed and i.above_white for i in (pair.test, pair.reference))
 
 
 def _in_8bit_levels(pair: Pair, value: float) -> float | None:
-    unsure = any(i.white_assumed and i.above_white for i in (pair.test, pair.reference))
-    return None if unsure else value * 255
+    return None if _scale_unknown(pair) else value * 255
 
 
 def difference_readings(pair: Pair) -> tuple[Result, Result]:
@@ -219,7 +271,7 @@ def difference_readings(pair: Pair) -> tuple[Result, Result]:
         rms_spread = float((d * d).std(ddof=1)) / (2 * rms * math.sqrt(n))
     else:
         rms_spread = None
-    psnr = -20 * math.log10(rms) if rms > 0 else None
+    psnr = -20 * math.log10(rms) if rms > 0 and not _scale_unknown(pair) else None
     mean_result = Result(
         "difference_mean",
         mean,
@@ -272,6 +324,7 @@ class Spectra:
     test: np.ndarray
     reference: np.ndarray
     mask: np.ndarray
+    test_values: np.ndarray
 
 
 def _windowed(values: np.ndarray, weight: np.ndarray) -> np.ndarray:
@@ -305,7 +358,26 @@ def _spectra(x: np.ndarray, y: np.ndarray, mask: np.ndarray) -> Spectra:
         fy_,
         x,
         mask,
+        y,
     )
+
+
+def _moved_reference(
+    sp: Spectra, fraction_x: float, fraction_y: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The window moved by the fraction of a pixel, and x seen through it.
+
+    y(p) = x(p - r) seen through the window W(p) is x seen through W(q + r), moved by
+    r. The same window on both would leave a bias of the order of r times the window's
+    slope, which is large at the coarse end of a small picture. The Hann part moves
+    exactly. The mask of missing pixels is not moved: a moved mask would have to be
+    interpolated, and the ringing of a sharp one costs more than it gives.
+    Returns the moved window, the reference's power and the cross-spectrum S = Y conj(X).
+    """
+    rows, columns = sp.shape
+    moved = np.outer(_hann(rows, fraction_y), _hann(columns, fraction_x)) * sp.mask
+    shifted = np.fft.rfft2(_windowed(sp.reference, moved))
+    return moved, np.abs(shifted) ** 2, sp.test * np.conj(shifted)
 
 
 def _whole_pixel_part(spectra: Spectra, shape: tuple[int, int]) -> tuple[int, int] | None:
@@ -355,6 +427,7 @@ class Alignment:
     checks_y: tuple[Check, ...]
     spectra: Spectra | None
     details: dict[str, float | int | str | None]
+    plane: tuple[Check, ...] = ()
 
     def leak(self) -> float | None:
         """Standard deviation, in full-scale units, of the HH values the shift leaves in y - x.
@@ -377,6 +450,108 @@ class Alignment:
         weight = sp.power * sp.multiplicity
         leak = float((weight * np.where(unknown, 4.0, 2 * (1 - np.cos(theta))) * h2).sum())
         return math.sqrt(max(leak, 0.0) / (sp.pixels * sp.energy))
+
+
+def _axis_bandwidth(sp: Spectra, axis: int) -> float:
+    """The window factor for a shift along `axis`, from where the reference has detail.
+
+    A shift is read from the detail the window lets through, so noise at a pixel
+    counts by (w g)^2 with g the reference's slope along the axis: the scatter is
+    sum(w^4 g^2) / sum(w^2 g^2)^2 in pixels^2 per unit noise, against E / (N sum(w^2 g^2))
+    for independent bins. Their ratio N sum(w^4 g^2) / (E sum(w^2 g^2)) is 3.78 where
+    detail is spread evenly and larger for a subject in the middle of a plain ground.
+    The slope is taken from the reference smoothed over 3 pixels, as the plane is
+    fitted below 0.25 cycles per pixel.
+    """
+    x = sp.reference.astype(np.float32)
+    if min(x.shape) < 3:
+        return sp.bandwidth
+    for ax in (0, 1):
+        pad = np.pad(x, [(1, 1) if a == ax else (0, 0) for a in (0, 1)], mode="edge")
+        n = x.shape[ax]
+        x = (
+            np.take(pad, range(0, n), ax)
+            + np.take(pad, range(1, n + 1), ax)
+            + np.take(pad, range(2, n + 2), ax)
+        ) / 3
+    g2 = np.gradient(x, axis=axis) ** 2
+    rows, columns = sp.shape
+    w2 = (np.outer(_hann(rows), _hann(columns)) * sp.mask) ** 2
+    denominator = float((w2 * g2).sum())
+    if denominator <= 0 or sp.energy <= 0:
+        return sp.bandwidth
+    return float(sp.pixels * (w2 * w2 * g2).sum() / (sp.energy * denominator))
+
+
+def _part_shift(sp: Spectra, rows: slice, columns: slice, sigma: float):
+    """Plane fit on one part of the crop: its shift and the scatter of that, or None."""
+    part = _spectra(
+        sp.reference[rows, columns], sp.test_values[rows, columns], sp.mask[rows, columns]
+    )
+    if min(part.shape) < MIN_SIDE or int(np.count_nonzero(part.mask)) < MIN_PIXELS:
+        return None
+    fit = _fit_plane(part, sigma)
+    if fit is None:
+        return None
+    scatter = np.sqrt(np.maximum(np.diag(fit[1]), 0.0) * part.bandwidth)
+    return fit[0], scatter
+
+
+def shift_strain(sp: Spectra, sigma: float) -> float | None:
+    """How much the shift changes across the picture, in pixels per pixel of distance.
+
+    The crop is cut into four quarters and the plane fitted to each. Left against
+    right gives the change of both shifts along x, top against bottom along y; the
+    centres of the two sides are half the width (height) apart. Each change has twice
+    its scatter taken off, so noise does not make a strain. The largest of the four is
+    returned, or None when no pair of sides could be read.
+    """
+    rows, columns = sp.shape
+    r, c = rows // 2, columns // 2
+    quarter = {
+        (i, j): _part_shift(sp, slice(*a), slice(*b), sigma)
+        for i, a in enumerate(((0, r), (r, rows)))
+        for j, b in enumerate(((0, c), (c, columns)))
+    }
+    found: list[float] = []
+    for axis, distance in ((1, columns / 2), (0, rows / 2)):
+        sides = []
+        for side in (0, 1):
+            parts = [quarter[(k, side) if axis == 1 else (side, k)] for k in (0, 1)]
+            if any(p is None for p in parts):
+                sides = []
+                break
+            mean = (parts[0][0] + parts[1][0]) / 2
+            scatter = np.sqrt(parts[0][1] ** 2 + parts[1][1] ** 2) / 2
+            sides.append((mean, scatter))
+        if not sides:
+            continue
+        change = np.abs(sides[1][0] - sides[0][0])
+        noise = 2 * np.hypot(sides[0][1], sides[1][1])
+        for value, limit in zip(change, noise, strict=True):
+            found.append(float(max(0.0, value - limit)) / distance if np.isfinite(limit) else 0.0)
+    return max(found) if found else None
+
+
+def _correlation(sp: Spectra, fraction_x: float, fraction_y: float, sigma: float) -> float | None:
+    """Cosine between the test and reference spectra, with the shift taken out.
+
+    Taken in four rings of equal width below BAND and averaged. A ring counts when the
+    reference's mean power in it is at least RING_SNR times that of the noise, sigma^2 E
+    a bin; None when no ring counts.
+    """
+    radius = np.hypot(sp.fx, sp.fy)
+    half = (radius > 0) & ((sp.fx > 0) | (sp.fy > 0))
+    turn = np.exp(2j * np.pi * (sp.fx * fraction_x + sp.fy * fraction_y))
+    aligned = (sp.cross * turn).real
+    rings = []
+    for k in range(4):
+        ring = half & (radius > k * BAND / 4) & (radius <= (k + 1) * BAND / 4)
+        if not np.any(ring) or float(sp.power[ring].mean()) < RING_SNR * sigma**2 * sp.energy:
+            continue
+        scale = math.sqrt(float(sp.power[ring].sum()) * float((np.abs(sp.test[ring]) ** 2).sum()))
+        rings.append(float(aligned[ring].sum()) / scale if scale > 0 else 0.0)
+    return sum(rings) / len(rings) if rings else None
 
 
 def _fit_plane(
@@ -441,7 +616,7 @@ def _attempt(pair: Pair, whole: tuple[int, int], first: Spectra) -> _Attempt | N
     xc, yc, mc = (
         _crop(pair.x, whole, False),
         _crop(pair.y, whole, True),
-        _crop(pair.fit, whole, True) & _crop(pair.fit, whole, False),
+        _crop(pair.usable, whole, True) & _crop(pair.usable, whole, False),
     )
     if min(xc.shape) < MIN_SIDE or int(np.count_nonzero(mc)) < MIN_PIXELS:
         return None
@@ -456,20 +631,20 @@ def align(pair: Pair) -> Alignment:
     h, w = pair.shape
     base_checks: tuple[Check, ...] = ()
     empty = Alignment(None, None, None, None, (0, 0), 0, None, (), (), None, {})
-    n = int(np.count_nonzero(pair.fit))
+    n = int(np.count_nonzero(pair.usable))
     pixel_check = Check(
         "enough_pixels",
         min(h, w) >= MIN_SIDE and n >= MIN_PIXELS,
         f"{n} usable pixels in a {w} x {h} picture; {MIN_PIXELS} and {MIN_SIDE} a side wanted",
         n,
     )
-    base_checks = (pixel_check, _few_left_out(pair.fit, FIT_LEFT_OUT))
+    base_checks = (pixel_check, _few_left_out(pair.usable, FIT_LEFT_OUT))
     if not pixel_check.passed:
         return replace(empty, checks_x=base_checks, checks_y=base_checks)
-    first = _spectra(pair.x, pair.y, pair.fit)
-    flat_reference = float(pair.x[pair.fit].std()) <= SIGMA_FLOOR
+    first = _spectra(pair.x, pair.y, pair.usable)
+    flat_reference = float(pair.x[pair.usable].std()) <= SIGMA_FLOOR
     whole = None
-    if not flat_reference and float(pair.y[pair.fit].std()) > SIGMA_FLOOR:
+    if not flat_reference and float(pair.y[pair.usable].std()) > SIGMA_FLOOR:
         whole = _whole_pixel_part(first, (h, w))
     if whole is None:
         flat = Check("has_structure", False, "a picture with no detail has no measurable shift")
@@ -519,8 +694,18 @@ def align(pair: Pair) -> Alignment:
     shift, cov, misfit, bins, reach = fit
     # The misfit rescales the model's noise to what the phases show, so noise taken too
     # high, by scene detail the shift leaves in HH, does not carry into the spread.
-    spreads = [misfit * math.sqrt(spectra.bandwidth * float(cov[i, i])) for i in range(2)]
     fractions = (float(shift[0]), float(shift[1]))
+    holes = 1.0 - float(spectra.mask.mean())
+    bandwidths = [_axis_bandwidth(spectra, 1), _axis_bandwidth(spectra, 0)]
+    spreads = [
+        math.hypot(
+            misfit * math.sqrt(bandwidths[i] * float(cov[i, i])),
+            HOLE_PULL * holes * abs(fractions[i]),
+        )
+        for i in range(2)
+    ]
+    strain = shift_strain(spectra, sigma)
+    correlation = _correlation(spectra, fractions[0], fractions[1], sigma)
     details.update(
         {
             "bins": bins,
@@ -528,14 +713,29 @@ def align(pair: Pair) -> Alignment:
             "noise_assumed": sigma,
             "reach_x": reach[0],
             "reach_y": reach[1],
+            "strain": strain,
+            "correlation": correlation,
+            "window_factor_x": bandwidths[0],
+            "window_factor_y": bandwidths[1],
         }
     )
-    plane = Check(
-        "plane_fits",
-        misfit <= MAX_PLANE_MISFIT,
-        "the phases should lie on one plane to within the noise; rotation, scaling "
-        "or local movement bend it",
-        misfit,
+    plane = (
+        Check(
+            "plane_fits",
+            strain is not None and strain <= MAX_STRAIN,
+            "the shift read in the left and right halves, and in the top and bottom halves, "
+            f"of the picture may differ by at most {MAX_STRAIN} pixel per pixel of distance "
+            "between their centres; none could be read when the value is empty",
+            strain,
+        ),
+        Check(
+            "pictures_correlate",
+            correlation is not None and correlation >= MIN_CORRELATION,
+            f"the test picture's detail below {BAND} cycles per pixel should follow the "
+            f"reference's with a correlation of at least {MIN_CORRELATION}, in the rings where the "
+            "reference stands above the noise; none could be read when the value is empty",
+            correlation,
+        ),
     )
     out: list[tuple[float | None, float | None, tuple[Check, ...]]] = []
     for axis in range(2):
@@ -563,7 +763,7 @@ def align(pair: Pair) -> Alignment:
             (
                 total if measurable else None,
                 spreads[axis] if measurable else None,
-                base_checks + (structure, rest, plane),
+                base_checks + (structure, rest, *plane),
             )
         )
     return Alignment(
@@ -578,6 +778,7 @@ def align(pair: Pair) -> Alignment:
         out[1][2],
         spectra,
         details,
+        plane,
     )
 
 
@@ -603,7 +804,10 @@ class Transfer:
     `gain` is None when too few bins qualify. `curvature` is c in T(f) = g (1 + c f^2),
     in pixels squared. `spread` is the fit's, with the model error added in quadrature.
     `unknown_share` is the share of the band's power that had to be left out because
-    the shift along an axis it varies along is not known.
+    the shift along an axis it varies along is not known. `test_mean` is the mean of
+    y under the window, `reference_mean` that of x under the window moved by the
+    fraction of a pixel, and `window_share` is sqrt(sum w^2) / sum w, with which
+    independent noise of sd s moves a windowed mean by s * window_share.
     """
 
     gain: float | None
@@ -613,6 +817,9 @@ class Transfer:
     bins: int
     dof: float
     unknown_share: float
+    test_mean: float | None = None
+    reference_mean: float | None = None
+    window_share: float | None = None
 
 
 def fit_transfer(alignment: Alignment) -> Transfer:
@@ -633,20 +840,21 @@ def fit_transfer(alignment: Alignment) -> Transfer:
     fraction_x = 0.0 if alignment.x is None else alignment.x - alignment.whole[1]
     fraction_y = 0.0 if alignment.y is None else alignment.y - alignment.whole[0]
     power, cross = sp.power, sp.cross
+    rows, columns = sp.shape
+    window = np.outer(_hann(rows), _hann(columns)) * sp.mask
+    weight_sum = float(window.sum())
+    test_mean = float((window * sp.test_values).sum()) / weight_sum if weight_sum > 0 else None
+    reference_mean = float((window * sp.reference).sum()) / weight_sum if weight_sum > 0 else None
+    window_share = math.sqrt(sp.energy) / weight_sum if weight_sum > 0 else None
     if fraction_x != 0 or fraction_y != 0:
-        # y(p) = x(p - r) seen through the window w(p) is x seen through w(q + r), moved
-        # by r. The same window on both would leave a bias of the order of r times the
-        # window's slope, large at the coarse end of a small picture. The reference is
-        # read through the window moved by r instead.
-        rows, columns = sp.shape
-        moved = np.outer(_hann(rows, fraction_y), _hann(columns, fraction_x)) * sp.mask
-        shifted = np.fft.rfft2(_windowed(sp.reference, moved))
-        power, cross = np.abs(shifted) ** 2, sp.test * np.conj(shifted)
+        moved, power, cross = _moved_reference(sp, fraction_x, fraction_y)
+        if weight_sum > 0:
+            reference_mean = float((moved * sp.reference).sum()) / weight_sum
+    means = (test_mean, reference_mean, window_share)
     radius = np.hypot(sp.fx, sp.fy)
     band = (radius > 0) & (radius <= GAIN_BAND) & ((sp.fx > 0) | (sp.fy > 0))
     band &= power > POWER_FLOOR * float(power.max())
     usable = band.copy()
-    rows, columns = sp.shape
     # Along an axis whose shift is not known only the fraction of a pixel is open, for
     # the whole pixel step is found from the peak. Bins within one step of 1/N on that
     # axis, which Hann leakage fills even for stripes, carry a phase error of at most
@@ -688,6 +896,7 @@ def fit_transfer(alignment: Alignment) -> Transfer:
         m,
         dof,
         left_out,
+        *means,
     )
 
 
@@ -697,23 +906,57 @@ CURVATURE_NOTE = (
 )
 
 
-def gain_offset(pair: Pair, alignment: Alignment) -> tuple[Result, Result]:
-    """Gain from the coarse end of the cross-spectrum, offset from the means.
+def _unknown_fraction_error(alignment: Alignment) -> float:
+    """Scatter, in full scale, that an unmeasured fraction of a pixel adds to the offset.
 
-    The offset is mean(y) - gain mean(x) over the pixels fit for it. Its scatter
-    adds the gain's, scaled by mean(x), to that of the mean of y - gain x, which is
-    sd(y - gain x) / sqrt(n) for independent pixels.
+    The whole pixel part comes from the peak, so along an axis whose shift could not
+    be measured the rest is anywhere in half a pixel either way: a uniform spread of
+    sd 1/sqrt(12). The reference's mean slope along that axis turns it into brightness.
     """
-    x, y = pair.x[pair.fit], pair.y[pair.fit]
+    sp = alignment.spectra
+    if sp is None or (alignment.x is not None and alignment.y is not None):
+        return 0.0
+    window = np.outer(_hann(sp.shape[0]), _hann(sp.shape[1])) * sp.mask
+    weight_sum = float(window.sum())
+    if weight_sum <= 0 or min(sp.shape) < 2:
+        return 0.0
+    total = 0.0
+    for axis, known in ((1, alignment.x), (0, alignment.y)):
+        if known is None:
+            slope = float((window * np.gradient(sp.reference, axis=axis)).sum()) / weight_sum
+            total += (slope / math.sqrt(12)) ** 2
+    return math.sqrt(total)
+
+
+def gain_offset(pair: Pair, alignment: Alignment) -> tuple[Result, Result]:
+    """Gain from the coarse end of the cross-spectrum, offset from windowed means.
+
+    y(p) = g x(p - s) + o gives, under the window w, mean_w(y) = g mean_w'(x) + o, where
+    w' is the window moved by the fraction of a pixel and both pictures are cropped to
+    what they share. So o = mean_w(y) - g mean_w'(x). Independent noise of sd s moves
+    a windowed mean by s sqrt(sum w^2) / sum w; the gain's scatter enters scaled by
+    mean_w'(x).
+    """
+    x = pair.x[pair.usable]
     n = int(x.size)
     transfer = fit_transfer(alignment)
-    checks = [_enough_pixels(n), _few_left_out(pair.fit, FIT_LEFT_OUT)]
+    checks = [_enough_pixels(n), _few_left_out(pair.usable, FIT_LEFT_OUT)]
     gain_unit, offset_unit = "ratio", "fraction of full scale"
     details: dict[str, float | int | str | None] = {
         "pixels": n,
         "bins": transfer.bins,
         "band": GAIN_BAND,
     }
+    checks.extend(alignment.plane)
+    checks.append(
+        Check(
+            "limits_match",
+            pair.mismatch <= MAX_LIMIT_MISMATCH,
+            "pixels that sit at a limit in one picture and not in the other carry cut noise; "
+            f"they may be at most {MAX_LIMIT_MISMATCH:.1%} of the usable pixels",
+            pair.mismatch,
+        )
+    )
     if alignment.spectra is not None:
         checks.append(
             Check(
@@ -743,7 +986,16 @@ def gain_offset(pair: Pair, alignment: Alignment) -> tuple[Result, Result]:
 
     note = "a reference with almost no contrast at low frequency does not fix the gain"
     sd_x = float(x.std()) if n else 0.0
-    if sd_x <= SIGMA_FLOOR or transfer.gain is None or transfer.spread is None:
+    sp = alignment.spectra
+    if (
+        sd_x <= SIGMA_FLOOR
+        or transfer.gain is None
+        or transfer.spread is None
+        or sp is None
+        or transfer.test_mean is None
+        or transfer.reference_mean is None
+        or transfer.window_share is None
+    ):
         return nothing(Check("reference_has_contrast", sd_x > SIGMA_FLOOR, note, sd_x))
     contrast = Check(
         "reference_has_contrast",
@@ -754,11 +1006,12 @@ def gain_offset(pair: Pair, alignment: Alignment) -> tuple[Result, Result]:
     if not contrast.passed:
         return nothing(contrast)
     gain = transfer.gain
-    leftover = y - gain * x
-    offset = float(leftover.mean())
-    offset_spread = math.hypot(
-        float(x.mean()) * transfer.spread,
-        float(leftover.std(ddof=1)) / math.sqrt(n) if n > 1 else 0.0,
+    offset = transfer.test_mean - gain * transfer.reference_mean
+    noise = block_sigma(sp.test_values - gain * sp.reference, ~sp.mask)
+    offset_spread = math.sqrt(
+        (transfer.reference_mean * transfer.spread) ** 2
+        + ((noise or 0.0) * transfer.window_share) ** 2
+        + _unknown_fraction_error(alignment) ** 2
     )
     details.update(
         {
@@ -827,6 +1080,15 @@ def added_noise(pair: Pair, gain: Result, alignment: Alignment) -> Result:
     checks = level.checks + cross_checks(
         remainder, clipped_fraction(remainder), whiteness_ratio(bands)
     )
+    if not np.any(values[pair.usable]):
+        # Identical pictures: a remainder of exactly 0 is the reading 0, not noise that
+        # fell under the grid.
+        checks = tuple(
+            Check(c.name, True, "the remainder is exactly 0 everywhere", c.value)
+            if c.name == "above_one_stored_step"
+            else c
+            for c in checks
+        )
     predicted = alignment.leak()
     allowed = max(MAX_LEAK_SHARE * (level.value or 0.0), SIGMA_FLOOR)
     leak_note = (
@@ -840,6 +1102,10 @@ def added_noise(pair: Pair, gain: Result, alignment: Alignment) -> Result:
     else:
         checks += (Check("texture_cancels", predicted <= allowed, leak_note, predicted),)
     details = dict(level.details)
+    if _scale_unknown(pair):
+        # Levels and PSNR need a full scale; the remainder was put on a scale of 1.
+        details.pop("in_8bit_levels", None)
+        details.pop("psnr_db", None)
     details["remainder"] = "difference" if use_difference else "y minus gain times x"
     details["gain_used"] = factor
     for label, image in (("test", pair.test), ("reference", pair.reference)):
