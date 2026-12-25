@@ -157,7 +157,7 @@ BREAKS = [
     ("no window on the shift", [(CMP, "    return np.sin(np.pi * (np.arange(n) + offset + 0.5) / n) ** 2\n", "    return np.ones(n)\n")]),
     ("mean not taken out before the window", [(CMP, "    return (values - mean) * weight\n", "    return values * weight\n")]),
     ("shift sign flipped", [(CMP, "a = -2 * np.pi * np.stack(", "a = 2 * np.pi * np.stack(")]),
-    ("whole pixel part not removed", [(CMP, "whole = _whole_pixel_part(first, (h, w))", "whole = (0, 0)")]),
+    ("whole pixel part not removed", [(CMP, "steps = _whole_pixel_parts(first, (h, w))", "steps = [(0, 0)]")]),
     ("overlap cropped the wrong way round", [(CMP, "        _crop(pair.x, whole, False),\n        _crop(pair.y, whole, True),\n", "        _crop(pair.x, whole, True),\n        _crop(pair.y, whole, False),\n")]),
     ("plane fitted over the whole band", [(CMP, "BAND = 0.25\n", "BAND = 0.49\n")]),
     ("noisy bins kept in the plane fit", [(CMP, "    inside &= var <= PHASE_NOISE_MAX**2\n", "")]),
@@ -1068,6 +1068,13 @@ BREAKS = [
     ('patches bell: patches not centred before the projection', [(PA, '    t = (chosen - chosen.mean(axis=0)) @ tail_vectors\n', '    t = chosen @ tail_vectors\n')]),
     ('patches bell: a median of zero with spread counted as 1', [(PA, '    return 1.0 if rms == 0 else math.inf\n', '    return 1.0\n')]),
     ('patches bell: the failed check not named as the reason', [(PA, '        return WHY_MARKS if "tail_follows_a_bell_curve" in failed else WHY_UNEVEN\n', '        return WHY_UNEVEN\n')]),
+    ('align step: the first candidate taken whatever its correlation', [(CMP, '            if found.correlation >= MIN_CORRELATION:\n                return found, tried\n', '            return found, tried\n')]),
+    ('align step: the correlation asked for is 0.01', [(CMP, 'MIN_CORRELATION = 0.4\n', 'MIN_CORRELATION = 0.01\n')]),
+    ('align step: the correlation asked for is 0.7', [(CMP, 'MIN_CORRELATION = 0.4\n', 'MIN_CORRELATION = 0.7\n')]),
+    ('align step: when none correlates the first candidate is kept, not no shift', [(CMP, '        if whole == (0, 0):\n            at_zero = found\n', '        if at_zero is None:\n            at_zero = found\n')]),
+    ('align step: no shift not fitted when it is not a candidate', [(CMP, '    if (0, 0) not in steps:\n        at_zero, tried = _settle(pair, (0, 0), first), tried + 1\n', '')]),
+    ('align step: the candidates tried in reverse', [(CMP, '    for whole in steps:\n        found = _settle(pair, whole, first)\n', '    for whole in reversed(steps):\n        found = _settle(pair, whole, first)\n')]),
+    ('align step: a correlation not read counts as reached', [(CMP, '        if found is not None and found.correlation is not None:\n            if found.correlation >= MIN_CORRELATION:\n                return found, tried\n', '        if found is not None and (found.correlation is None or found.correlation >= MIN_CORRELATION):\n            return found, tried\n')]),
 ]  # fmt: skip
 
 

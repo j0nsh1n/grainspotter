@@ -161,9 +161,16 @@ SHIFT_BLIND_SPOTS = (
     "a blend of different local shifts",
     "the scatter assumes the pictures differ by noise only; unrelated detail is not seen",
     "content that repeats with a short period can give a whole pixel part off by one period: "
-    "the step taken is the candidate that leaves the least of y after a gain and offset, and no "
-    "check reports how clearly it beat the next (1.1 to 1.3 times on smooth or noisy scenes, "
-    "1.0 on unrelated pictures, which the planarity checks fail instead)",
+    "the candidates are tried in the order of what each leaves of y after a gain and offset, the "
+    "first whose pictures correlate by MIN_CORRELATION is the step, and no check reports how "
+    "clearly it beat the next (1.1 to 1.3 times on smooth or noisy scenes, 1.0 on unrelated "
+    "pictures, which the planarity checks fail instead)",
+    "on a very smooth picture with grain or stray pixels the candidate that leaves least can be "
+    "60 to 235 pixels off, winning by under 0.01%: at such a step the correlation was -0.00 to "
+    "0.11, at no shift 0.53 to 1.0 and at true steps 0.99, so a candidate under "
+    "MIN_CORRELATION is passed over, and when none reaches it the step is (0, 0); a true step "
+    "between pictures that correlate under it (heavy noise or a strong blur) is passed over "
+    "too, and the step is then (0, 0), which pictures_correlate marks",
     "pixels with no value (transparency) have a mask that does not move with the scene; it "
     "pulls a fractional shift towards 0 by up to 1.3 times the share of missing pixels times "
     "the fraction, which the scatter carries as an upper bound",
@@ -601,10 +608,10 @@ def _step_candidates(
     return sorted(found)
 
 
-def _whole_pixel_part(spectra: Spectra, shape: tuple[int, int]) -> tuple[int, int] | None:
-    """The whole pixel shift as (rows, columns) that leaves the least difference, or None."""
-    found = _step_candidates(spectra, shape)
-    return found[0][1] if found else None
+def _whole_pixel_parts(spectra: Spectra, shape: tuple[int, int]) -> list[tuple[int, int]]:
+    """The candidate whole pixel shifts as (rows, columns), the one that leaves the least
+    difference first; empty when there is none."""
+    return [whole for _, whole in _step_candidates(spectra, shape)]
 
 
 def _crop(a: np.ndarray, whole: tuple[int, int], moved: bool) -> np.ndarray:
@@ -861,41 +868,26 @@ def _attempt(pair: Pair, whole: tuple[int, int], first: Spectra) -> _Attempt | N
     return _Attempt(whole, spectra, sigma, _fit_plane(spectra, sigma))
 
 
-def align(pair: Pair) -> Alignment:
-    """Whole pixel part from the whitened cross-spectrum, then a plane fit for the rest."""
-    h, w = pair.shape
-    base_checks: tuple[Check, ...] = ()
-    empty = Alignment(None, None, None, None, (0, 0), 0, None, (), (), None, {})
-    n = int(np.count_nonzero(pair.usable))
-    pixel_check = Check(
-        "enough_pixels",
-        min(h, w) >= MIN_SIDE and n >= MIN_PIXELS,
-        f"{n} usable pixels in a {w} x {h} picture; {MIN_PIXELS} and {MIN_SIDE} a side wanted",
-        n,
-    )
-    base_checks = (pixel_check, _few_left_out(pair.usable, FIT_LEFT_OUT))
-    if not pixel_check.passed:
-        return replace(empty, checks_x=base_checks, checks_y=base_checks)
-    first = _spectra(pair.x, pair.y, pair.usable)
-    flat_reference = float(pair.x[pair.usable].std()) <= SIGMA_FLOOR
-    whole = None
-    if not flat_reference and float(pair.y[pair.usable].std()) > SIGMA_FLOOR:
-        whole = _whole_pixel_part(first, (h, w))
-    if whole is None:
-        flat = Check("has_structure", False, "a picture with no detail has no measurable shift")
-        return replace(
-            empty,
-            checks_x=base_checks + (flat,),
-            checks_y=base_checks + (flat,),
-            spectra=first,
-        )
+@dataclass(frozen=True)
+class _Settled:
+    """A whole pixel part with its plane fit settled, and how well the pictures then correlate."""
+
+    whole: tuple[int, int]
+    spectra: Spectra
+    sigma: float
+    fit: tuple[np.ndarray, np.ndarray, float, int, tuple[float, float]] | None
+    refits: int
+    correlation: float | None
+
+
+def _settle(pair: Pair, whole: tuple[int, int], first: Spectra) -> _Settled | None:
+    """Fits the rest after `whole`, moves the whole pixel part by what the fit leaves over
+    (up to MAX_REFITS times), moves the reference's window with the scene (WINDOW_ROUNDS), and
+    reads the correlation of the two spectra at the shift found. None when too little is
+    shared after `whole`."""
     attempt = _attempt(pair, whole, first)
     if attempt is None:
-        short = Check(
-            "enough_pixels", False, f"after the whole pixel shift {whole} too little is shared"
-        )
-        # No shift is read, so no step is known either: nothing that crops after this may use it.
-        return replace(empty, checks_x=base_checks + (short,), checks_y=base_checks + (short,))
+        return None
     # On a smooth scene few bins carry the peak and it can land a pixel off. The plane
     # fit then finds a rest of about a pixel; moving the whole pixel part by that rest
     # and fitting again puts the rest back under half a pixel.
@@ -919,11 +911,79 @@ def align(pair: Pair) -> Alignment:
         if again_fit is None:
             break
         fit = again_fit
+    correlation = (
+        None if fit is None else _correlation(spectra, float(fit[0][0]), float(fit[0][1]), sigma)
+    )
+    return _Settled(whole, spectra, sigma, fit, refits, correlation)
+
+
+def _first_that_correlates(
+    pair: Pair, steps: list[tuple[int, int]], first: Spectra
+) -> tuple[_Settled | None, int]:
+    """The first candidate, in their order, whose pictures correlate by MIN_CORRELATION once
+    its fit is settled; when none does, no shift (0, 0). The second value is how many
+    candidates were fitted. The first normally passes, so nothing more is fitted then."""
+    tried, at_zero = 0, None
+    for whole in steps:
+        found = _settle(pair, whole, first)
+        tried += 1
+        if found is not None and found.correlation is not None:
+            if found.correlation >= MIN_CORRELATION:
+                return found, tried
+        if whole == (0, 0):
+            at_zero = found
+    if (0, 0) not in steps:
+        at_zero, tried = _settle(pair, (0, 0), first), tried + 1
+    return at_zero, tried
+
+
+def align(pair: Pair) -> Alignment:
+    """Whole pixel part from the whitened cross-spectrum, then a plane fit for the rest.
+
+    The candidate steps are taken in the order of what they leave of y, and the first whose
+    pictures correlate by MIN_CORRELATION after its fit is the step; when none does, the step
+    is (0, 0) and the checks fail as they do for pictures that do not match."""
+    h, w = pair.shape
+    base_checks: tuple[Check, ...] = ()
+    empty = Alignment(None, None, None, None, (0, 0), 0, None, (), (), None, {})
+    n = int(np.count_nonzero(pair.usable))
+    pixel_check = Check(
+        "enough_pixels",
+        min(h, w) >= MIN_SIDE and n >= MIN_PIXELS,
+        f"{n} usable pixels in a {w} x {h} picture; {MIN_PIXELS} and {MIN_SIDE} a side wanted",
+        n,
+    )
+    base_checks = (pixel_check, _few_left_out(pair.usable, FIT_LEFT_OUT))
+    if not pixel_check.passed:
+        return replace(empty, checks_x=base_checks, checks_y=base_checks)
+    first = _spectra(pair.x, pair.y, pair.usable)
+    flat_reference = float(pair.x[pair.usable].std()) <= SIGMA_FLOOR
+    steps: list[tuple[int, int]] = []
+    if not flat_reference and float(pair.y[pair.usable].std()) > SIGMA_FLOOR:
+        steps = _whole_pixel_parts(first, (h, w))
+    if not steps:
+        flat = Check("has_structure", False, "a picture with no detail has no measurable shift")
+        return replace(
+            empty,
+            checks_x=base_checks + (flat,),
+            checks_y=base_checks + (flat,),
+            spectra=first,
+        )
+    settled, tried = _first_that_correlates(pair, steps, first)
+    if settled is None:
+        short = Check(
+            "enough_pixels", False, "after the whole pixel shift (0, 0) too little is shared"
+        )
+        # No shift is read, so no step is known either: nothing that crops after this may use it.
+        return replace(empty, checks_x=base_checks + (short,), checks_y=base_checks + (short,))
+    whole, spectra, sigma, fit = settled.whole, settled.spectra, settled.sigma, settled.fit
+    refits = settled.refits
     details: dict[str, float | int | str | None] = {
         "whole_pixels_x": whole[1],
         "whole_pixels_y": whole[0],
         "band": BAND,
         "refits": refits,
+        "steps_fitted": tried,
     }
     if fit is None:
         none = Check("has_structure", False, "too few bins rise above the noise to fit a shift")
@@ -951,7 +1011,7 @@ def align(pair: Pair) -> Alignment:
         for i in range(2)
     ]
     strain = shift_strain(spectra, sigma)
-    correlation = _correlation(spectra, fractions[0], fractions[1], sigma)
+    correlation = settled.correlation
     details.update(
         {
             "bins": bins,

@@ -805,7 +805,7 @@ def test_a_whole_pixel_step_that_was_missed_is_flagged_when_the_refit_is_off(mon
 
     # With the whole pixel part taken as 0, a true shift of 1.4 is left to the plane fit, which
     # finds it but is asked for more than the 0.75 it may have left.
-    monkeypatch.setattr(module, "_whole_pixel_part", lambda *_: (0, 0))
+    monkeypatch.setattr(module, "_whole_pixel_parts", lambda *_: [(0, 0)])
     monkeypatch.setattr(module, "MAX_REFITS", 0)
     x = scene(SHAPE, seed=27, fmax=0.3)
     r = read(scene(SHAPE, seed=27, fmax=0.3, shift=(1.4, 0)), x)
@@ -835,7 +835,7 @@ def test_a_rest_that_never_settles_is_refitted_three_times_and_flagged(monkeypat
 def test_a_whole_pixel_step_that_was_missed_is_moved_and_fitted_again(monkeypatch):
     import noise_analyzer.compare as module
 
-    monkeypatch.setattr(module, "_whole_pixel_part", lambda *_: (0, 0))
+    monkeypatch.setattr(module, "_whole_pixel_parts", lambda *_: [(0, 0)])
     x = scene(SHAPE, seed=27, fmax=0.3)
     r = read(scene(SHAPE, seed=27, fmax=0.3, shift=(1.4, 0)), x)
     assert not failed(r["shift_x"]) and not failed(r["shift_y"])
@@ -1381,7 +1381,7 @@ def test_the_step_is_found_when_only_one_of_the_two_surfaces_peaks_at_it(shift, 
     x = smooth_field((264, 264), 12, 2)
     y = noisy(moved(x, *shift), 5, 5)
     sp = compare_module._spectra(x, y, np.ones(x.shape, dtype=bool))
-    assert compare_module._whole_pixel_part(sp, x.shape) == (shift[1], shift[0]), name
+    assert compare_module._whole_pixel_parts(sp, x.shape)[0] == (shift[1], shift[0]), name
 
 
 def test_no_shift_is_always_a_candidate_and_a_candidate_with_a_small_crop_is_dropped():
@@ -1446,3 +1446,162 @@ def test_a_quarter_that_cannot_be_read_does_not_vote_in_the_strain():
     sp = compare_module._spectra(x, y, np.ones(x.shape, dtype=bool))
     strain = compare_module.shift_strain(sp, 3 / 255)
     assert strain is not None and strain <= 0.003
+
+
+# ---------- the whole pixel step is the first candidate whose pictures correlate ----------
+
+
+def smooth_wallpaper(seed=0, shape=(512, 640), power=4.0):
+    """A very smooth picture, as a gradient with a few broad swells (an amplitude spectrum that
+    falls as 1 / f^power), in 8 bits, periodic so that `moved` shifts it exactly."""
+    rng = np.random.default_rng(seed)
+    f = np.hypot(np.fft.fftfreq(shape[0])[:, None], np.fft.fftfreq(shape[1])[None])
+    f[0, 0] = 1
+    swell = np.fft.ifft2(np.fft.fft2(rng.standard_normal(shape)) * f**-power).real
+    swell = 10 * (swell - swell.mean()) / swell.std()
+    ramp = 15 * (np.arange(shape[1]) / shape[1] - 0.5)[None, :]
+    return 110 + swell + ramp
+
+
+def with_strays(values, count, amount, seed=1):
+    rng = np.random.default_rng(seed)
+    out = values.copy()
+    rows, cols = (
+        rng.integers(14, values.shape[0] - 14, count),
+        rng.integers(14, values.shape[1] - 14, count),
+    )
+    out[rows, cols] += np.where(values[rows, cols] < 128, amount, -amount)
+    return out
+
+
+def aligned_8bit(y, x):
+    pair = compare_module.pair_images(
+        from_array(np.clip(np.rint(y), 0, 255).astype(np.uint8), transfer="srgb"),
+        from_array(np.clip(np.rint(x), 0, 255).astype(np.uint8), transfer="srgb"),
+    )
+    return compare_module.align(pair)
+
+
+def step_taken(found):
+    """The whole pixel step the alignment used, from its details: a picture too smooth to read
+    a shift from has no x and y, but the step it was cropped by is still stated."""
+    return found.details["whole_pixels_y"], found.details["whole_pixels_x"]
+
+
+def with_candidates(monkeypatch, steps):
+    monkeypatch.setattr(compare_module, "_whole_pixel_parts", lambda *_: list(steps))
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        [(-175, 62)],
+        [(60, -45)],
+        [(-12, 30)],
+        [(-175, 62), (60, -45), (-12, 30)],
+    ],
+)
+def test_a_candidate_whose_pictures_do_not_correlate_is_passed_over_for_no_shift(
+    monkeypatch, wrong
+):
+    # on a very smooth picture the step that leaves least can be far off, winning by a hair; at
+    # such a step the correlation is 0.2 here and at no shift 0.6, so the steps before (0, 0) go
+    x = smooth_wallpaper()
+    y = with_strays(x, 200, 40)
+    with_candidates(monkeypatch, [*wrong, (0, 0)])
+    found = aligned_8bit(y, x)
+    assert step_taken(found) == (0, 0)
+    assert found.x is None or abs(found.x) < 0.1
+    assert found.details["steps_fitted"] == len(wrong) + 1
+    assert found.details["correlation"] >= compare_module.MIN_CORRELATION
+
+
+def test_a_wrong_candidate_ahead_of_the_true_step_is_passed_over_for_the_true_step(monkeypatch):
+    x = smooth_wallpaper(2)
+    y = with_strays(moved(x, 20, 9), 200, 40)
+    with_candidates(monkeypatch, [(-175, 62), (9, 20), (0, 0)])
+    found = aligned_8bit(y, x)
+    # the picture is too smooth for a shift to be read, so no step is stated (as before), but
+    # the second candidate was the one taken: its correlation is 0.6, the first one's 0.25
+    assert found.details["steps_fitted"] == 2
+    assert found.details["correlation"] == pytest.approx(0.61, abs=0.03)
+    assert found.details["correlation"] >= compare_module.MIN_CORRELATION
+
+
+@pytest.mark.parametrize("shift", [(3, -2), (30, 20), (60, -45), (-8, 12)])
+def test_a_true_step_is_the_first_candidate_and_nothing_more_is_fitted(shift):
+    x = scene((320, 320), seed=32)
+    y = noisy(scene((320, 320), seed=32, shift=shift), 2, 1)
+    pair = compare_module.pair_images(
+        from_array(as_8bit(y), transfer="srgb"), from_array(as_8bit(x), transfer="srgb")
+    )
+    found = compare_module.align(pair)
+    assert found.x == pytest.approx(shift[0], abs=0.05)
+    assert found.y == pytest.approx(shift[1], abs=0.05)
+    assert found.details["steps_fitted"] == 1
+
+
+def test_no_shift_is_fitted_when_the_candidates_leave_it_out_and_none_correlates(monkeypatch):
+    x = smooth_wallpaper()
+    y = with_strays(x, 200, 40)
+    with_candidates(monkeypatch, [(-175, 62), (60, -45)])
+    found = aligned_8bit(y, x)
+    assert step_taken(found) == (0, 0)
+    assert found.details["steps_fitted"] == 3
+    assert found.x is None or abs(found.x) < 0.1
+
+
+def test_pictures_that_match_at_no_candidate_get_no_shift_and_fail_pictures_correlate():
+    x = scene((256, 256), seed=34)
+    y = noisy(scene((256, 256), seed=35), 2, 3)
+    pair = compare_module.pair_images(
+        from_array(as_8bit(y), transfer="srgb"), from_array(as_8bit(x), transfer="srgb")
+    )
+    found = compare_module.align(pair)
+    assert step_taken(found) == (0, 0)
+    assert found.details["correlation"] is None or found.details["correlation"] < 0.4
+    r = read(as_8bit(y) / 255, as_8bit(x) / 255)
+    assert "pictures_correlate" in failed(r["shift_x"])
+
+
+def test_the_blind_spots_say_how_a_far_step_on_a_smooth_picture_is_passed_over():
+    spots = " ".join(compare_module.SHIFT_BLIND_SPOTS)
+    assert "60 to 235 pixels" in spots and "first whose pictures correlate" in spots
+    assert "(0, 0)" in spots and "-0.00 to 0.11" in spots
+
+
+def settled_at(y, x, step):
+    pair = compare_module.pair_images(
+        from_array(np.clip(np.rint(y), 0, 255).astype(np.uint8), transfer="srgb"),
+        from_array(np.clip(np.rint(x), 0, 255).astype(np.uint8), transfer="srgb"),
+    )
+    first = compare_module._spectra(pair.x, pair.y, pair.usable)
+    return compare_module._settle(pair, step, first)
+
+
+def test_when_no_candidate_correlates_the_step_is_the_one_fitted_at_no_shift_not_the_first(
+    monkeypatch,
+):
+    x = smooth_wallpaper(0)
+    y = smooth_wallpaper(5)  # another picture: it matches at no step
+    with_candidates(monkeypatch, [(-175, 62), (60, -45), (0, 0)])
+    found = aligned_8bit(y, x)
+    at_zero = settled_at(y, x, (0, 0))
+    first = settled_at(y, x, (-175, 62))
+    assert at_zero.correlation < compare_module.MIN_CORRELATION
+    assert first.correlation != pytest.approx(at_zero.correlation, abs=0.005)
+    assert found.details["steps_fitted"] == 3
+    assert found.details["correlation"] == pytest.approx(at_zero.correlation)
+
+
+def test_a_candidate_whose_correlation_cannot_be_read_is_not_taken_for_one_that_reached_it(
+    monkeypatch,
+):
+    # detail far under the noise: no ring of the spectrum stands above it, so no correlation
+    x = 120 + 0.02 * (smooth_wallpaper(0) - 110)
+    y = x + 4 * np.random.default_rng(3).standard_normal(x.shape)
+    with_candidates(monkeypatch, [(-175, 62), (60, -45), (0, 0)])
+    found = aligned_8bit(y, x)
+    assert settled_at(y, x, (-175, 62)).correlation is None
+    assert found.details["steps_fitted"] == 3
+    assert found.details["correlation"] is None
