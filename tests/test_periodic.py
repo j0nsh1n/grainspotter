@@ -383,7 +383,8 @@ def test_a_wave_in_a_patch_of_the_picture_is_found_in_the_tiles_and_may_be_scene
     found = waves_of(luma)
     assert found.count == 1
     p = found.patterns[0]
-    assert p.scope == "part of the picture" and p.may_be_scene
+    assert p.scope == periodic_module.PART == "part of the picture" and p.may_be_scene
+    assert p.tiles * 2 <= found.tiles_total
     assert p.period == pytest.approx(8.0, rel=0.05)
     x0, y0, x1, y1 = p.region
     assert x0 >= 0 and y0 >= 0 and x1 <= 192 and y1 <= 192 and p.tiles >= 2
@@ -639,9 +640,9 @@ def test_the_spectrum_picture_rings_a_wave_round_and_orange_and_scene_square_and
         + np.where(yy >= 128, wave(shape, 5.0, 90.0, 3.0), 0.0)
     )
     found = find_waves(luma, np.zeros(shape, bool), 255.0, keep_spectrum=True)
-    assert [p.may_be_scene for p in found.patterns] == [False, True] or [
-        p.may_be_scene for p in found.patterns
-    ] == [True, False]
+    # the wave of the whole frame is the stronger of the two (the other is in half of it)
+    assert [round(p.period) for p in found.patterns] == [8, 5]
+    assert [p.may_be_scene for p in found.patterns] == [False, True]
     picture = render_spectrum(found, "t.png")
     assert picture.mode == "RGB" and picture.width >= 480
     array = np.asarray(picture)
@@ -669,8 +670,12 @@ def test_a_quarter_shifted_in_phase_alone_does_not_hold_and_says_so():
     p = waves_of(luma).patterns[0]
     assert p.may_be_scene
     failed = [q for q in p.quarters if not q.holds]
-    assert [q.name for q in failed] == ["bottom right"] or len(failed) >= 1
-    assert any("phase differs" in q.note for q in failed)
+    # One quarter is blamed, for its phase and not its amplitude. It is not always the shifted
+    # one: the shifted quarter pulls the frequency the whole picture found by about a tenth of a
+    # bin, which tilts the four quarters' phases by about 0.3 rad, and here the tilt carries the
+    # top left quarter furthest from the middle phase. (A doubt for the report.)
+    assert len(failed) == 1 and "phase differs" in failed[0].note
+    assert all("amplitude" not in q.note.split("differs")[0] for q in failed)
 
 
 def test_the_first_bar_is_the_exact_one_for_the_smallest_block_and_the_bins_tested():
@@ -863,45 +868,6 @@ def test_candidates_within_two_bins_merge_into_the_stronger_and_three_apart_stay
     assert keep.tolist() == [False, True, True, True]
 
 
-def antialiased_lines(shape, seed, scale=4):
-    """Three long straight lines at random angles, drawn four times larger and averaged down."""
-    from PIL import ImageDraw
-
-    height, width = shape
-    rg = np.random.default_rng(seed)
-    big = Image.new("L", (width * scale, height * scale), 60)
-    draw = ImageDraw.Draw(big)
-    for _ in range(3):
-        a = rg.uniform(0, 2 * np.pi)
-        rg.uniform()  # the draw that fixed these seeds' scenes
-        cx, cy = rg.uniform(0.2, 0.8) * width, rg.uniform(0.2, 0.8) * height
-        reach = max(height, width)
-        draw.line(
-            [
-                ((cx - reach * np.cos(a)) * scale, (cy - reach * np.sin(a)) * scale),
-                ((cx + reach * np.cos(a)) * scale, (cy + reach * np.sin(a)) * scale),
-            ],
-            fill=int(rg.integers(100, 250)),
-            width=int(rg.integers(2, 6)) * scale,
-        )
-    return np.asarray(big.resize((width, height), Image.Resampling.BOX), dtype=float)
-
-
-def test_a_candidate_on_a_streak_needs_a_higher_bar_and_fewer_lines_give_patterns(monkeypatch):
-    shape = (256, 256)
-    seeds = [4, 6, 16, 18, 24, 34]
-
-    def total():
-        return sum(
-            waves_of(antialiased_lines(shape, s) + noise(shape, 500 + s, 0.6, 0.0)).count
-            for s in seeds
-        )
-
-    with_margin = total()
-    monkeypatch.setattr(periodic_module, "STREAK_MARGIN", 1.0)
-    assert with_margin < total()
-
-
 def test_a_quarter_amplitude_has_the_bias_of_the_noise_taken_out():
     shape = (256, 256)
     sigma = 10.0
@@ -913,8 +879,12 @@ def test_a_quarter_amplitude_has_the_bias_of_the_noise_taken_out():
     out = periodic_module._quarters(data, np.ones(shape, bool), fx, fy, np.full(k, sigma**2))
     amplitudes = np.array([q.amplitude for quarters in out for q in quarters])
     spreads = np.array([q.spread for quarters in out for q in quarters])
-    # the bare amplitude of noise has a mean square of 2 scatters squared (3 with the search for
-    # the quarter's own frequency); with that taken out about 1.3 is left
+    # The bare amplitude of noise has a mean square of 2 scatters squared (3 with the search for
+    # the quarter's own frequency). With 2 scatters squared taken off and the floor at 0, a fixed
+    # frequency leaves 2 / e = 0.74 of a scatter squared; the search for the quarter's own
+    # frequency raises that, to about 1.3 over this sample. The upper limit is the 2 of the bare
+    # amplitude (the correction does something), the lower is under half of 0.74 (it does not
+    # take everything off).
     assert np.mean(amplitudes**2) < 2.0 * np.mean(spreads**2)
     assert np.mean(amplitudes**2) > 0.3 * np.mean(spreads**2)
 
@@ -929,8 +899,9 @@ def test_a_wave_half_as_strong_in_one_quarter_is_mostly_not_called_scene_when_it
         patterns = waves_of(luma).patterns
         assert len(patterns) == 1
         scene += patterns[0].may_be_scene
-    # the quarter's own scatter is allowed for: about a third are called scene, not all
-    assert scene < 14
+    # "Mostly not called scene" is at most half of the 20. The quarter's own scatter is allowed
+    # for and 4 were called scene; at that rate (0.2) more than 10 of 20 has a chance of 0.0006.
+    assert scene <= 10
 
 
 def banded_noise(shape, seed, centre, width, gain):
@@ -1119,6 +1090,293 @@ def test_a_quarter_amplitude_on_a_mirror_bin_has_the_noise_taken_out():
         )  # fmt: skip
         amplitudes += [q.amplitude for q in out[0]]
         spreads += [q.spread for q in out[0]]
-    # noise alone: the squared amplitude's mean is the scatter squared, and about half of
-    # that is left once the scatter squared is taken out
+    # Noise alone: one real part, so the squared amplitude is the scatter squared times a chi
+    # squared with 1 degree of freedom. With the scatter squared taken off and the floor at 0,
+    # E(chi2 - 1)+ = P(chi2(3) > 1) - P(chi2(1) > 1) = 0.801 - 0.317 = 0.48 of it is left, and
+    # the mean over 240 quarters scatters by about 0.06; 0.75 is 4.5 of those over.
     assert np.mean(np.square(amplitudes)) < 0.75 * np.mean(np.square(spreads))
+
+
+# --- soft edges, the foot of a streak, waves near the slow limit, crowded waves --------------
+
+
+def blurred(x, sigma):
+    """`x` blurred by a Gaussian of `sigma` pixels, through the Fourier transform."""
+    fy = np.fft.fftfreq(x.shape[0])[:, None]
+    fx = np.fft.rfftfreq(x.shape[1])[None, :]
+    gain = np.exp(-2 * np.pi**2 * sigma**2 * (fx**2 + fy**2))
+    return np.fft.irfft2(np.fft.rfft2(x) * gain, x.shape)
+
+
+def soft_triangles(shape, seed, blur):
+    """Four flat triangles (drawn four times larger and averaged down) blurred by `blur` pixels,
+    with noise of 1 level: soft edges, which leave a streak that falls steeply with the
+    distance from the centre of the spectrum, and noise that lifts it at the far end."""
+    from PIL import ImageDraw
+
+    height, width = shape
+    rg = np.random.default_rng(seed)
+    big = Image.new("L", (width * SUPERSAMPLE, height * SUPERSAMPLE), 60)
+    draw = ImageDraw.Draw(big)
+    for _ in range(4):
+        corners = [
+            (
+                rg.uniform(0.05, 0.95) * width * SUPERSAMPLE,
+                rg.uniform(0.05, 0.95) * height * SUPERSAMPLE,
+            )
+            for _ in range(3)
+        ]
+        draw.polygon(corners, fill=int(rg.integers(100, 240)))
+    flat = np.asarray(big.resize((width, height), Image.Resampling.BOX), dtype=float)
+    scene = blurred(flat, blur) if blur else flat
+    return scene + np.random.default_rng(777000 + seed).standard_normal(shape)
+
+
+@pytest.mark.parametrize("blur", [1.0, 1.5, 2.0, 4.0])
+def test_soft_edges_with_noise_give_no_pattern_in_more_pictures_than_the_planned_rate_allows(blur):
+    count = 40
+    bad = false_pictures(lambda i: soft_triangles((384, 512), 100 + i, blur), count)
+    # 0.01 per picture is the ceiling; with the bins under 6 from the centre left out of the
+    # search for a peak the soft edge's foot was taken for one in 4 pictures or more
+    assert bad <= FALSE_RATE * count + 3 * math.sqrt(FALSE_RATE * count)
+
+
+# Pictures that still gave a pattern when the foot of the streak was kept out but the lobes of
+# the streak (nulls between them, so that the median of the bins on the line is low) were not.
+@pytest.mark.parametrize(
+    "blur, seed",
+    [
+        (1.5, 125),
+        (1.5, 150),
+        (1.5, 211),
+        (1.5, 236),
+        (1.5, 274),
+        (2.0, 211),
+        (2.0, 465),
+    ],
+)
+def test_a_soft_edge_cut_by_a_tile_leaves_lobes_that_are_not_a_pattern(blur, seed):
+    assert waves_of(soft_triangles((384, 512), seed, blur)).count == 0
+
+
+@pytest.mark.parametrize("sigma", [2.0, 4.0])
+def test_blurred_noise_gives_no_pattern_beyond_the_planned_rate(sigma):
+    count = 100
+
+    def make(i):
+        x = np.random.default_rng(i).standard_normal((256, 256))
+        x = blurred(x, sigma)
+        return 128 + 10 * (x - x.mean()) / x.std()
+
+    bad = false_pictures(make, count)
+    assert bad <= FALSE_RATE * count + 3 * math.sqrt(FALSE_RATE * count)
+
+
+def test_a_candidate_is_not_a_peak_when_a_stronger_bin_lies_beside_it_under_the_first_radius():
+    power = np.zeros((40, 40))
+    power[0, 5] = 10.0  # inside MIN_RADIUS, so never a candidate
+    power[0, 7] = 5.0  # a candidate at the foot of it
+    power[12, 12] = 5.0  # a candidate with nothing stronger near it
+    v, u = np.array([0, 12]), np.array([7, 12])
+    got = periodic_module._above_neighbours(power, v, u, power[v, u], 40, 40)
+    assert got.tolist() == [False, True]
+
+
+def test_the_line_test_gives_the_highest_neighbour_and_the_second_highest_not_beside_it():
+    power = np.ones((64, 64))
+    # candidate at (v=24, u=0); the line to the centre has neighbours at v = 21, 18, 15, 12 (and
+    # 27, 30, 33, 36 on the other side). 21 is the highest; 18 is beside it (a step away), so the
+    # second highest of the others is 12 (3.0), then 30 (2.0)
+    power[21, 0], power[18, 0], power[12, 0], power[30, 0] = 50.0, 7.0, 3.0, 2.0
+    ref, high, apart, n = periodic_module._line_test(
+        power, np.array([24]), np.array([0]), 64, 64, (0, 0)
+    )
+    assert high[0] == 50.0 and apart[0] == 2.0 and n[0] >= 4
+    assert (
+        ref[0]
+        == np.sort([power[v, 0] for v in (21, 18, 15, 12, 27, 30, 33, 36)][: int(n[0])])[
+            (int(n[0]) + 1) // 2 - 1
+        ]
+    )
+
+
+@pytest.mark.parametrize("bins", [5.8, 6.0, 6.3, 6.7, 7.2, 8.0])
+def test_a_wave_just_over_the_slow_limit_reads_its_own_period_and_amplitude(bins):
+    shape = (240, 683)
+    period = 683 / bins
+    found = waves_of(noise(shape, 3, 3.0) + wave(shape, period, 0.0, 3.0))
+    assert found.count == 1
+    p = found.patterns[0]
+    assert p.period == pytest.approx(period, rel=0.004)
+    assert abs(p.amplitude - 3.0) <= 4 * p.amplitude_spread + 0.03
+
+
+@pytest.mark.parametrize("bins", [4.6, 5.0, 5.4])
+def test_a_wave_just_under_the_slow_limit_is_not_read_as_another_period(bins):
+    shape = (240, 683)
+    found = waves_of(noise(shape, 3, 3.0) + wave(shape, 683 / bins, 0.0, 3.0))
+    # it is left to the scene, as the blind spots say, and not given a wrong period
+    assert found.count == 0
+
+
+def test_the_blind_spot_for_slow_waves_names_the_longest_period_for_the_picture_and_a_tile():
+    text = next(s for s in periodic_module.BLIND_SPOTS if "slower than 6 cycles" in s)
+    assert "a sixth of the width" in text and "10.7" in text
+
+
+def test_a_pattern_in_most_of_the_tiles_but_not_one_wave_of_the_picture_says_so_and_not_part():
+    # stripes whose period goes from 6 to 9 over the whole height: a smear in the picture's
+    # spectrum, and a pattern in most tiles
+    shape = (512, 512)
+    yy = grid(shape)[0]
+    phase = np.cumsum(2 * np.pi / np.interp(yy, [0, 511], [6, 9]), axis=0)
+    found = waves_of(noise(shape, 28, 5.0) + 2.5 * np.cos(phase))
+    assert found.whole_count == 0 and found.count == 1
+    p = found.patterns[0]
+    assert p.tiles * 2 > found.tiles_total
+    assert p.scope == periodic_module.MANY and p.may_be_scene
+    assert "not confirmed as one wave of the whole picture" in p.why
+    assert "covers part of the frame" not in p.why
+    assert "the whole picture's test left a candidate there out as" in p.why
+
+
+def test_a_tile_pattern_is_compared_with_every_wave_that_passed_and_not_only_the_listed():
+    # 50 waves of 3 and 10 of 2.4 over noise: the ten unlisted ones are as plain in the tiles as
+    # the listed, and are not patterns of part of the picture for not being listed
+    shape = (512, 512)
+    rg = np.random.default_rng(40)
+    luma = noise(shape, 41, 1.0)
+    used = []
+    while len(used) < MAX_LISTED + 10:
+        u, v = int(rg.integers(70, 200)), int(rg.integers(-200, 200))
+        if all(abs(u - a) > 6 or abs(v - b) > 6 for a, b in used):
+            used.append((u, v))
+    yy, xx = grid(shape)
+    for i, (u, v) in enumerate(used):
+        luma = luma + (3.0 if i < MAX_LISTED else 2.4) * np.cos(
+            2 * np.pi * (u * xx + v * yy) / 512.0 + 0.4
+        )
+    found = waves_of(luma)
+    assert found.whole_count > MAX_LISTED
+    assert found.passed_at is not None and len(found.passed_at) == found.whole_count
+    assert found.count == found.whole_count
+
+
+@pytest.mark.parametrize(
+    "gap, crowded",
+    # 4.8 and 5.2 bins apart are the same 5 bins apart when each wave is put at its bin
+    [(3.0, True), (4.0, True), (4.5, True), (4.8, True), (5.2, False), (5.5, False), (8.0, False)],
+)
+def test_two_waves_nearer_than_five_bins_are_both_listed_and_their_quarters_say_why_not(
+    gap, crowded
+):
+    shape = (512, 512)
+    luma = (
+        noise(shape, 2, 3.0)
+        + wave(shape, 512 / 50, 0.0, 3.0)
+        + wave(shape, 512 / (50 + gap), 0.0, 3.0, 1.0)
+    )
+    found = waves_of(luma)
+    assert found.count == 2
+    for p in found.patterns:
+        if crowded:
+            assert all(q.amplitude is None for q in p.quarters)
+            assert p.may_be_scene and "another pattern lies within 5 bins" in p.why
+        else:
+            assert all(q.amplitude is not None and q.holds for q in p.quarters)
+            assert not p.may_be_scene
+
+
+def test_crowding_counts_a_waves_mirror_image_and_leaves_a_lone_wave_alone():
+    # (20, 1) and (-19, 1) bins: the second's mirror image (19, -1) is 2.2 bins from the first
+    fx, fy = np.array([1, 1, 100]) / 256, np.array([20, -19, 60]) / 256
+    assert periodic_module._crowded(fx, fy, 256, 256).tolist() == [True, True, False]
+    # (-26, 1) has its mirror image 6.3 bins away; 4.9 bins is crowded and 5.1 is not
+    far = periodic_module._crowded(np.array([1, 1]) / 256, np.array([20, -26]) / 256, 256, 256)
+    assert far.tolist() == [False, False]
+    along = np.array([40.0, 44.9]) / 256, np.zeros(2)
+    assert periodic_module._crowded(*along, 256, 256).tolist() == [True, True]
+    along = np.array([40.0, 45.1]) / 256, np.zeros(2)
+    assert periodic_module._crowded(*along, 256, 256).tolist() == [False, False]
+
+
+@pytest.mark.parametrize("shape", [(256, 256), (255, 257), (300, 301)])
+@pytest.mark.parametrize("kind", ["x", "y", "diagonal"])
+def test_waves_up_to_four_bins_below_half_a_cycle_per_pixel_read_their_amplitude_and_period(
+    shape, kind
+):
+    rows, cols = shape
+    yy, xx = grid(shape)
+    # 0.7 to 0.9 bins below are where a search that starts at the bin and reaches half a bin
+    # either way climbs the wrong side of the mirror valley (13 of 360 pictures of the sweep)
+    for bins in (0.6, 0.7, 0.8, 0.9, 1.0, 1.5, 2.0, 3.0, 4.0):
+        for seed, phase in ((1, 0.3), (7, 3.3), (8, 5.1), (9, 2.2)):
+            fx = (cols / 2 - bins) / cols if kind in ("x", "diagonal") else 0.0
+            fy = (rows / 2 - bins) / rows if kind in ("y", "diagonal") else 0.0
+            luma = noise(shape, seed, 3.0) + 3 * np.cos(2 * np.pi * (fx * xx + fy * yy) + phase)
+            found = waves_of(luma)
+            assert found.count == 1, (bins, seed)
+            p = found.patterns[0]
+            assert abs(p.amplitude - 3.0) <= 4 * p.amplitude_spread + 0.03, (bins, seed)
+            assert p.period == pytest.approx(1 / math.hypot(fx, fy), rel=0.002), (bins, seed)
+
+
+def test_the_second_bar_is_shared_over_a_ninth_of_the_candidates_which_stand_three_bins_apart():
+    # candidates three bins apart each way are as many as nine bins of the spectrum, so the
+    # chance of a false pass is shared over a ninth of them, and over the local maxima when
+    # those are more (the second picture); a wave and the blurred noise of 4 have many
+    # candidates and few maxima
+    pictures = [
+        noise((256, 256), 5, 3.0)
+        + wave((256, 256), 256 / 20, 0.0, 2.5)
+        + wave((256, 256), 256 / 9.5, 0.4, 2.0),
+        blurred(noise((384, 320), 9, 3.0), 2),
+        blurred(noise((384, 320), 9, 3.0), 4),
+    ]
+    ninth_wins = []
+    for luma in pictures:
+        found = waves_of(luma)
+        shared = max(found.merged, -(-found.candidates // 9), 1)
+        ninth_wins.append(-(-found.candidates // 9) > found.merged)
+        expected = periodic_module.bar_over_median(
+            8, 4, FALSE_RATE * periodic_module.WHOLE_SHARE / shared
+        )
+        assert found.bar_second == pytest.approx(expected, rel=1e-6)
+    assert ninth_wins == [True, False, True]
+
+
+def test_what_the_whole_pictures_tests_made_of_a_candidate_at_a_tile_pattern_is_said_by_its_kind():
+    from types import SimpleNamespace
+
+    whole = replace(
+        periodic_module._empty(256, 256, "x"),
+        rejected_at=np.array([[0.10, 0.20], [0.30, 0.10]]),
+        rejected_streak=np.array([True, False]),
+    )
+
+    def said(fx, fy):
+        return periodic_module._left_out(SimpleNamespace(fx=fx, fy=fy), whole, 64)
+
+    assert said(0.10, 0.20) == "a streak of a straight edge or the scene's own structure"
+    assert said(0.30, 0.10) == "broader than one wave"
+    assert said(0.45, 0.45) is None
+    # a mirror image of the candidate is the same frequency
+    assert said(-0.10, -0.20) == "a streak of a straight edge or the scene's own structure"
+    assert (
+        periodic_module._left_out(
+            SimpleNamespace(fx=0.1, fy=0.2), periodic_module._empty(8, 8, "x"), 64
+        )
+        is None
+    )
+
+
+def test_a_candidate_left_out_for_lying_on_a_line_is_a_streak_and_one_left_out_for_its_ring_not():
+    # straight edges: every candidate the tests leave out lies on a line of strong bins
+    streaks = [waves_of(edge_scene("lines", (256, 256), seed)) for seed in range(3)]
+    assert all(f.rejected_at.shape[0] > 10 and f.rejected_streak.all() for f in streaks)
+    # narrow bands of noise: some humps are left out for the bins round them though no line of
+    # strong bins runs through them
+    banded = [waves_of(banded_noise((256, 256), s, (0.2, 0.1), 0.01, 8.0)) for s in range(12)]
+    left = sum(f.rejected_at.shape[0] for f in banded)
+    streak = sum(int(f.rejected_streak.sum()) for f in banded)
+    assert left - streak >= 3 and streak < left

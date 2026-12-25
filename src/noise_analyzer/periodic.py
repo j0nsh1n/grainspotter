@@ -15,15 +15,24 @@ smallest of n is a sum of independent exponentials, so P(X > c x X_(m)) is a pro
 fractions. The bar for the first test is solved from that product with the picture's own number of
 bins, so a floor that is itself noisy does not raise the false rate.
 
-Every bin that passes becomes a candidate, the neighbours of a candidate within two bins are
-merged into the strongest, and each remaining candidate must pass three more tests against the
-bins round it. One compares it with the median of the bins before and behind it on the line to
-the centre of the spectrum, spaced 3 apart, and to each of the 8 copies of the centre that
-sampling puts a picture's width and height away: a straight edge in the scene leaves a streak
-along such a line, and a bin on the streak is high against the floor but not against its
-neighbours on the streak. The other compares it with the 8 bins 3 away on a square round it, so
-that a broad hump of the scene, which a wave is not, does not pass. Both have the same exact
-product and are held to the rest of 0.01 over all candidates together.
+Every bin that passes becomes a candidate. A candidate must be at least as strong as every bin of
+the whole spectrum within two bins, those under the first radius included, because the foot of a
+soft edge's streak climbs towards the centre and is not a peak; the neighbours of a candidate
+within two bins are merged into the strongest, and each one left must pass three more tests
+against the bins round it. The rest of the false rate is shared over the tests: the candidates
+that are left and, where a hump or a streak lifts many bins over the first bar, a ninth of all the
+candidates, since bins 3 apart are independent and a tilted floor leaves few local maxima that
+were picked for being higher than their neighbours.
+
+One test compares a candidate with the median of the bins before and behind it on the line to the
+centre of the spectrum, spaced 3 apart, and to each of the 8 copies of the centre that sampling
+puts a picture's width and height away: a straight edge in the scene leaves a streak along such a
+line, and a bin on the streak is high against the floor but not against its neighbours on the
+streak. A streak cut by a tile or the frame has lobes with nulls between them, so when two
+neighbours that are not next to the highest one are well over the floor, the candidate must also
+stand over the highest neighbour. The other test compares it with the 8 bins 3 away on a square
+round it, so that a broad hump of the scene, which a wave is not, does not pass. All have the same
+exact product and are held to the rest of 0.01 over all candidates together.
 
 A pattern that covers only part of the frame spreads over several bins and may not pass these
 tests in the whole picture's spectrum, so the picture is also cut into tiles, each searched on
@@ -73,11 +82,13 @@ MIN_INDEPENDENT = 100
 SIDE_STEPS = 4
 # The fewest neighbours that give the second test its median.
 MIN_NEIGHBOURS = 4
-# Where the bins along the line are themselves over this many times the floor, the candidate is
-# on a streak or in the scene's own structure, whose power is not exponential but has heavier
-# tails, and the bar is raised by the second number.
-STREAK_OVER_FLOOR = 2.0
-STREAK_MARGIN = 3.0
+# A streak of a straight edge cut by a tile or the frame has lobes and nulls along it, and a
+# candidate on a lobe has nulls for most of its neighbours, so that the median says it stands out.
+# When two neighbours that are not next to the highest one are over this many times the floor (a
+# wave on the line, even a stronger one beside the candidate, lifts the neighbours either side of
+# it and no others; a streak lifts them all) the candidate must also pass the bar over the
+# highest neighbour, whatever the median says.
+STREAK_HIGH = 6.0
 # A merge of neighbouring bins reaches this far in each direction.
 MERGE = 2
 # The listing stops here; the count beside it does not.
@@ -126,9 +137,22 @@ SNAP_BINS = 0.1
 QUARTER_NEAR_STEP = 0.125
 # Halvings of the step in the search for the frequency of a wave that overlaps its mirror image.
 SEARCH_STEPS = 5
+# The search first tries every point this many steps either way in both directions and goes on
+# from the best: near half a cycle per pixel the fit has a valley at the frequency that is its own
+# mirror image and a start across it would climb the wrong side.
+SCAN_STEPS = 3
+# Two patterns nearer than this to each other (bins of the whole picture) are less than 2.5 bins
+# of a quarter apart, where a quarter's window cannot tell them apart: it sees the beat of the two.
+CROWD_BINS = 5.0
+
+# The two scopes a pattern of the tiles can have.
+PART = "part of the picture"
+MANY = "many tiles, not confirmed as one wave of the picture"
 
 BLIND_SPOTS = (
-    "a pattern slower than 6 cycles across the picture, which is left to the scene",
+    "a pattern slower than 6 cycles across the picture (the longest period found is a sixth "
+    "of the width along x, or of the height along y, and a sixth of a tile's 64 pixels, 10.7, "
+    "for a part of the frame), which is left to the scene",
     "a pattern that lies along a straight edge's streak, a line through the centre of the "
     "spectrum, where the second test cannot tell it from the edge",
     "two patterns less than 3 bins apart, which merge into one",
@@ -265,6 +289,11 @@ class Waves:
     tile_size: int = 0
     tiles_total: int = 0
     tile_chance: float = 0.0
+    # The frequencies (cycles per pixel, fx then fy) of every candidate of the whole picture that
+    # passed both tests, and of every one that did not with whether it was left out as a streak.
+    passed_at: np.ndarray | None = field(default=None, repr=False)
+    rejected_at: np.ndarray | None = field(default=None, repr=False)
+    rejected_streak: np.ndarray | None = field(default=None, repr=False)
 
 
 def _empty(height: int, width: int, reason: str, holes: float = 0.0, bins: int = 0) -> Waves:
@@ -411,6 +440,28 @@ def _local_maxima(
     return ~beaten
 
 
+def _above_neighbours(
+    power: np.ndarray, v: np.ndarray, u: np.ndarray, strength: np.ndarray, rows: int, cols: int
+) -> np.ndarray:
+    """A mask of the candidates that no bin of the whole spectrum within MERGE bins is stronger
+    than, bins under MIN_RADIUS from the centre included: the foot of a soft edge's streak, or of
+    a hump of coloured noise, climbs towards the centre and a candidate on it is not a peak."""
+    ok = np.ones(v.size, dtype=bool)
+    for dv in range(-MERGE, MERGE + 1):
+        for du in range(-MERGE, MERGE + 1):
+            if dv or du:
+                ok &= _gather(power, v + dv, u + du, rows, cols) <= strength
+    return ok
+
+
+def _crowded(fx: np.ndarray, fy: np.ndarray, rows: int, cols: int) -> np.ndarray:
+    """Which of the patterns has another within CROWD_BINS bins of the whole picture, a wave and
+    the mirror image of another counting as the same place."""
+    gap = _alias_gap(fx[:, None], fy[:, None], fx[None, :], fy[None, :], rows, cols)
+    np.fill_diagonal(gap, np.inf)
+    return np.any(gap < CROWD_BINS, axis=1)
+
+
 def _line_test(
     power: np.ndarray,
     v: np.ndarray,
@@ -418,9 +469,10 @@ def _line_test(
     rows: int,
     cols: int,
     origin: tuple[int, int],
-) -> tuple[np.ndarray, np.ndarray]:
-    """For each candidate the m-th smallest power of the bins along the line to `origin`, spaced
-    SPACING apart on both sides, and how many bins that was out of.
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """For each candidate the median power of the bins along the line to `origin`, spaced SPACING
+    apart on both sides, the highest of them, the second highest of those not next to the highest
+    (a step either side of it), and how many bins that was out of.
 
     The origin is the centre of the spectrum or one of the 8 copies of it that sampling puts a
     picture's width and height away: the streak of a straight edge runs through the centre, and
@@ -447,11 +499,17 @@ def _line_test(
             left_out |= (cv == earlier_v) & (cu == earlier_u)
         seen.append((cv, cu))
         values.append(np.where(left_out, np.inf, power[np.mod(cv, rows), cu]))
-    stack = np.sort(np.stack(values, axis=1), axis=1)
+    raw = np.stack(values, axis=1)
+    stack = np.sort(raw, axis=1)
     counts = np.sum(np.isfinite(stack), axis=1)
     middle = np.maximum((counts + 1) // 2 - 1, 0)
     reference = stack[np.arange(v.size), middle]
-    return reference, counts
+    high = stack[np.arange(v.size), np.maximum(counts - 1, 0)]
+    steps = np.array([*range(-SIDE_STEPS, 0), *range(1, SIDE_STEPS + 1)])
+    present = np.where(np.isfinite(raw), raw, -1.0)
+    beside = np.abs(steps[None, :] - steps[np.argmax(present, axis=1)][:, None]) <= 1
+    apart = np.sort(np.where(beside, -1.0, present), axis=1)[:, -2]
+    return reference, high, apart, counts
 
 
 RING = ((3, 3), (3, 0), (3, -3), (0, 3), (0, -3), (-3, 3), (-3, 0), (-3, -3))
@@ -571,41 +629,52 @@ def _find_whole(
     merged = 0
     count = 0
     bar_second = None
+    passed_at = rejected_at = np.zeros((0, 2))
+    rejected_streak = np.zeros(0, dtype=bool)
     if candidates:
         keep = _local_maxima(cv, cu, cp, rows, cols)
+        keep &= _above_neighbours(power, cv, cu, cp, rows, cols)
         cv, cu, cp = cv[keep], cu[keep], cp[keep]
         merged = int(cv.size)
-        chance = false_rate / max(merged, 1)
+        chance = false_rate / max(merged, -(-candidates // SPACING**2), 1)
         bars = {n: bar_over_median(n, (n + 1) // 2, chance) for n in range(MIN_NEIGHBOURS, 9)}
+        bars_high = {n: bar_over_median(n, n, chance) for n in range(MIN_NEIGHBOURS, 9)}
         bar_second = bars[8]
         here = floor_median[np.mod(cv, rows), cu]
         on_line = np.ones(cv.size, dtype=bool)
         reference = np.full(cv.size, np.inf)
         for origin in _origins(rows, cols):
-            ref, n = _line_test(power, cv, cu, rows, cols, origin)
+            ref, high, apart, n = _line_test(power, cv, cu, rows, cols, origin)
             need = np.array([bars.get(int(k), math.inf) for k in n])
-            need = np.where(ref > STREAK_OVER_FLOOR * here, need * STREAK_MARGIN, need)
             on_line &= cp > need * ref
+            need_high = np.array([bars_high.get(int(k), math.inf) for k in n])
+            on_line &= ~(apart > STREAK_HIGH * here) | (cp > need_high * high)
             worse = cp / np.maximum(ref, 1e-300) < cp / np.maximum(reference, 1e-300)
             reference = np.where(worse | ~np.isfinite(reference), ref, reference)
         bar_ring = bar_over_median(len(RING), RING_RANK, chance)
         narrow = cp > bar_ring * _ring_test(power, cv, cu, rows, cols)
         passed = on_line & narrow
         humps = _humps(cv, cu, cp, floor_median, on_line, narrow, passed, rows, cols)
+        rejected_at = np.stack([cu[~passed] / cols, cv[~passed] / rows], axis=1)
+        rejected_streak = ~on_line[~passed]
         cv, cu, cp = cv[passed], cu[passed], cp[passed]
         reference = reference[passed]
         count = int(cv.size)
+        passed_at = np.stack([cu / cols, cv / rows], axis=1)
         if count:
             order = np.argsort(-(cp / floor_median[np.mod(cv, rows), cu]), kind="stable")
+            crowded = _crowded(*_between_bins(power, cv, cu, rows, cols)[:2], rows, cols)
+            crowded = crowded[order[:MAX_LISTED]]
             order = order[:MAX_LISTED]
             patterns = _describe(
                 power, floor_median, cv[order], cu[order], reference[order], data, valid,
-                s1, s2, rows, cols, quarters,
+                s1, s2, rows, cols, quarters, crowded,
             )  # fmt: skip
     return Waves(
         rows, cols, patterns, count, tested, independent, blocks, least, bar_first, bar_second,
         candidates, merged, holes, shares[0], shares[1], shares[2], shares[3], shares[4],
         floor_typical, log_spectrum, humps, None,
+        passed_at=passed_at, rejected_at=rejected_at, rejected_streak=rejected_streak,
     )  # fmt: skip
 
 
@@ -649,6 +718,10 @@ def _phasors(
 
 
 MIRROR_NOTE = "too near half a cycle per pixel for a quarter to tell the wave from its mirror image"
+CROWD_NOTE = (
+    f"another pattern lies within {CROWD_BINS:g} bins of it, which a quarter cannot tell apart "
+    "from it"
+)
 
 
 def _unmeasured(note: str) -> tuple[Quarter, ...]:
@@ -662,6 +735,7 @@ def _quarters(
     fy: np.ndarray,
     noise_density: np.ndarray,
     exact: np.ndarray | None = None,
+    crowded: np.ndarray | None = None,
 ) -> list[tuple[Quarter, ...]]:
     """Each pattern measured again in the four quarters of the picture.
 
@@ -757,6 +831,9 @@ def _quarters(
             continue
         if blurred[j]:
             out.append(_unmeasured(MIRROR_NOTE))
+            continue
+        if crowded is not None and crowded[j]:
+            out.append(_unmeasured(CROWD_NOTE))
             continue
         rows_j = [g for g in got if g is not None]
         reference = float(np.median([g[0] for g in rows_j]))
@@ -898,10 +975,20 @@ def _search(
     z: np.ndarray, weight: np.ndarray, sep: Separable, xs: np.ndarray, ys: np.ndarray,
     fx: np.ndarray, fy: np.ndarray, n_x: int, n_y: int, s1: float, step: float = 0.5,
 ) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
-    """The frequency near (fx, fy) at which a real wave explains the most of the windowed picture,
-    found by parabolas through values `step` of a bin (of n_x, n_y bins) either side, the step
-    halving SEARCH_STEPS times. Twice `step` either way is reached."""
+    """The frequency near (fx, fy) at which a real wave explains the most of the windowed picture:
+    the best of the points up to SCAN_STEPS steps of `step` of a bin (of n_x, n_y bins) either
+    way, then parabolas through values `step` either side, the step halving SEARCH_STEPS times."""
     k = fx.size
+    reach = np.arange(-SCAN_STEPS, SCAN_STEPS + 1) * step
+    ox, oy = np.meshgrid(reach, reach)
+    ox, oy = ox.ravel()[:, None], oy.ravel()[:, None]
+    m, r = _normal_equations(
+        z, weight, sep, xs, ys,
+        (fx[None, :] + ox / n_x).ravel(), (fy[None, :] + oy / n_y).ravel(), s1,
+    )  # fmt: skip
+    coef, _ = _solve(m, r, s1)
+    best = np.argmax(np.sum(coef * r, axis=1).reshape(ox.size, k), axis=0)
+    fx, fy = fx + ox[best, 0] / n_x, fy + oy[best, 0] / n_y
     for _ in range(SEARCH_STEPS):
         sx, sy = step / n_x, step / n_y
         gx = np.concatenate([fx, fx - sx, fx + sx, fx, fx])
@@ -934,6 +1021,18 @@ def _direction(fx: float, fy: float) -> float:
     return angle + 0.0
 
 
+def _between_bins(
+    power: np.ndarray, v: np.ndarray, u: np.ndarray, rows: int, cols: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The frequencies (fx, fy, cycles per pixel) of the waves whose peak bins are (v, u), from
+    the amplitudes of each bin and its neighbours (see _offset), and the two offsets in bins."""
+    amp = np.sqrt(power)
+    at_v = _gather(amp, v, u, rows, cols)
+    delta_v = _offset(_gather(amp, v + 1, u, rows, cols), at_v, _gather(amp, v - 1, u, rows, cols))
+    delta_u = _offset(_gather(amp, v, u + 1, rows, cols), at_v, _gather(amp, v, u - 1, rows, cols))
+    return (u + delta_u) / cols, (v + delta_v) / rows, delta_u, delta_v
+
+
 def _describe(
     power: np.ndarray,
     floor_median: np.ndarray,
@@ -947,14 +1046,10 @@ def _describe(
     rows: int,
     cols: int,
     with_quarters: bool = True,
+    crowded: np.ndarray | None = None,
 ) -> tuple[Pattern, ...]:
     """The listed patterns, strongest first, from the bins that passed both tests."""
-    amp = np.sqrt(power)
-    at_v = _gather(amp, v, u, rows, cols)
-    delta_v = _offset(_gather(amp, v + 1, u, rows, cols), at_v, _gather(amp, v - 1, u, rows, cols))
-    delta_u = _offset(_gather(amp, v, u + 1, rows, cols), at_v, _gather(amp, v, u - 1, rows, cols))
-    fy = (v + delta_v) / rows
-    fx = (u + delta_u) / cols
+    fx, fy, delta_u, delta_v = _between_bins(power, v, u, rows, cols)
     floor_here = floor_median[np.mod(v, rows), u] / math.log(2)
     peak = power[np.mod(v, rows), u]
     loss = _hann_kernel(delta_u) * _hann_kernel(delta_v)
@@ -967,7 +1062,9 @@ def _describe(
             near, data, valid, v, u, fx, fy, amplitude, spread, floor_here, s1, s2
         )
     quarters = (
-        _quarters(data, valid, fx, fy, floor_here / s2, exact) if with_quarters else [()] * v.size
+        _quarters(data, valid, fx, fy, floor_here / s2, exact, crowded)
+        if with_quarters
+        else [()] * v.size
     )
 
     k = v.size
@@ -1282,11 +1379,12 @@ def _tile_grid(rows: int, cols: int) -> tuple[int, int, int] | None:
     return None if gy < 2 or gx < 2 else (size, gy, gx)
 
 
-def _alias_gap(fx1: Any, fy1: Any, fx2: Any, fy2: Any) -> Any:
-    """How far apart two frequencies are, in cycles per pixel, a wave and its mirror image and a
-    frequency and the one that sampling cannot tell from it counting as one."""
-    dx, dy = _wrap(fx1 - fx2), _wrap(fy1 - fy2)
-    mx, my = _wrap(fx1 + fx2), _wrap(fy1 + fy2)
+def _alias_gap(fx1: Any, fy1: Any, fx2: Any, fy2: Any, rows: int = 1, cols: int = 1) -> Any:
+    """How far apart two frequencies are, a wave and its mirror image and a frequency and the one
+    that sampling cannot tell from it counting as one. In cycles per pixel, or in bins of a
+    picture `rows` high and `cols` wide when those are given."""
+    dx, dy = _wrap(fx1 - fx2) * cols, _wrap(fy1 - fy2) * rows
+    mx, my = _wrap(fx1 + fx2) * cols, _wrap(fy1 + fy2) * rows
     return np.minimum(np.hypot(dx, dy), np.hypot(mx, my))
 
 
@@ -1319,13 +1417,17 @@ def _part_patterns(
     luma: np.ndarray,
     invalid: np.ndarray,
     white: float,
-    whole: tuple[Pattern, ...],
+    whole: Waves,
 ) -> tuple[tuple[Pattern, ...], int, int, float]:
     """The patterns of parts of the frame: the picture is cut into tiles, each is searched on its
     own at a bar that holds the rest of the false rate over all tiles together, and tile patterns
-    that lie close in frequency join into one. A group already within reach of a pattern of the
-    whole picture is that pattern again, and is left out. Returns the patterns, the tile size,
-    the number of tiles and the chance of a false pattern allowed in each."""
+    that lie close in frequency join into one. A group within reach of any candidate that passed
+    in the whole picture, listed or not, is that pattern again and is left out. One that is
+    found in no more than half of the tiles is a pattern of part of the picture; one in more
+    tiles is called what it is, a pattern of many tiles that the whole picture did not confirm
+    as one wave, and says what the whole picture's test made of a candidate at its frequency.
+    Returns the patterns, the tile size, the number of tiles and the chance of a false pattern
+    allowed in each."""
     rows, cols = luma.shape
     grid = _tile_grid(rows, cols)
     if grid is None:
@@ -1355,8 +1457,9 @@ def _part_patterns(
     for group in groups:
         members = [found[k] for k in group]
         best, _, _ = max(members, key=lambda m: m[0].height)
-        if any(_same_wave(best, w, size) for w in whole):
+        if _near_any(best, whole.passed_at, size):
             continue
+        left_out = _left_out(best, whole, size)
         spots = {(y0, x0) for _, y0, x0 in members}
         periods = [m[0].period for m in members]
         region = (
@@ -1371,26 +1474,52 @@ def _part_patterns(
                 best.along_axis, float(np.median([m[0].amplitude for m in members])),
                 float(np.median([m[0].amplitude_spread for m in members])), best.height,
                 best.neighbour_height, None, None, (), (), True,
-                _part_why(len(spots), gy * gx, size, region),
-                "part of the picture", len(spots), region, min(periods), max(periods),
+                _part_why(len(spots), gy * gx, size, region, left_out),
+                PART if 2 * len(spots) <= gy * gx else MANY,
+                len(spots), region, min(periods), max(periods),
             )
         )  # fmt: skip
     out.sort(key=lambda p: (-p.height, -p.tiles))
     return tuple(out), size, gy * gx, rate
 
 
-def _same_wave(tile_pattern: Pattern, whole: Pattern, size: int) -> bool:
-    near = _alias_gap(tile_pattern.fx, tile_pattern.fy, whole.fx, whole.fy)
-    return float(near) * size <= TILE_LINK
+def _near_any(tile_pattern: Pattern, at: np.ndarray | None, size: int) -> bool:
+    """Whether a frequency list (fx, fy per row) has one within TILE_LINK bins of a tile."""
+    if at is None or at.size == 0:
+        return False
+    gap = _alias_gap(tile_pattern.fx, tile_pattern.fy, at[:, 0], at[:, 1])
+    return bool(np.any(gap * size <= TILE_LINK))
 
 
-def _part_why(tiles: int, total: int, size: int, region: tuple[int, int, int, int]) -> str:
+def _left_out(tile_pattern: Pattern, whole: Waves, size: int) -> str | None:
+    """What the whole picture's tests made of a candidate at the tile pattern's frequency, or
+    None when it had none."""
+    at = whole.rejected_at
+    if at is None or at.size == 0 or whole.rejected_streak is None:
+        return None
+    gap = _alias_gap(tile_pattern.fx, tile_pattern.fy, at[:, 0], at[:, 1])
+    near = gap * size <= TILE_LINK
+    if not np.any(near):
+        return None
+    if bool(np.any(whole.rejected_streak[near])):
+        return "a streak of a straight edge or the scene's own structure"
+    return "broader than one wave"
+
+
+def _part_why(
+    tiles: int, total: int, size: int, region: tuple[int, int, int, int], left_out: str | None
+) -> str:
     x0, y0, x1, y1 = region
-    return (
-        f"found in {tiles} of the {total} tiles of {size} x {size} pixels, inside x {x0} to "
-        f"{x1} and y {y0} to {y1}, and not as a wave of the whole picture, so it covers part of "
-        "the frame, as a pattern of the scene does"
+    where = (
+        f"in {tiles} of the {total} tiles of {size} x {size} pixels, inside x {x0} to {x1} and "
+        f"y {y0} to {y1}"
     )
+    if 2 * tiles <= total:
+        said = "so it covers part of the frame, as a pattern of the scene does"
+    else:
+        said = "so it is not confirmed as one wave of the whole picture and may be the scene's"
+    own = f"; the whole picture's test left a candidate there out as {left_out}" if left_out else ""
+    return f"seen {where}, and not as a wave of the whole picture, {said}{own}"
 
 
 def find_waves(
@@ -1411,7 +1540,7 @@ def find_waves(
     )
     if whole.reason is not None:
         return whole
-    part, size, total, chance = _part_patterns(luma, invalid, white, whole.patterns)
+    part, size, total, chance = _part_patterns(luma, invalid, white, whole)
     listed = list(whole.patterns) + list(part)
     ranked = tuple(replace(p, rank=i + 1) for i, p in enumerate(listed[:MAX_LISTED]))
     return replace(
