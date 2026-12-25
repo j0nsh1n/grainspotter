@@ -514,6 +514,12 @@ BREAKS = [
     ("gain scatter: curvature is the tile's own detail", [(DM, "curvature = np.where(fitted, (along_x**2 * inverse).sum(-1), 0.0)", "curvature = np.where(fitted, detail, 0.0)")]),
     ("gain scatter: curvature taken from a tile that is not fitted", [(DM, "curvature = np.where(fitted, (along_x**2 * inverse).sum(-1), 0.0)", "curvature = np.where(readable, (along_x**2 * inverse).sum(-1), 0.0)")]),
     ("gain scatter: curvature doubled", [(DM, "curvature = np.where(fitted, (along_x**2 * inverse).sum(-1), 0.0)", "curvature = np.where(fitted, 2 * (along_x**2 * inverse).sum(-1), 0.0)")]),
+    ("blind spot: bright patch numbers moved", [(CMP, "on average, from -7.1 to -3.3)", "on average, from -7.0 to -3.3)")]),
+    ("blind spot: bright patch left out", [(CMP, '    "a large bright patch pulls the one gain and offset of the whole picture: a patch of +20 "\n', '    "a patch pulls the one gain and offset of the whole picture: a patch of +20 "\n')]),
+    ("blind spot: noise in the reference number moved", [(CMP, "against noise of 8 levels 29% detail", "against noise of 8 levels 40% detail")]),
+    ("blind spot: noise in the test picture number moved", [(CMP, "left the detail part at 0.3%", "left the detail part at 3%")]),
+    ("blind spot: colour weights moved", [(CMP, "(weights 0.2126, \"\n    \"0.7152 and 0.0722)", "(weights 0.3333, \"\n    \"0.3333 and 0.3333)")]),
+    ("blind spot: colour shift size moved", [(CMP, "(12.9 levels \"\n    \"rms per channel)", "(20.0 levels \"\n    \"rms per channel)")]),
 ]  # fmt: skip
 
 

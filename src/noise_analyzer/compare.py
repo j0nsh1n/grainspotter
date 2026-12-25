@@ -1730,6 +1730,19 @@ MAP_BLIND_SPOTS = (
     "cycles per pixel to 4e-4 of their amplitude; finer detail is attenuated and shows as lost",
     "pixels at a limit stay in, so a limit that cut one picture shows as a difference "
     "in brightness or detail",
+    "a large bright patch pulls the one gain and offset of the whole picture: a patch of +20 "
+    "levels over 200 by 200 pixels of a 960 by 540 picture gave a gain of 0.963 and an offset "
+    "of +10.0 levels, so the 408 tiles it did not touch read dark (brightness part -5.3 levels "
+    "on average, from -7.1 to -3.3), the 30 tiles inside it +14.5 and not +20, and 91% of the "
+    "squared difference counted as brightness",
+    "noise in the reference counts as lost detail, because the test picture does not have it: "
+    "a clean picture against a reference with noise of 4 levels read 10% detail and 90% "
+    "unrelated, and against noise of 8 levels 29% detail, while the same noise in the test "
+    "picture left the detail part at 0.3%",
+    "the map compares brightness only, the weighted sum of the colour channels (weights 0.2126, "
+    "0.7152 and 0.0722) of the stored values, so a change of colour at equal brightness hardly "
+    "shows, or does not show at all: a shift of up to 30 levels in the channels (12.9 levels "
+    "rms per channel) that keeps the weighted sum gave 0.0000 in all three parts",
 )
 
 

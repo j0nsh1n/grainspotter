@@ -450,9 +450,15 @@ def test_a_moved_object_is_among_the_five_tiles_and_called_unrelated():
         for t in tiles
         if 150 <= t["x"] + t["width"] // 2 < 190 and 40 <= t["y"] + t["height"] // 2 < 80
     ]
-    # Nothing of the reference is in the new object: its detail counts as lost and the object
-    # itself as unrelated, which share about equally; brightness is not what changed there.
-    assert near and near[0]["largest"] in ("unrelated", "detail")
+    # Nothing of the reference is in the new object: the object itself is unrelated, and that is
+    # the biggest part of every tile there (the lost detail is the second); brightness is not
+    # what changed.
+    assert near and all(t["largest"] == "unrelated" for t in near)
+    assert (
+        0
+        < r["difference_unrelated"].details["detail_share"]
+        < r["difference_unrelated"].details["unrelated_share"]
+    )
     assert r["difference_unrelated"].details["brightness_share"] < 0.05
     assert near[0]["share"] > 0.15
 
@@ -1430,3 +1436,92 @@ def test_a_tile_that_is_only_rounding_has_no_curvature():
     assert split.curvature is not None
     assert (split.curvature > 0).tolist() == (split.detail_ss > 0).tolist()
     assert split.curvature[0, 0] > 0 and np.count_nonzero(split.curvature) == 1
+
+
+def _patch_tiles(found):
+    s = found.split
+    r0, r1 = (s.rows[:-1] + found.row0)[:, None], (s.rows[1:] + found.row0)[:, None]
+    c0, c1 = (s.columns[:-1] + found.column0)[None, :], (s.columns[1:] + found.column0)[None, :]
+    inside = (r0 >= 170) & (r1 <= 370) & (c0 >= 380) & (c1 <= 580)
+    outside = (r1 <= 170) | (r0 >= 370) | (c1 <= 380) | (c0 >= 580)
+    return inside, outside
+
+
+def _shares_of(found):
+    s = found.split
+    return {p: 100 * s.part_ss(p) / s.total_ss for p in diffmap.PARTS}
+
+
+def _spots(results):
+    parts = ("difference_brightness", "difference_detail", "difference_unrelated")
+    return {" ".join(r.blind_spots) for r in results if r.name in parts}
+
+
+def test_the_blind_spot_on_a_bright_patch_carries_the_numbers_that_a_run_gives():
+    x = one_over_f((540, 960), 2)
+    y = x.copy()
+    y[170:370, 380:580] += 20 * LEVEL
+    found = compare_all(from_array(y, transfer="srgb"), from_array(x, transfer="srgb"))
+    s = found.difference_map.split
+    inside, outside = _patch_tiles(found.difference_map)
+    d = s.brightness * 255
+    (text,) = _spots(found.results)
+    assert 0.9 < s.gain < 1.0 and s.offset > 0
+    assert d[outside].max() < 0 < d[inside].min() and d[inside].mean() < 20
+    for phrase in (
+        "a large bright patch pulls the one gain and offset of the whole picture",
+        "a patch of +20 levels over 200 by 200 pixels of a 960 by 540 picture",
+        f"a gain of {s.gain:.3f} and an offset of +{s.offset * 255:.1f} levels",
+        f"so the {outside.sum()} tiles it did not touch read dark",
+        f"{d[outside].mean():.1f} levels on average, from {d[outside].min():.1f} to "
+        f"{d[outside].max():.1f}",
+        f"the {inside.sum()} tiles inside it +{d[inside].mean():.1f} and not +20",
+        f"and {_shares_of(found.difference_map)['brightness']:.0f}% of the squared difference",
+    ):
+        assert phrase in text, phrase
+
+
+def test_the_blind_spot_on_noise_in_the_reference_carries_the_numbers_that_a_run_gives():
+    x = one_over_f((540, 960), 2)
+    clean = from_array(x, transfer="srgb")
+    said = {}
+    for levels in (4, 8):
+        noise = levels * LEVEL * np.random.default_rng(3).standard_normal(x.shape)
+        in_reference = compare_all(clean, from_array(x + noise, transfer="srgb"))
+        in_test = compare_all(from_array(x + noise, transfer="srgb"), clean)
+        said[levels] = (
+            _shares_of(in_reference.difference_map),
+            _shares_of(in_test.difference_map),
+            in_reference,
+        )
+    (text,) = _spots(said[4][2].results)
+    four, eight = said[4][0], said[8][0]
+    assert four["detail"] > 3 * said[4][1]["detail"] and eight["detail"] > four["detail"]
+    for phrase in (
+        f"noise of 4 levels read {four['detail']:.0f}% detail and {four['unrelated']:.0f}% "
+        "unrelated",
+        f"noise of 8 levels {eight['detail']:.0f}% detail",
+        f"the detail part at {said[4][1]['detail']:.1f}%",
+    ):
+        assert phrase in text, phrase
+
+
+def test_the_blind_spot_on_colour_carries_the_numbers_that_a_run_gives(capsys):
+    x = one_over_f((540, 960), 2)
+    rgb = np.clip(np.stack([x, 0.9 * x + 0.05, one_over_f((540, 960), 7)], 2), 0.05, 0.95)
+    weights = np.array([0.7152, -0.2126, 0.0])  # perpendicular to the luma weights
+    assert float(weights @ np.array([0.2126, 0.7152, 0.0722])) == pytest.approx(0, abs=1e-15)
+    moved = rgb + 30 * LEVEL * weights
+    found = compare_all(from_array(moved, transfer="srgb"), from_array(rgb, transfer="srgb"))
+    per_channel = float(np.sqrt(np.mean((moved - rgb) ** 2))) * 255
+    (text,) = _spots(found.results)
+    assert abs(per_channel - 12.9) < 0.05 and "(12.9 levels rms per channel)" in text
+    assert found.difference_map is not None
+    total = found.difference_map.split.total_ss
+    assert total / found.difference_map.split.total_pixels < 1e-12
+    for r in found.results:
+        if r.name in ("difference_brightness", "difference_detail", "difference_unrelated"):
+            assert f"{r.value * 255:.4f}" == "0.0000"
+    assert "gave 0.0000 in all three parts" in text
+    assert "do not differ" in where_line(found.difference_map, 255.0)
+    assert "weights 0.2126, 0.7152 and 0.0722" in text
