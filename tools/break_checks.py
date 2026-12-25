@@ -29,6 +29,7 @@ PNG = "png16.py"
 DM = "diffmap.py"
 MI = "mapimage.py"
 RS, RD = "result.py", "readings.py"
+PR = "pairs.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -469,6 +470,20 @@ BREAKS = [
     ("hash: report leaves out the pixel hash", [(R, '"sha256_pixels": pixel_sha256(image),', '"sha256_pixels": None,')]),
     ("hash: report leaves out what the hash covers", [(R, '"sha256_pixels_covers": PIXEL_HASH_COVERS,', '"sha256_pixels_covers": None,')]),
     ("hash: reference hash left out of the comparison block", [(CMP, '"sha256_pixels": pixel_sha256(reference),', '"sha256_pixels": None,')]),
+    ("pairs: reports in reverse order", [(PR, "    for index, pair in enumerate(pairs):\n", "    for index, pair in enumerate(reversed(list(pairs))):\n")]),
+    ("pairs: every pair taken before the first report", [(PR, "    for index, pair in enumerate(pairs):\n", "    for index, pair in enumerate(list(pairs)):\n")]),
+    ("pairs: numbering starts at 1", [(PR, "    for index, pair in enumerate(pairs):\n", "    for index, pair in enumerate(pairs, 1):\n")]),
+    ("pairs: an error stops the rest", [(PR, "        except (ValueError, TypeError) as exc:\n", "        except KeyError as exc:\n")]),
+    ("pairs: a type error stops the rest", [(PR, "        except (ValueError, TypeError) as exc:\n", "        except ValueError as exc:\n")]),
+    ("pairs: the error text is empty", [(PR, 'f"{type(exc).__name__}: {exc}"', '""')]),
+    ("pairs: the reference is ignored", [(PR, "    if reference is None:\n", "    if True:\n")]),
+    ("pairs: the map is left out of the block", [(PR, "        None if found is None else map_block(found, compared.pair),\n", "        None,\n")]),
+    ("pairs: transfer ignored", [(PR, "from_array(item, transfer=transfer, white=white, source=label)", "from_array(item, transfer=None, white=white, source=label)")]),
+    ("pairs: white ignored", [(PR, "from_array(item, transfer=transfer, white=white, source=label)", "from_array(item, transfer=transfer, white=None, source=label)")]),
+    ("pairs: a loaded picture is rebuilt", [(PR, "    if isinstance(item, WorkingImage):\n", "    if False:\n")]),
+    ("pairs: a file is opened", [(PR, "    for index, pair in enumerate(pairs):\n        try:\n", "    for index, pair in enumerate(pairs):\n        open(__file__).close()\n        try:\n")]),
+    ("pairs: a thread is started", [(PR, "    for index, pair in enumerate(pairs):\n        try:\n", "    for index, pair in enumerate(pairs):\n        __import__('threading').Thread(target=int).start()\n        try:\n")]),
+    ("pairs: every pair kept", [(PR, "    for index, pair in enumerate(pairs):\n        try:\n", "    for index, pair in enumerate(pairs):\n        globals().setdefault('_kept', []).append(pair)\n        try:\n")]),
 ]  # fmt: skip
 
 

@@ -1,0 +1,83 @@
+"""Reports for many pictures held in memory, one pair at a time.
+
+`analyze_pairs` takes any iterable of (test, reference) pairs, each side an array or a loaded
+`WorkingImage`, the reference possibly None, and yields one `PairReport` per pair, in order. It
+reads and writes no files, starts no process or thread, and holds only the pair it is working
+on: the next pair is taken from the iterable when the previous report has been handed over. The
+report is the one the command writes with `--out` (the same functions build it), so the values
+equal those of the single calls exactly; only the `source` of an array is a label with the
+pair's number. A pair that cannot be read gives a `PairReport` with the error text and the rest
+go on.
+"""
+
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from noise_analyzer.compare import compare_all, comparison_block, map_block
+from noise_analyzer.image import Transfer, WorkingImage, from_array
+from noise_analyzer.report import analyze, build_report
+
+Picture = np.ndarray | WorkingImage
+
+
+@dataclass(frozen=True)
+class PairReport:
+    """The report of pair number `index`, or the text of the error that stopped it."""
+
+    index: int
+    report: dict[str, Any] | None
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"index": self.index, "report": self.report, "error": self.error}
+
+
+def _working(item: Picture, label: str, transfer: Transfer | None, white: float | None):
+    if isinstance(item, WorkingImage):
+        return item
+    return from_array(item, transfer=transfer, white=white, source=label)
+
+
+def _report(
+    index: int,
+    pair: tuple[Picture, Picture | None],
+    transfer: Transfer | None,
+    white: float | None,
+) -> dict[str, Any]:
+    test, reference = pair
+    image = _working(test, f"pair {index} test", transfer, white)
+    results = analyze(image)
+    if reference is None:
+        return build_report(image, results)
+    other = _working(reference, f"pair {index} reference", transfer, white)
+    compared = compare_all(image, other)
+    found = compared.difference_map
+    block = comparison_block(
+        other,
+        compared.results,
+        compared.curve,
+        None if found is None else map_block(found, compared.pair),
+    )
+    return build_report(image, results, block)
+
+
+def analyze_pairs(
+    pairs: Iterable[tuple[Picture, Picture | None]],
+    *,
+    transfer: Transfer | None = None,
+    white: float | None = None,
+) -> Iterator[PairReport]:
+    """One `PairReport` for each (test, reference or None) pair, in order.
+
+    `transfer` and `white` apply to the arrays, as `--transfer` and `--white` do to files; a
+    `WorkingImage` keeps its own. A pair that is not two pictures, a picture that is not an
+    array of pixels, or two pictures that differ in size or transfer give an error entry.
+    """
+    for index, pair in enumerate(pairs):
+        try:
+            yield PairReport(index, _report(index, pair, transfer, white))
+        except (ValueError, TypeError) as exc:
+            yield PairReport(index, None, f"{type(exc).__name__}: {exc}")
