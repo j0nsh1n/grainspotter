@@ -22,6 +22,36 @@ are the roots of the diagonal of (X' W X)^-1, X holding the columns x and 1. Chi
 fit is the sum of (v_i - a x_i - b)^2 / Var(v_i) with the fitted variances, on bins - 2 degrees
 of freedom.
 
+Inside a bin the brightness is not one value, so the variance is not either: it runs from a x1 + b
+to a x2 + b. A mixture of normal values with different variances has heavier tails than one
+normal value of the mean variance, and its median reads lower than the root of that mean. The
+bins at the dark and bright ends are the widest ones, so they read low and tilt the line (a gain
+2.0 read 2.034 and a read noise variance 36 read 17 with 8 bins). The fit therefore does not take
+a bin's reading as it is: from the line it is fitted to, it works out what the median rule would
+read in that bin. With the brightnesses x_j of the bin's blocks (PROFILE_POINTS equal-count
+quantiles of them are kept), the variances f_j = a x_j + b, and z the point where the standard
+normal has 3/4 of its mass below it, the median m of |HH| solves the mean over j of
+erf(m / sqrt(2 f_j)) = 1/2, and the bin reads m^2 / z^2, against the mean of the f_j that
+a reading of one normal value would give. Their ratio r is 1 for a bin of one brightness. The
+bin's variance enters the fit as v / r, so the line is the one the bins read from. The bins are
+not left out: the dark ones are what fixes the intercept. Since r depends on a and b, the fit is
+repeated until it stops changing, together with the weights. The scatters of a and b are those
+of the fit for r held at its final value; r varies little with a and b, so that is a small
+under-count, which the test of the stated scatter on a planted scene would show.
+
+The blocks are also sorted by their measured brightness M, which is the brightness x the
+variance follows plus read noise of variance b / 4 (the mean of four pixels each with variance
+b). The blocks of the dimmest bin are therefore on average a little brighter than M says, as the
+darkest measured blocks are partly blocks that read dark: at a sharp edge of the brightnesses,
+such as the start of a ramp, a bin of 1 / 64 of the blocks read 3.6% high. With p the density of
+M, the mean of x over the blocks of a bin is the mean of M plus (b / 4) times the mean of
+p'(M) / p(M) (Tweedie's formula for a normal error), and that mean is (p(upper edge) - p(lower
+edge)) / (the share of blocks in the bin), the density at an edge being the blocks per unit
+brightness between the medians of the two bins around it, and 0 beyond the first and last bin.
+The line is fitted at that brightness. On the test ramp (hard ends at 20 and 220, 64 bins) the
+dimmest bin read 1.9% +- 0.3% high of the line at its mean brightness over 600 draws, and 0.2% +-
+0.3% with the shift.
+
 A picture that does not have its brightness made from one channel has no such line: the noise
 of the mix of three channels with weights w_c is w_c^2 (a x_c + b) summed, which is
 a (sum w_c^2 x_c) + b (sum w_c^2), a straight line in brightness sum w_c x_c only for a grey
@@ -30,7 +60,7 @@ picture no value is given.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import NormalDist
 from typing import Any
 
@@ -43,7 +73,14 @@ from noise_analyzer.result import Check, Result
 
 # Fewest blocks in a bin: one bin then reads to 3.6%, as `noise_level` asks of its blocks.
 MIN_BIN_BLOCKS = 1024
-MAX_BINS = 16
+MAX_BINS = 64
+# Newton steps for the median of a mixture; from the root of the mean variance the error shrinks
+# from at most a few percent to under 1e-15 in 4, so 5 leave nothing.
+MEDIAN_STEPS = 5
+# Rows of variances that differ by less than this share of their mean are taken as equal.
+SPREAD_FLOOR = 1e-3
+# Brightnesses of a bin kept for working out how low its median reads, as equal-count quantiles.
+PROFILE_POINTS = 64
 # Dof of the fit is bins - 2, and it needs a few for the chi square to mean something.
 MIN_FIT_BINS = 5
 # A bin whose brightness lies within this many noise levels of 0 or of white is cut off.
@@ -71,6 +108,14 @@ NOISE_GAIN_BLIND_SPOTS = (
     "curve",
     "clipping that later processing has smoothed over is not seen near the limits",
     "the kept windows are the plain areas, so the brightness range is the range of those areas",
+    "a bin is read by the median rule on the supposition that the noise inside it is normal with "
+    "the variance of the line at each block's brightness; the lowering of the median of a wide "
+    "bin is worked out from that supposition, and a block whose noise is not normal is not "
+    "known to be treated rightly",
+    "the blocks are sorted by a brightness that carries the read noise, which the fit corrects "
+    "from the density of the brightnesses between the bins, estimated from the bins themselves; "
+    "on the test ramp of 64 bins the gain still reads 0.17% +- 0.08% high (squaring a reading adds "
+    "1.1664^2 / n = 0.13% of itself) and the intercept 0.06 +- 0.03 high of 9, over 600 draws",
 )
 READ_NOISE_BLIND_SPOTS = NOISE_GAIN_BLIND_SPOTS + (
     "the intercept is an extrapolation to brightness 0 from the dimmest bin read, so a small "
@@ -86,6 +131,8 @@ class Bin:
     sigma: float
     blocks: int
     left_out: str | None = None
+    profile: tuple[float, ...] = ()
+    log_density_slope: float = 0.0
 
     @property
     def scatter(self) -> float:
@@ -126,6 +173,7 @@ class LineFit:
     dof: int
     iterations: int
     settled: bool
+    correction: float = 0.0
 
     @property
     def correlation(self) -> float:
@@ -209,7 +257,7 @@ def read_curve(image: WorkingImage, local: LocalNoise | None) -> NoiseCurve | No
 
     A block counts when its window is kept (read, not marked as scene detail or smoothed noise)
     and none of its pixels is at a limit, piled up or invalid. The blocks are sorted by mean
-    brightness into min(16, blocks / 1024) bins of equal count, ties kept together, and a bin
+    brightness into min(64, blocks / 1024) bins of equal count, ties kept together, and a bin
     under 1024 blocks is joined to its neighbour. The median rule reads each bin, grid-aware
     when the local map's was. None when there is no local map. A curve without bins when under
     1024 blocks are kept.
@@ -230,14 +278,52 @@ def read_curve(image: WorkingImage, local: LocalNoise | None) -> NoiseCurve | No
     count = min(MAX_BINS, total // MIN_BIN_BLOCKS)
     which = assign_bins(brightness, count)
     bins: list[Bin] = []
-    for k in range(int(which.max()) + 1):
-        mask = which == k
-        v = values[mask]
+    medians: list[float] = []
+    order = np.argsort(which, kind="stable")
+    cuts = np.cumsum(np.bincount(which))
+    for k, stop in enumerate(cuts):
+        part = order[(cuts[k - 1] if k else 0) : stop]
+        v, x = values[part], brightness[part]
         sigma = (
             median_abs(v, local.step) if local.step is not None else float(np.median(v))
         ) / MAD_K
-        bins.append(Bin(float(brightness[mask].mean()), float(sigma), int(v.size)))
+        shape = _profile(x)
+        bins.append(Bin(float(x.mean()), float(sigma), int(v.size), None, shape))
+        medians.append(float(np.median(shape)))
+    slopes = _log_density_slopes(bins, medians)
+    bins = [replace(b, log_density_slope=s) for b, s in zip(bins, slopes, strict=True)]
     return NoiseCurve(_leave_out(tuple(bins), image, local.step), total, local.step)
+
+
+def _profile(x: np.ndarray) -> tuple[float, ...]:
+    """The brightnesses of a bin as PROFILE_POINTS equal-count quantiles, with the mean of `x`.
+
+    The quantiles are taken at the middles of equal shares of the blocks and then moved by the
+    same amount so that their mean is the bin's own mean, which the line is fitted at.
+    """
+    q = np.quantile(x, (np.arange(PROFILE_POINTS) + 0.5) / PROFILE_POINTS)
+    return tuple(float(v) for v in q + (x.mean() - q.mean()))
+
+
+def _log_density_slopes(bins: list[Bin], medians: list[float]) -> list[float]:
+    """For each bin the mean over its blocks of d/dx log p(x), p being the density of brightness.
+
+    By the identity of integration, the mean over a bin of p'(x) / p(x) is (p(upper edge) -
+    p(lower edge)) / (the share of blocks in the bin). The density at the edge between two bins
+    is the blocks per unit brightness between the two medians, half of each bin's blocks over the
+    distance between the medians; outside the first and last bin it is 0. An edge whose two
+    medians are equal has no density, and counts as the same as the edge before it.
+    """
+    count = len(bins)
+    density = [0.0] * (count + 1)
+    for k in range(1, count):
+        gap = medians[k] - medians[k - 1]
+        density[k] = (bins[k - 1].blocks + bins[k].blocks) / 2 / gap if gap > 0 else float("nan")
+    out = []
+    for k in range(count):
+        low, high = density[k], density[k + 1]
+        out.append(0.0 if math.isnan(low) or math.isnan(high) else (high - low) / bins[k].blocks)
+    return out
 
 
 def _leave_out(bins: tuple[Bin, ...], image: WorkingImage, cell: float | None) -> tuple[Bin, ...]:
@@ -253,7 +339,7 @@ def _leave_out(bins: tuple[Bin, ...], image: WorkingImage, cell: float | None) -
             reason = "within three noise levels of white, where noise is cut off"
         elif one is not None and b.sigma < one:
             reason = "noise under one step of the stored values"
-        out.append(Bin(b.brightness, b.sigma, b.blocks, reason))
+        out.append(replace(b, left_out=reason))
     return tuple(out)
 
 
@@ -294,8 +380,46 @@ def trend(curve: NoiseCurve) -> Trend:
     return Trend(verdict, chi2, dof, limit, slope, scatter)
 
 
+_Z75 = NormalDist().inv_cdf(0.75)
+_ERF = np.frompyfunc(math.erf, 1, 1)
+
+
+def median_ratio(variance: np.ndarray) -> np.ndarray:
+    """How the median rule reads a bin of blocks with these variances, against their mean.
+
+    `variance` holds one row per bin and one column per block. The median m of |HH| of the mixture
+    solves mean(erf(m / sqrt(2 f))) = 1/2 over the f in a row, by Newton steps from the root of
+    the mean variance (the function is concave and rising for m > 0, so the steps settle). The
+    result is (m / z)^2 divided by mean(f), z being the point with 3/4 of the normal below it:
+    1 for equal variances, lower for a mixture.
+    """
+    f = np.maximum(variance, _FLOOR)
+    mean_f = f.mean(axis=1)
+    ratio = np.ones(len(f))
+    # Where the variances of a row differ by under 1 / 1000 of their mean the ratio is within
+    # 1e-7 of 1 (it is 1 - O(spread^2)), so only the rows that spread more are worked out.
+    wide = (f.max(axis=1) - f.min(axis=1)) > SPREAD_FLOOR * mean_f
+    if not wide.any():
+        return ratio
+    f, mean_f = f[wide], mean_f[wide]
+    sigma = np.sqrt(f)
+    m = _Z75 * np.sqrt(mean_f)
+    for _ in range(MEDIAN_STEPS):
+        u = m[:, None] / (sigma * math.sqrt(2))
+        value = np.asarray(_ERF(u), dtype=np.float64).mean(axis=1) - 0.5
+        slope = (math.sqrt(2 / math.pi) / sigma * np.exp(-(u**2))).mean(axis=1)
+        m = m - value / slope
+    ratio[wide] = (m / _Z75) ** 2 / mean_f
+    return ratio
+
+
 def fit_line(
-    x: np.ndarray, v: np.ndarray, n: np.ndarray, measured_weights: bool = False
+    x: np.ndarray,
+    v: np.ndarray,
+    n: np.ndarray,
+    measured_weights: bool = False,
+    profile: np.ndarray | None = None,
+    log_slope: np.ndarray | None = None,
 ) -> LineFit | None:
     """The weighted straight line v = slope x + intercept through bins of variance `v`.
 
@@ -304,12 +428,32 @@ def fit_line(
     of themselves (at most 200 times). `measured_weights` keeps f at the measured variance:
     that pulls the line down and is here only so that its bias can be shown. A fitted variance
     of 0 or below in any bin ends the repeat with `settled` False. None when fewer than 2 bins.
+
+    `profile` holds the brightnesses of the blocks of each bin, one row per bin. With it the
+    fitted line is compared with what the median rule would read in each bin (`median_ratio`),
+    and the bin's variance enters as v / r. `correction` is then the largest 1 / r - 1.
+
+    `log_slope` holds, for each bin, the mean of d/dx log p(x) over its blocks. The blocks are
+    sorted by their measured brightness, which carries read noise of variance b / 4 on top of the
+    brightness the variance follows, so the brightness of the bin's blocks before that noise is
+    x + (b / 4) log_slope (Tweedie's formula), not x. It matters only at a sharp edge of the
+    brightnesses, where the dimmest bin holds blocks that read dimmer than they are. The b in it
+    is that of a first fit without the shift: letting the shift follow b round by round makes a
+    picture whose brightness lies within the read noise of one value a fit with no fixed point,
+    and a shift wrong by 1% of itself changes nothing that matters.
     """
     if len(x) < 2:
         return None
+    if log_slope is not None and not measured_weights:
+        first = fit_line(x, v, n, profile=profile)
+        if first is None:
+            return None
+        x = x + max(first.intercept, 0.0) / 4 * log_slope
     xs, vs = float(np.max(np.abs(x))) or 1.0, float(np.max(np.abs(v))) or 1.0
     xn, vn = x / xs, v / vs
     design = np.column_stack([xn, np.ones_like(xn)])
+    wide = None if profile is None or measured_weights else profile / xs
+    ratio = np.ones_like(vn)
     variance = vn.copy()
     params = np.zeros(2)
     settled, rounds = False, 0
@@ -318,7 +462,7 @@ def fit_line(
         weight = n / (2 * SCATTER * np.maximum(variance, _FLOOR)) ** 2
         normal = design.T @ (design * weight[:, None])
         try:
-            params_new = np.linalg.solve(normal, design.T @ (weight * vn))
+            params_new = np.linalg.solve(normal, design.T @ (weight * vn / ratio))
         except np.linalg.LinAlgError:
             return None
         converged = np.allclose(params_new, params, rtol=1e-12, atol=1e-15)
@@ -330,6 +474,8 @@ def fit_line(
         if np.any(variance <= 0):
             settled = False
             break
+        if wide is not None:
+            ratio = median_ratio(params[0] * wide + params[1])
         if converged:
             settled = True
             break
@@ -338,7 +484,7 @@ def fit_line(
     sd = 2 * SCATTER * np.maximum(use, _FLOOR) / np.sqrt(n)
     weight = 1 / sd**2
     covariance = np.linalg.inv(design.T @ (design * weight[:, None]))
-    chi2 = float(np.sum(((vn - fitted) / sd) ** 2))
+    chi2 = float(np.sum(((vn / ratio - fitted) / sd) ** 2))
     slope, intercept = float(params[0] * vs / xs), float(params[1] * vs)
     return LineFit(
         slope,
@@ -350,6 +496,7 @@ def fit_line(
         len(x) - 2,
         rounds,
         settled,
+        float(np.max(1 / ratio - 1)),
     )
 
 
@@ -416,7 +563,9 @@ def brightness_readings(curve: NoiseCurve | None, image: WorkingImage) -> tuple[
     x = np.array([b.brightness for b in used])
     s = np.array([b.sigma for b in used])
     n = np.array([b.blocks for b in used], dtype=np.float64)
-    fit = fit_line(x, s**2, n)
+    profiles = np.array([b.profile for b in used]) if all(b.profile for b in used) else None
+    slopes = np.array([b.log_density_slope for b in used])
+    fit = fit_line(x, s**2, n, profile=profiles, log_slope=slopes)
     if fit is None:
         return none("the line could not be fitted", (linear, enough))
     spread = x.max() - x.min()
@@ -470,6 +619,7 @@ def brightness_readings(curve: NoiseCurve | None, image: WorkingImage) -> tuple[
         "brightness_lowest": float(x.min()),
         "brightness_highest": float(x.max()),
         "rounds": fit.iterations,
+        "largest_within_bin_correction": fit.correction,
     }
     gain_details = dict(common)
     gain_details["meaning"] = (

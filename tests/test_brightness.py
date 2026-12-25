@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from noise_analyzer import brightness as brightness_module
 from noise_analyzer import curveimage, from_array
 from noise_analyzer.brightness import (
     LUMA_SQUARES,
@@ -26,10 +27,12 @@ from noise_analyzer.brightness import (
     Bin,
     NoiseCurve,
     _edges,
+    _log_density_slopes,
     assign_bins,
     brightness_readings,
     chi_square_limit,
     fit_line,
+    median_ratio,
     noise_curve_block,
     read_curve,
     trend,
@@ -196,22 +199,24 @@ def test_the_fit_is_the_fixed_point_of_its_own_weights():
 
 
 def test_gain_zero_gives_a_level_curve_and_a_slope_of_zero_within_its_scatter():
-    levels, within, slopes, chis = 0, 0, [], []
+    levels, within, slopes, chis, dofs = 0, 0, [], [], []
     for seed in range(100):
         rng = np.random.default_rng(300 + seed)
         im = picture(ramp((512, 512), 20, 220) + rng.normal(0, 4.0, (512, 512)))
         curve = curve_of(im)
         gain, read = brightness_readings(curve, im)
         t = trend(curve)
-        assert t.dof == len(curve.used) - 1 == 15
+        assert t.dof == len(curve.used) - 1 >= MAX_BINS - 3
         chis.append(t.chi_square)
+        dofs.append(t.dof)
         levels += t.verdict == "level"
         within += abs(gain.value) <= 2 * gain.spread
         slopes.append(gain.value)
         assert read.value == pytest.approx(4.0, abs=4 * read.spread)
     # One chance in a hundred of a false alarm, and two scatters hold 95%.
     assert levels >= 96 and within >= 90
-    assert np.mean(chis) == pytest.approx(15, abs=1.0)  # a chi square on 15 degrees has mean 15
+    # A chi square on 63 degrees has mean 63 and standard deviation 11.2, so 100 draws give 1.1.
+    assert np.mean(chis) == pytest.approx(np.mean(dofs), abs=3 * math.sqrt(2 * np.mean(dofs)) / 10)
     assert abs(np.mean(slopes)) < 3 * np.std(slopes) / 10
 
 
@@ -485,15 +490,17 @@ def test_bins_have_equal_counts_where_they_can_and_ties_stay_together():
     im = planted_ramp(17)
     curve = curve_of(im)
     sizes = [b.blocks for b in curve.bins]
-    assert len(sizes) == MAX_BINS and max(sizes) - min(sizes) <= 2
+    assert len(sizes) == min(MAX_BINS, curve.blocks // MIN_BIN_BLOCKS)
+    assert max(sizes) - min(sizes) <= 2
     assert sum(sizes) == curve.blocks and curve.smallest == min(sizes)
     assert all(
         a.brightness < b.brightness for a, b in zip(curve.bins, curve.bins[1:], strict=False)
     )
-    # On a ramp from 20 to 220 an equal count is an equal width, 12.5 levels: the mean of a bin
-    # is its middle; the two end bins also take the tails of the noise of the mean.
-    for k, b in enumerate(curve.bins[1:-1], start=1):
-        assert b.brightness == pytest.approx(20 + 12.5 * (k + 0.5), abs=0.8)
+    # On a ramp from 20 to 220 an equal count is an equal width: the mean of a bin is its middle;
+    # the two end bins also take the tails of the noise of the mean.
+    width = 200 / len(curve.bins)
+    for k, b in enumerate(curve.bins[2:-2], start=2):
+        assert b.brightness == pytest.approx(20 + width * (k + 0.5), abs=0.8)
     # Equal brightness is never cut between two bins.
     means = np.r_[np.full(3000, 1.0), np.full(500, 2.0), np.full(3000, 3.0), np.full(1500, 4.0)]
     edges = _edges(means, 8)
@@ -547,9 +554,11 @@ def test_the_table_lists_both_readings_as_judge_with_a_version_and_blind_spots()
         ("read_noise", READ_NOISE_BLIND_SPOTS),
     ):
         r = next(r for r in results if r.name == name)
-        assert r.use == "judge" and r.version == 1 and r.use_reason
+        assert r.use == "judge" and r.version == 2 and r.use_reason
         assert r.blind_spots == spots and len(spots) >= 5
     assert any("denoiser" in s for s in NOISE_GAIN_BLIND_SPOTS)
+    assert any("wide" in s and "normal" in s for s in NOISE_GAIN_BLIND_SPOTS)
+    assert any("density of the brightnesses" in s for s in NOISE_GAIN_BLIND_SPOTS)
     assert any("extrapolation" in s for s in READ_NOISE_BLIND_SPOTS)
 
 
@@ -613,7 +622,7 @@ def test_the_picture_has_dots_bars_the_line_and_labels_in_levels(monkeypatch):
     cols = np.flatnonzero(black.sum(0) > 300)
     top, bottom, left, right = rows.min(), rows.max(), cols.min(), cols.max()
     xmax, ymax = curveimage.axis_tops(curve, 1.0)
-    for b in curve.bins:
+    for b in curve.used:
         x = left + (right - left) * b.brightness / xmax
         y = bottom - (bottom - top) * b.sigma / ymax
         assert tuple(canvas[round(y), round(x)]) == (84, 39, 143)
@@ -621,15 +630,17 @@ def test_the_picture_has_dots_bars_the_line_and_labels_in_levels(monkeypatch):
     b = curve.bins[0]
     x = round(left + (right - left) * b.brightness / xmax)
     above = bottom - (bottom - top) * b.sigma * (1 + b.scatter) / ymax
-    assert tuple(canvas[round(above) - 4, x]) == (255, 255, 255)
+    assert tuple(canvas[round(above) - 4, x]) in ((255, 255, 255), curveimage.GRID)
     assert tuple(canvas[round(above) + 1, x]) == (84, 39, 143)
     orange = np.abs(canvas - np.array([230, 97, 1])).sum(2) == 0
     assert orange.sum() > 300
     # The line is the root of a x + b: it passes through the dots of this plain ramp.
-    for b in curve.bins[3:12:4]:
+    for b in curve.bins[3:60:8]:
         x = round(left + (right - left) * b.brightness / xmax)
         y = round(bottom - (bottom - top) * b.sigma / ymax)
-        assert orange[y - 8 : y + 9, x + 7 : x + 10].any()  # just past the dot
+        assert orange[
+            y - 16 : y + 17, x - 12 : x + 13
+        ].any()  # the dots are 10 px apart, the line shows between
 
 
 def test_on_a_scale_of_65535_the_dots_are_still_drawn_in_levels_of_255(monkeypatch):
@@ -646,7 +657,7 @@ def test_on_a_scale_of_65535_the_dots_are_still_drawn_in_levels_of_255(monkeypat
     scale = 255 / 65535
     xmax, ymax = curveimage.axis_tops(curve, scale)
     assert 220 < xmax < 260 and 8 < ymax < 20  # levels, not file units
-    for b in curve.bins:
+    for b in curve.used:
         x = left + (right - left) * b.brightness * scale / xmax
         y = bottom - (bottom - top) * b.sigma * scale / ymax
         assert tuple(canvas[round(y), round(x)]) == (84, 39, 143)
@@ -706,10 +717,12 @@ def test_the_command_prints_the_line_writes_the_block_and_the_curve(tmp_path, ca
         == 0
     )
     text = capsys.readouterr().out
-    assert "noise against brightness: 16 bins" in text and "the noise rises with brightness" in text
+    bins = json.loads(out.read_text())["noise_vs_brightness"]["bins"]
+    assert f"noise against brightness: {len(bins)} bins" in text
+    assert "the noise rises with brightness" in text
     assert "noise_gain:" in text and "read_noise:" in text and "noise curve written to" in text
     report = json.loads(out.read_text())
-    assert len(report["noise_vs_brightness"]["bins"]) == 16
+    assert len(report["noise_vs_brightness"]["bins"]) == len(bins) >= 60
     names = [r["name"] for r in report["results"]]
     assert names[-2:] == ["noise_gain", "read_noise"]
     gain = report["results"][-2]
@@ -817,6 +830,143 @@ def test_the_curve_adds_at_most_half_a_second_on_a_4k_picture():
     start = time.perf_counter()
     curve = read_curve(im, local)
     brightness_readings(curve, im)
-    assert time.perf_counter() - start < 0.75  # about 0.2 s here; 0.5 s is the aim
-    assert len(curve.bins) == 16 and curve.blocks > 2_000_000
+    assert time.perf_counter() - start < 0.75  # about 0.3 s here; 0.5 s is the aim
+    assert len(curve.bins) == MAX_BINS == 64 and curve.blocks > 2_000_000
     assert sys.version_info >= (3, 14)
+
+
+def _mixture_median_by_bisection(variances):
+    """The median of |h| for h normal with the variance of a random member, by halving."""
+    low, high = 0.0, 10 * math.sqrt(max(variances))
+    for _ in range(200):
+        mid = (low + high) / 2
+        share = np.mean([math.erf(mid / math.sqrt(2 * f)) for f in variances])
+        low, high = (mid, high) if share < 0.5 else (low, mid)
+    return (low + high) / 2
+
+
+def test_the_median_of_a_mixture_of_variances_reads_lower_than_the_mean_variance():
+    z = 0.6744897501960817
+    rows = np.array([[4.0, 4.0, 4.0], [1.0, 4.0, 9.0], [1.0, 1.0, 16.0], [25.0, 100.0, 400.0]])
+    got = median_ratio(rows)
+    assert got[0] == pytest.approx(1.0, abs=1e-12)
+    for row, ratio in zip(rows[1:], got[1:], strict=True):
+        by_halving = (_mixture_median_by_bisection(row) / z) ** 2 / row.mean()
+        assert ratio == pytest.approx(by_halving, rel=1e-10)
+        assert ratio < 1.0
+    # A sample agrees: 4 million |h| from variances 1, 4 and 9 have this median to 3 scatters.
+    rng = np.random.default_rng(3)
+    n = 4_000_000
+    h = np.abs(rng.standard_normal(n) * np.sqrt(rng.choice([1.0, 4.0, 9.0], n)))
+    m = float(np.median(h))
+    sd = (
+        1
+        / (
+            2
+            * float(
+                np.mean(
+                    [math.exp(-m * m / (2 * f)) / math.sqrt(2 * math.pi * f) for f in (1, 4, 9)]
+                )
+            )
+        )
+        / math.sqrt(n)
+    )
+    expected = _mixture_median_by_bisection([1.0, 4.0, 9.0])
+    assert m == pytest.approx(expected, abs=3 * sd * 1.0)
+    # Rows that spread by under a thousandth of their mean are taken as equal.
+    assert median_ratio(np.array([[4.0, 4.0 * (1 + 5e-4)]]))[0] == 1.0
+
+
+def test_a_line_through_bins_that_read_low_for_their_width_comes_back_with_the_profile():
+    a, b = 2.0, 36.0
+    x = np.linspace(150.0, 850.0, 8)
+    profile = np.array([np.linspace(c - 45, c + 45, 64) for c in x])
+    r = median_ratio(a * profile + b)
+    v = r * (a * x + b)
+    n = np.full(8, 4096.0)
+    assert r.min() < 0.995
+    exact = fit_line(x, v, n, profile=profile)
+    assert exact is not None
+    assert exact.slope == pytest.approx(a, rel=1e-9) and exact.intercept == pytest.approx(
+        b, rel=1e-8
+    )
+    assert exact.correction == pytest.approx(1 / r.min() - 1, rel=1e-6)
+    plain = fit_line(x, v, n)
+    assert plain is not None and abs(plain.intercept - b) > 0.5  # the reading alone is off
+
+
+def test_the_bins_of_a_wide_scene_give_the_gain_and_the_read_noise_at_8_bins_and_at_64(monkeypatch):
+    # Brightness 100 to 900 of 4095 as sin times cos, gain 2, read noise 6, so b = 36. At 8 bins
+    # the widest bins read low and the uncorrected line gave 2.034 and 16.6 over 60 draws.
+    yy, xx = np.mgrid[:512, :1024]
+    s = np.sin(xx / 1024 * 3.0) * np.cos(yy / 512 * 2.5)
+    x = 100 + 800 * (s - s.min()) / (s.max() - s.min())
+    for bins in (8, 64):
+        monkeypatch.setattr(brightness_module, "MAX_BINS", bins)
+        gains, intercepts, stated, widest = [], [], [], []
+        for seed in range(32):
+            rng = np.random.default_rng(900 + seed)
+            im = picture(poisson(x, 2.0, 6.0, rng), white=4095.0)
+            curve = curve_of(im)
+            assert len(curve.used) == bins
+            gain, read = brightness_readings(curve, im)
+            assert gain.checks_passed
+            gains.append(gain.value)
+            intercepts.append(gain.details["intercept"])
+            stated.append(gain.spread)
+            widest.append(gain.details["largest_within_bin_correction"])
+        gains, intercepts = np.array(gains), np.array(intercepts)
+        for values, truth in ((gains, 2.0), (intercepts, 36.0)):
+            se = values.std(ddof=1) / math.sqrt(len(values))
+            assert abs(values.mean() - truth) < 3 * se
+        # The real spread of the gain over the draws is the stated one, within a third.
+        assert 0.67 < np.mean(stated) / gains.std(ddof=1) < 1.5
+        # The correction is bigger where the bins are wider.
+        assert (max(widest) > 0.02) if bins == 8 else (0.001 < max(widest) < 0.01)
+    # The standard errors are small enough that the uncorrected 2.034 and 16.6 are outside.
+    assert (
+        3 * gains.std(ddof=1) / math.sqrt(32) < 0.02
+        and 3 * intercepts.std(ddof=1) / math.sqrt(32) < 12
+    )
+
+
+def test_the_sort_by_measured_brightness_leaves_the_edge_bins_high_and_the_shift_takes_it_out():
+    # True brightness uniform from 20 to 220 with a hard edge, measured with read noise of
+    # variance 4 on the mean of a block (tau^2 = b / 4 with b = 16).
+    rng = np.random.default_rng(41)
+    n, tau2 = 262_144, 4.0
+    true = rng.uniform(20, 220, n)
+    measured = true + rng.normal(0, math.sqrt(tau2), n)
+    label = assign_bins(measured, 64)
+    bins = [
+        Bin(float(measured[label == k].mean()), 1.0, int((label == k).sum())) for k in range(64)
+    ]
+    medians = [float(np.median(measured[label == k])) for k in range(64)]
+    slopes = _log_density_slopes(bins, medians)
+    for k in (0, 1, 2, 31, 61, 62, 63):
+        mine = label == k
+        mean_true = true[mine].mean()
+        se = true[mine].std(ddof=1) / math.sqrt(mine.sum())
+        shifted = measured[mine].mean() + tau2 * slopes[k]
+        assert abs(shifted - mean_true) < 4 * se + 0.05
+    # At the dim edge the bin's blocks are brighter than its measured mean, by many scatters.
+    first = label == 0
+    assert true[first].mean() - measured[first].mean() > 20 * true[first].std(ddof=1) / math.sqrt(
+        first.sum()
+    )
+    # Ties give no density at an edge and no shift.
+    tied = _log_density_slopes([Bin(1.0, 1.0, 100), Bin(1.0, 1.0, 100)], [1.0, 1.0])
+    assert tied == [0.0, 0.0]
+
+
+def test_the_fit_places_the_bins_at_the_brightness_before_the_read_noise():
+    a, b = 0.5, 9.0
+    x = np.linspace(20.0, 220.0, 12)
+    slope = np.array([0.3, 0.05, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.01, -0.3])
+    v = a * (x + b / 4 * slope) + b
+    n = np.full(12, 4096.0)
+    got = fit_line(x, v, n, log_slope=slope)
+    assert got is not None
+    assert got.slope == pytest.approx(a, rel=2e-3) and got.intercept == pytest.approx(b, rel=2e-3)
+    plain = fit_line(x, v, n)
+    assert plain is not None and abs(plain.intercept - b) > 3 * abs(got.intercept - b)
