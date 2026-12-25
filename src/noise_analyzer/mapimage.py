@@ -3,9 +3,12 @@
 Four panels of the test picture's size stand side by side, each under a title and the range of
 its scale. The colours are a blue to orange diverging scale (which people with the usual kinds
 of colour blindness can tell apart) around 0 for the brightness part d and around 1 for the
-slope over the gain t / g, and one hue, purple, for the unrelated part u. A tile whose slope
-could not be read is hatched; a tile with no value, and the margin the comparison does not
-cover, is plain grey.
+finest band's slope over the gain t1 / g ("fine detail kept", where an upscaler or a denoiser
+loses detail first), and one hue, purple, for the unrelated part u. A scale ends at the 98th
+percentile of the readable tiles; tiles beyond it take the end colour, and the largest value is
+written beside the range. A tile whose slope could not be read is hatched; a tile with no
+value, and the margin the comparison does not cover, is plain grey. A picture wider than 1600
+pixels is drawn smaller, with each tile one flat colour and sharp edges.
 """
 
 import numpy as np
@@ -25,6 +28,10 @@ HATCH_GROUND = np.array([232, 232, 232], dtype=np.uint8)
 HATCH_LINE = np.array([110, 110, 110], dtype=np.uint8)
 # A diagonal line every this many pixels, this thick.
 HATCH_PERIOD, HATCH_WIDTH = 8, 2
+# A panel's scale ends at this percentile of the readable tiles, not at the largest value.
+SCALE_PERCENTILE = 98
+# No panel is wider than this many pixels; a wider picture is drawn smaller.
+MAX_PANEL_WIDTH = 1600
 # Least half-widths of the scales, so that a map with almost nothing in it does not look loud.
 MIN_BRIGHTNESS_LEVELS, MIN_SLOPE, MIN_UNRELATED_LEVELS = 0.5, 0.1, 0.5
 
@@ -48,25 +55,28 @@ def _expand(grid_colours: np.ndarray, rows: np.ndarray, columns: np.ndarray) -> 
 
 def _panel(
     shape: tuple[int, int],
-    found: DifferenceMap,
+    edges: tuple[np.ndarray, np.ndarray],
     colours: np.ndarray,
     hatched: np.ndarray,
     empty: np.ndarray,
 ) -> np.ndarray:
-    """A panel of `shape`: tile colours in the area the map covers, grey around it."""
-    s = found.split
+    """A panel of `shape`: tile colours between the tile `edges` (in the panel's pixels), grey
+    around them.
+
+    The edges are the tiles' own edges scaled to the panel and rounded, so a tile stays one
+    flat colour with a sharp edge however far the picture is scaled down.
+    """
+    rows, columns = edges
     panel = np.broadcast_to(NO_VALUE, (*shape, 3)).copy()
     grid = np.rint(colours).astype(np.uint8)
     grid[empty] = NO_VALUE
-    area = _expand(grid, s.rows, s.columns)
-    hatch = _expand(hatched & ~empty, s.rows, s.columns)
+    area = _expand(grid, rows, columns)
+    hatch = _expand(hatched & ~empty, rows, columns)
     yy, xx = np.mgrid[: area.shape[0], : area.shape[1]]
-    line = (yy + xx + found.row0 + found.column0) % HATCH_PERIOD < HATCH_WIDTH
+    line = (yy + xx + rows[0] + columns[0]) % HATCH_PERIOD < HATCH_WIDTH
     area[hatch & ~line] = HATCH_GROUND
     area[hatch & line] = HATCH_LINE
-    panel[
-        found.row0 : found.row0 + area.shape[0], found.column0 : found.column0 + area.shape[1]
-    ] = area
+    panel[rows[0] : rows[0] + area.shape[0], columns[0] : columns[0] + area.shape[1]] = area
     return panel
 
 
@@ -78,39 +88,58 @@ def _number(value: float, factor: float | None, digits: int = 3) -> str:
     return f"{value * (factor or 1):.{digits}g}"
 
 
+def _top(values: np.ndarray, floor: float) -> tuple[float, float]:
+    """The 98th percentile of |values| over the finite ones (at least `floor`), and the largest.
+
+    The scale of a panel ends at the percentile, so a few tiles with a huge value do not turn
+    the rest pale; the tiles beyond it take the end colour.
+    """
+    seen = np.abs(values[np.isfinite(values)])
+    if seen.size == 0:
+        return floor, 0.0
+    return max(float(np.percentile(seen, SCALE_PERCENTILE)), floor), float(seen.max())
+
+
 def render_map(
     test_grey: np.ndarray, found: DifferenceMap, factor: float | None, name: str = ""
 ) -> Image.Image:
     """The picture: `test_grey` (uint8, H x W) and the three grids, each H x W, in a row.
 
     `factor` turns the grids' units (fractions of full scale) into 8-bit levels, 255, or is
-    None when levels mean nothing, which leaves them as fractions of full scale.
+    None when levels mean nothing, which leaves them as fractions of full scale. A picture wider
+    than MAX_PANEL_WIDTH is drawn smaller, tile by tile.
     """
     s = found.split
     height, width = test_grey.shape
     level = factor is not None
     unit = "levels" if level else "of full scale"
     scale = factor or 1.0
+    shrink = min(1.0, MAX_PANEL_WIDTH / width)
+    out_h, out_w = max(round(height * shrink), 1), max(round(width * shrink), 1)
+    edges = (
+        np.clip(np.rint((found.row0 + s.rows) * shrink), 0, out_h).astype(np.int64),
+        np.clip(np.rint((found.column0 + s.columns) * shrink), 0, out_w).astype(np.int64),
+    )
 
     d = s.brightness
-    half_d = max(float(np.nanmax(np.abs(d))) if np.isfinite(d).any() else 0.0, 0.0)
-    half_d = max(half_d, MIN_BRIGHTNESS_LEVELS / 255 if level else 1e-3)
-    ratio = s.slope_over_gain()
-    half_t = max(float(np.nanmax(np.abs(ratio - 1))) if np.isfinite(ratio).any() else 0.0, 0.0)
-    half_t = max(half_t, MIN_SLOPE)
+    half_d, largest_d = _top(d, MIN_BRIGHTNESS_LEVELS / 255 if level else 1e-3)
+    ratio = s.bands_over_gain()[0]
+    half_t, largest_t = _top(ratio - 1, MIN_SLOPE)
     u = s.unrelated
-    top_u = max(float(np.nanmax(u)) if np.isfinite(u).any() else 0.0, 0.0)
-    top_u = max(top_u, MIN_UNRELATED_LEVELS / 255 if level else 1e-3)
+    top_u, largest_u = _top(u, MIN_UNRELATED_LEVELS / 255 if level else 1e-3)
+    note = f"{SCALE_PERCENTILE}th percentile of the tiles; "
 
     empty = s.pixels == 0
     never = np.zeros_like(empty)
+    shape = (out_h, out_w)
     panels = [
         (
             f"brightness d, {unit}" if level else "brightness d",
             f"{_number(-half_d, scale)} to {_number(half_d, scale)} {unit}, white is 0",
+            note + f"largest {_number(largest_d, scale)}",
             _panel(
-                (height, width),
-                found,
+                shape,
+                edges,
                 _diverging(np.nan_to_num(d) / half_d),
                 never,
                 empty | ~np.isfinite(d),
@@ -118,11 +147,12 @@ def render_map(
             lambda p: _diverging(p),
         ),
         (
-            "detail kept, slope over gain t / g",
+            "fine detail kept, slope over gain t1 / g",
             f"{1 - half_t:.3g} to {1 + half_t:.3g}, white is 1; hatched: could not be read",
+            note + f"largest distance from 1 {largest_t:.3g}",
             _panel(
-                (height, width),
-                found,
+                shape,
+                edges,
                 _diverging(np.nan_to_num(ratio - 1) / half_t),
                 ~np.isfinite(ratio),
                 empty,
@@ -132,9 +162,10 @@ def render_map(
         (
             f"unrelated part u, {unit}" if level else "unrelated part u",
             f"0 to {_number(top_u, scale)} {unit}",
+            note + f"largest {_number(largest_u, scale)}",
             _panel(
-                (height, width),
-                found,
+                shape,
+                edges,
                 _sequential(np.nan_to_num(u) / top_u),
                 never,
                 empty | ~np.isfinite(u),
@@ -142,24 +173,32 @@ def render_map(
             lambda p: _sequential((p + 1) / 2),
         ),
     ]
-    size = int(min(max(width / 38, 13), 36))
+    size = int(min(max(out_w / 38, 13), 36))
     font = _font(size)
     gap = max(size // 2, 6)
-    header = int(size * 3.6)
     bar = max(size // 2, 6)
-    total_w = 4 * width + 3 * gap
-    canvas = Image.new("RGB", (total_w, header + height), (255, 255, 255))
+    lines = int(size * 3.6) + 2
+    header = lines + bar + 4
+    total_w = 4 * out_w + 3 * gap
+    canvas = Image.new("RGB", (total_w, header + out_h), (255, 255, 255))
     draw = ImageDraw.Draw(canvas)
-    grey = np.repeat(test_grey[:, :, None], 3, axis=2)
-    canvas.paste(Image.fromarray(grey, "RGB"), (0, header))
+    grey = Image.fromarray(np.repeat(test_grey[:, :, None], 3, axis=2), "RGB")
+    if (out_w, out_h) != (width, height):
+        grey = grey.resize((out_w, out_h), Image.Resampling.BOX)
+    canvas.paste(grey, (0, header))
+    step = int(size * 1.2)
     draw.text((2, 2), f"test picture{(' ' + name) if name else ''}", fill=(0, 0, 0), font=font)
-    draw.text((2, 2 + int(size * 1.2)), "grey, as stored", fill=(60, 60, 60), font=font)
-    for k, (title, scale_text, panel, ramp) in enumerate(panels, start=1):
-        left = k * (width + gap)
+    draw.text((2, 2 + step), "grey, as stored", fill=(60, 60, 60), font=font)
+    if shrink < 1:
+        shown = f"shown at {shrink:.0%} of its width"
+        draw.text((2, 2 + 2 * step), shown, fill=(60, 60, 60), font=font)
+    for k, (title, scale_text, percentile_text, panel, ramp) in enumerate(panels, start=1):
+        left = k * (out_w + gap)
         canvas.paste(Image.fromarray(panel, "RGB"), (left, header))
         draw.text((left + 2, 2), title, fill=(0, 0, 0), font=font)
-        draw.text((left + 2, 2 + int(size * 1.2)), scale_text, fill=(60, 60, 60), font=font)
-        strip = np.rint(ramp(np.linspace(-1, 1, max(width, 2)))).astype(np.uint8)
+        draw.text((left + 2, 2 + step), scale_text, fill=(60, 60, 60), font=font)
+        draw.text((left + 2, 2 + 2 * step), percentile_text, fill=(60, 60, 60), font=font)
+        strip = np.rint(ramp(np.linspace(-1, 1, max(out_w, 2)))).astype(np.uint8)
         strip = np.repeat(strip[None, :, :], bar, axis=0)
         canvas.paste(Image.fromarray(strip, "RGB"), (left, header - bar - 2))
     return canvas

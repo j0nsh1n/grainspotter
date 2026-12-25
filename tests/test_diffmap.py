@@ -2,8 +2,11 @@
 
 Every expected value comes from the algebra of the split, written in diffmap.py, and from
 what each planted change must do to it: a patch of brightness adds its height to d and nothing
-to t or u; contrast halved about the mean halves t; noise of sd s leaves s^2 in u^2, and gives
-d a scatter s / sqrt(n) and t a scatter s / sqrt(Sxx).
+to t or u; contrast halved about the mean halves t; noise of sd s leaves s^2 in u^2, gives d a
+scatter s / sqrt(n) and t a scatter s / sqrt(Sxx), and gives the detail part rank s^2 (the three
+bands of the reference are three directions in a tile). A picture made from the reference's own
+bands with a known slope for one band must read that slope, and a plain blur, which is a loss
+of detail and nothing else, must leave almost nothing as unrelated.
 """
 
 import json
@@ -12,7 +15,7 @@ import re
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 from test_compare import failed, noisy, scene
 
 from noise_analyzer import diffmap, from_array
@@ -23,6 +26,7 @@ from noise_analyzer.diffmap import (
     TILE,
     kernel_error,
     kernel_reach_clear,
+    reference_bands,
     resample,
     split_tiles,
     tile_edges,
@@ -50,6 +54,20 @@ def band_limited(shape, shift=(0.0, 0.0), seed=1, n=60, fmax=0.3):
     rows = np.arange(shape[0])[:, None, None] - shift[1]
     cols = np.arange(shape[1])[None, :, None] - shift[0]
     return 0.5 + 0.12 * (amp * np.cos(2 * np.pi * (fx * cols + fy * rows) + phase)).sum(axis=2)
+
+
+def one_over_f(shape, seed, sd=30 * LEVEL):
+    """A scene with a 1/f spectrum, of standard deviation `sd` around 0.5."""
+    f = np.hypot(np.fft.fftfreq(shape[0])[:, None], np.fft.fftfreq(shape[1])[None])
+    f[0, 0] = 1
+    noise = np.random.default_rng(seed).standard_normal(shape)
+    a = np.fft.ifft2(np.fft.fft2(noise) / f).real
+    return 0.5 + sd * (a - a.mean()) / a.std()
+
+
+def gaussian_blur(a, sigma):
+    f = np.hypot(np.fft.fftfreq(a.shape[0])[:, None], np.fft.fftfreq(a.shape[1])[None])
+    return np.fft.ifft2(np.fft.fft2(a) * np.exp(-2 * (np.pi * sigma * f) ** 2)).real
 
 
 def tile(split, i, j):
@@ -195,8 +213,9 @@ def test_pooled_d_and_t_scatter_as_sigma_over_root_n_and_sigma_over_root_sxx():
     err = 3 / math.sqrt(2 * 1600)
     assert abs(np.std(zd) - 1) < err and abs(np.std(zt) - 1) < err
     assert abs(np.mean(zd)) < 3 / math.sqrt(1600) and abs(np.mean(zt)) < 3 / math.sqrt(1600)
-    # Noise alone gives the detail part about sigma^2 in every tile (chi-square, 1 degree).
-    assert abs(np.mean(detail) - 1) < 3 * math.sqrt(2 / 1600)
+    # Noise alone gives the detail part rank sigma^2 in every tile: chi-square with the 3
+    # degrees of freedom of the three bands, whose mean is 3 and whose variance is 6.
+    assert abs(np.mean(detail) - 3) < 3 * math.sqrt(6 / 1600)
 
 
 # ---------- the stated scatter of the readings ----------
@@ -369,12 +388,14 @@ def test_noise_alone_gives_brightness_and_detail_parts_of_sigma_over_the_tile_ro
     x = scene((256, 256), seed=5)
     y = noisy(x, 6, 2)
     _, r = compared(y, x)
-    # Per tile n d^2 and (t - g)^2 Sxx are sigma^2 on average: part^2 = sigma^2 tiles / pixels.
+    # Per tile n d^2 is sigma^2 on average and the detail part is rank sigma^2, with rank 3:
+    # part^2 = (rank) sigma^2 tiles / pixels.
     tiles = r["difference_brightness"].details["tiles"]
     pixels = r["difference_brightness"].details["pixels"]
     expected = 6 * LEVEL * math.sqrt(tiles / pixels)
-    for name in ("difference_brightness", "difference_detail"):
-        assert r[name].value == pytest.approx(expected, rel=0.35)
+    assert r["difference_brightness"].value == pytest.approx(expected, rel=0.35)
+    assert r["difference_detail"].details["tiles_fitted_with_3_directions"] == tiles
+    assert r["difference_detail"].value == pytest.approx(math.sqrt(3) * expected, rel=0.35)
 
 
 @pytest.mark.parametrize("shift", [(3.5, -2.25), (0.3, 0.0), (-1.7, 5.4)])
@@ -600,7 +621,7 @@ def test_no_reading_or_check_of_the_map_calls_itself_reliable_or_correct():
         )
         assert "reliable" not in words.lower() and "correct" not in words.lower(), name
     spots = " ".join(r["difference_unrelated"].blind_spots)
-    for phrase in ("not a scaled copy", "moved", "sigma^2"):
+    for phrase in ("three bands", "moved", "rank sigma^2"):
         assert phrase in spots, phrase
 
 
@@ -779,13 +800,45 @@ def test_a_shift_that_cannot_be_measured_fails_the_shift_check():
     assert "shift_measured" not in failed(ok["difference_unrelated"])
 
 
-def test_the_left_out_share_fails_when_the_step_and_the_kernel_take_too_much():
-    # 232 of 256 columns are kept (9.4% left out) against 2 + 24 rows and 4 + 24 columns of 96.
-    for size, shift, passes in ((256, (0.3, 0.0), True), (96, (3.5, -2.25), False)):
-        x = band_limited((size, size))
-        y = band_limited((size, size), shift=shift)
-        _, r = compared(y, x)
-        assert ("few_pixels_left_out" not in failed(r["difference_unrelated"])) is passes, size
+def _left_out(result):
+    return next(c for c in result.checks if c.name == "few_pixels_left_out")
+
+
+def test_the_kernels_margin_is_a_known_crop_and_the_whole_step_still_counts_as_left_out():
+    # A fraction of 0.3 along the columns cuts 12 columns from each side of 96: a known crop,
+    # stated in the details and not counted. A whole step of 12 columns takes 12.5% of the picture.
+    x = band_limited((96, 96))
+    _, r = compared(band_limited((96, 96), shift=(0.3, 0.0)), x)
+    u = r["difference_unrelated"]
+    assert _left_out(u).passed and _left_out(u).value == pytest.approx(0, abs=1e-12)
+    assert u.details["resampling_margin_pixels"] == 2 * diffmap.KERNEL_HALF * 96
+    assert u.details["pixels"] == 96 * (96 - 2 * diffmap.KERNEL_HALF)
+    _, r = compared(band_limited((96, 96), shift=(12.3, 0.0)), x)
+    step = r["difference_unrelated"]
+    assert not _left_out(step).passed
+    assert _left_out(step).value == pytest.approx(12 / 96, abs=1e-12)
+
+
+def test_holes_inside_the_area_the_kernel_fills_are_counted_and_its_margin_is_not():
+    x = band_limited((256, 256))
+    y = band_limited((256, 256), shift=(0.3, 0.0))
+    hole = (slice(100, 120), slice(100, 140))
+    k = diffmap.KERNEL_HALF
+    a = from_array(_with_hole(y, hole), transfer="srgb")
+    in_test = {q.name: q for q in compare_all(a, from_array(x, transfer="srgb")).results}
+    assert _left_out(in_test["difference_unrelated"]).value == pytest.approx(
+        20 * 40 / 256**2, abs=1e-12
+    )
+    b = from_array(_with_hole(x, hole), transfer="srgb")
+    in_reference = {q.name: q for q in compare_all(from_array(y, transfer="srgb"), b).results}
+    # The kernel reaches k pixels around a hole of the reference along each axis it moves.
+    reference = in_reference["difference_unrelated"]
+    axes = str(reference.details["resampling"])
+    reach = ("rows" in axes, "columns" in axes)
+    assert reach[1]
+    assert _left_out(reference).value == pytest.approx(
+        (20 + 2 * k * reach[0]) * (40 + 2 * k * reach[1]) / 256**2, abs=1e-12
+    )
 
 
 def test_a_fraction_under_the_limit_is_not_resampled_and_the_difference_is_still_small():
@@ -842,3 +895,280 @@ def test_a_folder_that_ends_in_png_is_not_a_map_file(tmp_path):
     with pytest.raises(SystemExit) as stop:
         main([str(test), "--reference", str(ref), "--map", str(folder)])
     assert stop.value.code == 2
+
+
+# ---------- three bands ----------
+
+
+def test_the_three_bands_add_up_to_the_reference_and_know_nothing_of_holes_or_edges():
+    x = texture((100, 90), 3)
+    usable = np.random.default_rng(2).random(x.shape) > 0.2
+    bands = reference_bands(x, usable)
+    assert bands.shape == (3, *x.shape)
+    assert np.abs(bands.sum(axis=0) - np.where(usable, x, 0.0)).max() < 1e-14
+    assert (bands[:, ~usable] == 0).all()
+    # Whatever lies under the holes changes nothing.
+    garbage = np.where(usable, x, 1e3)
+    assert np.array_equal(reference_bands(garbage, usable), bands)
+    # A flat picture has no fine or middle band, at the picture's edge and by a hole alike.
+    flat = reference_bands(np.full((60, 70), 0.37), usable[:60, :70])
+    assert np.abs(flat[:2]).max() < 1e-6
+    assert np.abs(flat[2][usable[:60, :70]] - 0.37).max() < 1e-6
+    edges_only = reference_bands(np.full((60, 70), 0.37), np.ones((60, 70), bool))
+    assert np.abs(edges_only[:2]).max() < 1e-6 and np.abs(edges_only[2] - 0.37).max() < 1e-6
+
+
+def test_the_bands_are_gaussian_blurs_of_07_and_14_pixels():
+    # A single bright pixel comes out as the blur's own shape, normalised to sum to 1: the
+    # coarse band is G_1.4 and the coarse plus the middle band is G_0.7.
+    x = np.zeros((41, 41))
+    x[20, 20] = 1.0
+    bands = reference_bands(x, np.ones(x.shape, bool))
+    coarse, finer = bands[2], bands[1] + bands[2]
+    for k in (1, 2, 3):
+        assert coarse[20, 20 + k] / coarse[20, 20] == pytest.approx(
+            math.exp(-(k**2) / (2 * 1.4**2)), abs=1e-5
+        )
+        assert coarse[20 + k, 20] / coarse[20, 20] == pytest.approx(
+            math.exp(-(k**2) / (2 * 1.4**2)), abs=1e-5
+        )
+    for k in (1, 2):
+        assert finer[20, 20 + k] / finer[20, 20] == pytest.approx(
+            math.exp(-(k**2) / (2 * 0.7**2)), abs=1e-5
+        )
+    assert coarse.sum() == pytest.approx(1, abs=1e-5) and finer.sum() == pytest.approx(1, abs=1e-5)
+    assert np.abs(bands.sum(axis=0) - x).max() < 1e-14
+
+
+@pytest.mark.parametrize("band", [0, 1, 2])
+@pytest.mark.parametrize("holes", [False, True])
+def test_a_picture_made_with_a_known_slope_on_one_band_reads_that_slope_in_every_tile(band, holes):
+    shape = (128, 160)
+    gain, slope = 0.8, 0.3
+    x = texture(shape, 3)
+    usable = np.ones(shape, bool)
+    if holes:
+        usable[40:60, 50:90] = False
+    bands = reference_bands(x, usable)
+    y = gain * x + (slope - gain) * bands[band]
+    split = split_tiles(x, y, usable, gain, 0.0)
+    expected = np.full(3, gain)
+    expected[band] = slope
+    for k in range(3):
+        # The bands are made in single precision (about 1e-7 of the picture's scale).
+        assert np.nanmax(np.abs(split.band_slope[k] - expected[k])) < 1e-6, k
+    assert (split.rank == 3).all() and not np.isnan(split.band_slope).any()
+    # Nothing is unrelated: the slopes of the three bands explain all of it.
+    assert split.unrelated.max() < 1e-6
+    assert split.part_ss("unrelated") < 1e-9 * split.total_ss
+    assert split.total_ss == pytest.approx(float(((y - gain * x)[usable] ** 2).sum()), rel=1e-9)
+
+
+@pytest.mark.parametrize("sigma, share", [(0.6, 0.002), (1.0, 0.002), (2.0, 0.008)])
+def test_a_plain_blur_is_lost_detail_and_leaves_little_unrelated(sigma, share):
+    x = one_over_f((256, 256), 1)
+    y = gaussian_blur(x, sigma)
+    split = split_tiles(x, y, np.ones(x.shape, bool))
+    unrelated = split.part_ss("unrelated") / split.total_ss
+    assert unrelated < 0.05  # one slope per tile left more than half of it unrelated
+    assert unrelated == pytest.approx(share, abs=0.003)  # the figures in the blind spot
+    assert split.part_ss("detail") > 0.9 * split.total_ss
+
+
+def test_noise_alone_gives_rank_sigma_squared_in_the_detail_part_over_many_draws():
+    sigma = 5 * LEVEL
+    x = 0.3 + 0.2 * np.tile(np.arange(160) / 160, (160, 1))  # a ramp holds one direction only
+    detail, variance = [], []
+    for seed in range(200):
+        y = x + sigma * np.random.default_rng(seed).standard_normal(x.shape)
+        s = split_tiles(x, y, np.ones(x.shape, bool))
+        inner = (slice(1, -1), slice(1, -1))  # away from the picture's edge, where a blur bends
+        assert (s.rank[inner] == 1).all()
+        assert np.isnan(s.band_slope[(slice(None), *inner)]).all()  # one direction: no band's own
+        detail += list((s.detail_ss[inner] / sigma**2).ravel())
+        variance += list((s.variance[inner] / sigma**2).ravel())
+    # chi-square with 1 degree of freedom: mean 1, variance 2, over 1800 tiles.
+    assert abs(np.mean(detail) - 1) < 3 * math.sqrt(2 / len(detail))
+    # u^2 divides by n - 1 - rank, so it stays sigma^2 whatever the rank.
+    assert abs(np.mean(variance) - 1) < 3 * math.sqrt(2 / (1024 - 2)) / math.sqrt(len(variance))
+
+
+def test_a_band_slope_with_a_scatter_above_the_limit_is_null_and_the_others_are_kept():
+    # Waves of at most 0.03 cycles per pixel with 0.0005 of fine grain on top: the fine band is
+    # only that grain, so its slope is known to 0.02 / (0.0005 sqrt(1024)) = 1.2, far above 0.1 g.
+    shape = (128, 128)
+    x = band_limited(shape, fmax=0.03) + 0.0005 * np.random.default_rng(3).standard_normal(shape)
+    y = x + 5 * LEVEL * np.random.default_rng(4).standard_normal(shape)
+    split = split_tiles(x, y, np.ones(shape, bool))
+    assert split.readable.all()
+    assert np.isnan(split.band_slope[0]).all()
+    assert np.isfinite(split.band_slope[2]).all()
+    ratio = split.bands_over_gain()
+    assert np.isnan(ratio[0]).all() and abs(np.median(ratio[2]) - 1) < 0.05
+
+
+def test_the_map_block_carries_the_three_band_slopes_and_the_band_sizes():
+    x = scene((256, 256), seed=7)
+    found, _ = compared(noisy(x, 3, 4), x)
+    block = map_block(found.difference_map, found.pair)
+    json.dumps(block, allow_nan=False)
+    assert block["band_sigmas"] == [0.7, 1.4]
+    assert set(block["band_t_over_g"]) == {"fine", "middle", "coarse"}
+    grids = block["band_t_over_g"]
+    assert all(len(grid) == len(block["d"]) for grid in grids.values())
+    assert any(v is not None for row in grids["coarse"] for v in row)
+
+
+# ---------- the map picture ----------
+
+
+def _texts(monkeypatch):
+    drawn = []
+    original = ImageDraw.ImageDraw.text
+
+    def text(self, xy, string, *args, **kwargs):
+        drawn.append(string)
+        return original(self, xy, string, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", text)
+    return drawn
+
+
+def _panels(image, width, height):
+    gap = (image.shape[1] - 4 * width) // 3
+    header = image.shape[0] - height
+    return [
+        image[header:, k * (width + gap) : k * (width + gap) + width].astype(int) for k in range(4)
+    ], header
+
+
+def test_a_firefly_tile_does_not_set_the_scale_and_the_scale_says_what_it_is(monkeypatch):
+    from noise_analyzer.mapimage import HIGH, render_map
+
+    shape = (320, 320)  # 100 tiles
+    x = texture(shape, 2)
+    y = x + 3 * LEVEL
+    y[96:128, 128:160] += 197 * LEVEL
+    split = split_tiles(x, y, np.ones(shape, bool))
+    drawn = _texts(monkeypatch)
+    image = np.asarray(
+        render_map(
+            np.full(shape, 100, np.uint8),
+            diffmap.DifferenceMap(split, 0, 0, (False,) * 2, True),
+            255.0,
+        )
+    )
+    panels, _ = _panels(image, 320, 320)
+    ordinary, firefly = panels[1][16, 16], panels[1][112, 144]
+    # The 98th percentile of 100 tiles is the ordinary 3 levels: they take the full end colour,
+    # and the one tile beyond the scale takes the same end colour, not a paler one.
+    assert tuple(ordinary) == tuple(int(v) for v in np.rint(HIGH))
+    assert tuple(firefly) == tuple(ordinary)
+    text = " ".join(drawn)
+    assert "98th percentile" in text and "largest 200" in text and "-3 to 3 levels" in text
+
+
+def test_a_wide_picture_is_drawn_no_wider_than_1600_pixels_a_panel_with_sharp_tile_edges():
+    from noise_analyzer.mapimage import MAX_PANEL_WIDTH, render_map
+
+    shape = (64, 3200)
+    x = texture(shape, 3)
+    y = x.copy()
+    y[:32, 1600:1632] += 30 * LEVEL  # tile (0, 50)
+    split = split_tiles(x, y, np.ones(shape, bool))
+    found = diffmap.DifferenceMap(split, 0, 0, (False,) * 2, True)
+    image = np.asarray(render_map(np.full(shape, 100, np.uint8), found, 255.0))
+    panels, header = _panels(image, MAX_PANEL_WIDTH, 32)
+    assert MAX_PANEL_WIDTH == 1600 and panels[0].shape == (32, 1600, 3)
+    row = panels[1][8]
+    colours = {tuple(c) for c in row}
+    assert len(colours) == 2  # the end colour and white, nothing between them: sharp
+    orange = np.flatnonzero(row[:, 0] != row[0, 0])
+    assert orange.min() == 800 and orange.max() == 815
+    # A picture that is not wider than 1600 is drawn at its size.
+    small = np.asarray(render_map(np.full((64, 64), 100, np.uint8), found_small(), 255.0))
+    assert _panels(small, 64, 64)[0][0].shape == (64, 64, 3)
+
+
+def found_small():
+    x = texture((64, 64), 3)
+    return diffmap.DifferenceMap(
+        split_tiles(x, x + 3 * LEVEL, np.ones((64, 64), bool)), 0, 0, (False,) * 2, True
+    )
+
+
+def test_the_third_panel_shows_the_finest_band_and_says_so(monkeypatch):
+    from noise_analyzer.mapimage import render_map
+
+    shape = (96, 96)
+    x = texture(shape, 4)
+    usable = np.ones(shape, bool)
+    bands = reference_bands(x, usable)
+    y = x.copy()
+    y[:32, :32] -= 0.6 * bands[0][:32, :32]  # a loss in the finest band only: t1 / g = 0.4
+    y[64:, 64:] -= 0.6 * bands[2][64:, 64:]  # a loss in the coarsest band only
+    split = split_tiles(x, y, usable)
+    drawn = _texts(monkeypatch)
+    image = np.asarray(
+        render_map(
+            np.full(shape, 100, np.uint8),
+            diffmap.DifferenceMap(split, 0, 0, (False,) * 2, True),
+            255.0,
+        )
+    )
+    panels, _ = _panels(image, 96, 96)
+    fine_loss, coarse_loss = panels[2][16, 16], panels[2][80, 80]
+    assert fine_loss[2] > fine_loss[0] + 40  # blue: lost
+    assert coarse_loss.min() > 215  # not in this panel
+    assert any(text.startswith("fine detail kept") for text in drawn)
+
+
+def _shares(y, x):
+    found, r = compared(y, x)
+    d = r["difference_unrelated"].details
+    return d["brightness_share"], d["detail_share"], d["unrelated_share"]
+
+
+@pytest.mark.parametrize("size, expected", [(128, (0.25, 0.39, 0.37)), (64, (0.27, 0.27, 0.47))])
+def test_a_moved_object_is_lost_detail_and_unrelated_in_about_equal_measure(size, expected):
+    # The figures in the blind spot: a 1/f scene of 512 x 768 with an object copied from
+    # elsewhere over it.
+    x = one_over_f((512, 768), 1)
+    y = x.copy()
+    y[100 : 100 + size, 300 : 300 + size] = x[300 : 300 + size, 100 : 100 + size]
+    shares = _shares(y, x)
+    assert shares == pytest.approx(expected, abs=0.04)
+
+
+def test_a_picture_halved_and_enlarged_again_leaves_about_five_percent_unrelated():
+    x = one_over_f((512, 768), 1).astype(np.float32)
+    half = Image.fromarray(x).resize((384, 256), Image.Resampling.BICUBIC)
+    y = np.asarray(half.resize((768, 512), Image.Resampling.BICUBIC)).astype(np.float64)
+    brightness, detail, unrelated = _shares(y, x.astype(np.float64))
+    assert unrelated == pytest.approx(0.05, abs=0.02) and detail > 0.9 - brightness
+
+
+def test_the_stated_scatter_of_the_unrelated_part_uses_the_degrees_of_freedom_left_by_the_fit():
+    # One tile of 12 x 12 pixels: n - 1 - rank = 140 degrees of freedom, not 142.
+    x, y = texture((12, 12), 1), texture((12, 12), 2)
+    s = split_tiles(x, y, np.ones((12, 12), bool))
+    assert s.rank[0, 0] == 3 and s.readable[0, 0]
+    value = s.mean_square("unrelated")
+    expected = math.sqrt(2 * s.variance[0, 0] ** 2 * 140) / 144 / (2 * math.sqrt(value))
+    assert s.spread("unrelated") == pytest.approx(expected, rel=1e-12)
+
+
+def test_a_real_difference_far_below_the_contrast_is_not_taken_for_rounding():
+    x = texture((96, 96), 1)
+    y = x + 1e-4 * np.random.default_rng(2).standard_normal(x.shape)
+    s = split_tiles(x, y, np.ones(x.shape, bool))
+    assert np.sqrt(s.mean_square("unrelated")) == pytest.approx(1e-4, rel=0.05)
+
+
+def test_the_band_slopes_over_the_gain_are_divided_by_a_gain_that_is_not_one():
+    x = texture((64, 64), 5)
+    usable = np.ones(x.shape, bool)
+    y = 0.5 * x + (0.1 - 0.5) * reference_bands(x, usable)[0]
+    s = split_tiles(x, y, usable, 0.5, 0.0)
+    assert np.allclose(s.bands_over_gain()[0], 0.2, atol=1e-5)
+    assert np.allclose(s.bands_over_gain()[1:], 1.0, atol=1e-5)

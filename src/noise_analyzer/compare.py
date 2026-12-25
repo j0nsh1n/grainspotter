@@ -1708,13 +1708,20 @@ def _with_agreement(noise: Result, unrelated: Result) -> Result:
 # ---------- the difference map ----------
 
 MAP_BLIND_SPOTS = (
-    "inside a tile a blur is not a scaled copy: it takes more from fine detail than from "
-    "coarse detail, so part of the detail it lost is left in the unrelated part",
+    "a blur takes more from fine detail than from coarse detail, so each tile fits three slopes, "
+    "one for each of three bands of the reference, and a blur is read as lost detail; a loss "
+    "that still changes inside one band leaves a little in the unrelated part (a Gaussian blur "
+    "of 1 pixel on a scene with a 1/f spectrum left 0.2% of the squared difference there and "
+    "one of 2 pixels left 0.8%; a picture halved and enlarged again left 5%, which is detail "
+    "folded in by the resizing and not a loss)",
     "an object that moved, or a part of the picture that was redrawn, shares nothing with the "
     "reference at the same place: what the test picture shows there counts as unrelated and the "
-    "reference's detail there as lost, in about equal measure",
-    "noise alone gives each tile's detail part about sigma^2 on average (the slope's own "
-    "scatter squared times Sxx), so with many tiles a share of the detail part is noise",
+    "reference's detail there as lost, in about equal measure (an object of 128 by 128 pixels "
+    "gave 39% detail, 37% unrelated and 25% brightness of the squared difference, one of 64 by "
+    "64 pixels 27%, 47% and 27%)",
+    "noise alone gives each tile's detail part about rank sigma^2 on average, where rank is the "
+    "number of band directions the tile holds, 3 for a tile with texture in all three bands, "
+    "so with many tiles a share of the detail part is noise",
     "the tile is the unit: a difference smaller than a tile is averaged over it, and one that "
     "straddles two tiles is split between them",
     "one shift, gain and offset are used for the whole picture; a shift that changes across "
@@ -1728,8 +1735,13 @@ MAP_BLIND_SPOTS = (
 
 def _aligned_map_inputs(
     pair: Pair, alignment: Alignment
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[int, int], tuple[bool, bool]] | None:
-    """x brought to y's place and the mask of pixels both have, cropped to what they share."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[int, int], tuple[bool, bool], int] | None:
+    """x brought to y's place, the mask of pixels both have and the margin the kernel cuts.
+
+    The pictures are cropped to what they share. The last item is the number of pixels of that
+    crop that the resampling kernel cannot fill (its margin), which is a known crop and not
+    missing data.
+    """
     whole = alignment.whole
     fraction_rows = 0.0 if alignment.y is None else alignment.y - whole[0]
     fraction_columns = 0.0 if alignment.x is None else alignment.x - whole[1]
@@ -1754,6 +1766,7 @@ def _aligned_map_inputs(
         usable,
         origin,
         (diffmap.moves(fraction_rows), diffmap.moves(fraction_columns)),
+        rows * columns - (rows - 2 * margin_rows) * (columns - 2 * margin_columns),
     )
 
 
@@ -1779,19 +1792,23 @@ def difference_map(
     split = None
     origin = (0, 0)
     resampled = (False, False)
+    margin = 0
     if inputs is not None:
-        x_s, y, usable, origin, resampled = inputs
+        x_s, y, usable, origin, resampled, margin = inputs
         n = int(np.count_nonzero(usable))
         if n:
             split = diffmap.split_tiles(x_s, y, usable, g, b)
-    left_out = 1 - n / pair.test.luma.size
+    # The kernel's margin is a known crop, stated in the details; only the pixels inside the area
+    # it can fill count as left out, together with the part the whole pixel step takes.
+    left_out = 1 - (n + margin) / pair.test.luma.size if inputs is not None else 1.0
     checks = (
         _enough_pixels(n),
         Check(
             "few_pixels_left_out",
             left_out <= MAX_EXCLUDED,
-            "pixels with no value in either picture, the part the whole pixel step takes from "
-            "one picture and the margin the resampling cannot fill are left out",
+            "pixels with no value in either picture, the pixels within the kernel's reach of a "
+            "hole of the reference and the part the whole pixel step takes from one picture are "
+            "left out; the margin the resampling kernel cannot fill is a known crop, not counted",
             left_out,
         ),
         *alignment.plane,
@@ -1832,9 +1849,20 @@ def difference_map(
         "slope_note": (
             f"in {unreadable} of {split.tiles} tiles the slope t could not be read (its scatter "
             f"is above {diffmap.MAX_SLOPE_SPREAD:g} of the gain, or the reference has no "
-            "contrast there); there t = g, the detail part is 0, all the difference counts as "
-            "unrelated and u^2 divides by n - 1"
+            "contrast there, or too few pixels are left for the fit); there t = g, the detail "
+            "part is 0, all the difference counts as unrelated and u^2 divides by n - 1"
         ),
+        "bands": "the reference is split into three bands by Gaussian blurs of "
+        f"{diffmap.BAND_SIGMAS[0]:g} and {diffmap.BAND_SIGMAS[1]:g} pixels (fine, middle, "
+        "coarse); each tile fits one slope to each, and the detail part is what those slopes "
+        "take away from the gain's copy",
+        **{
+            f"tiles_fitted_with_{k}_directions": int(
+                np.count_nonzero((split.pixels > 0) & (split.rank == k))
+            )
+            for k in range(4)
+        },
+        "resampling_margin_pixels": margin,
         "gain_used": g,
         "offset_used": b,
         "resampling": "windowed sinc, "
@@ -1879,12 +1907,19 @@ def map_block(found: diffmap.DifferenceMap, pair: Pair) -> dict[str, Any]:
         "d": diffmap.grid_list(s.brightness),
         "t_over_g": diffmap.grid_list(s.slope_over_gain()),
         "u": diffmap.grid_list(s.unrelated),
+        "band_sigmas": list(diffmap.BAND_SIGMAS),
+        "band_t_over_g": {
+            name: diffmap.grid_list(grid)
+            for name, grid in zip(diffmap.BAND_NAMES, s.bands_over_gain(), strict=True)
+        },
         "pixels": s.pixels.tolist(),
         "total_mean_square": total / s.total_pixels if s.total_pixels else None,
         "shares": {p: (s.part_ss(p) / total if total > 0 else None) for p in diffmap.PARTS},
         "unreadable_tiles": s.unreadable_tiles,
         "note": "t / g is null where the slope could not be read; there t = g, the detail part "
-        "is 0 and all of the difference counts as unrelated",
+        "is 0 and all of the difference counts as unrelated. A band's t / g is null where its "
+        "scatter, from the inverse of the 3 x 3 matrix of band products, is above "
+        f"{diffmap.MAX_SLOPE_SPREAD:g} of the gain, or fewer than three directions were fitted",
         "top_tiles": found.top(),
     }
 
