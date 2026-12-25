@@ -181,7 +181,8 @@ def test_a_tile_with_its_contrast_halved_about_its_mean_gives_t_over_g_one_half(
         assert np.abs(rest - 1).max() < 1e-9
         # The detail part there is (t - g)^2 Sxx = (g / 2)^2 Sxx and nothing is unrelated.
         assert split.detail_ss[2, 2] == pytest.approx((gain / 2) ** 2 * split.sxx[2, 2], rel=1e-9)
-        assert split.unrelated[2, 2] < 1e-9
+        # The bands are blurred in single precision, so rounding alone leaves about 1e-9.
+        assert split.unrelated[2, 2] < 1e-7
 
 
 def test_noise_of_8_levels_in_one_quarter_gives_u_8_there_and_nothing_elsewhere():
