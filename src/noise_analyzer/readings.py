@@ -94,6 +94,12 @@ READINGS: dict[str, Reading] = {
         "a count of pixels past a threshold, which changes in whole pixels and has no slope, and "
         "a picture with its strays taken out scores best",
     ),
+    "periodic_peaks": Reading(
+        1,
+        "judge",
+        "a count of bins over a bar, which changes in whole patterns and has no slope, and a "
+        "picture with its patterns smoothed out or its fine detail blurred scores best",
+    ),
     "difference_brightness": Reading(2, "steer", _PART),
     "difference_detail": Reading(2, "steer", _PART),
     "difference_unrelated": Reading(2, "steer", _PART),

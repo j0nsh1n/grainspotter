@@ -11,6 +11,7 @@ from noise_analyzer.brightness import NoiseCurve, brightness_readings, read_curv
 from noise_analyzer.image import PIXEL_HASH_COVERS, WorkingImage, pixel_sha256
 from noise_analyzer.localmap import LocalNoise, analyze_local, noise_unevenness
 from noise_analyzer.measure import clipped_fraction, compute_bands, noise_level, whiteness_ratio
+from noise_analyzer.periodic import Waves, analyze_waves, periodic_reading
 from noise_analyzer.result import Check, Result
 from noise_analyzer.stray import StrayPixels, analyze_strays, stray_reading
 
@@ -76,30 +77,40 @@ def analyze(image: WorkingImage) -> list[Result]:
 
 
 class Analysis(NamedTuple):
-    """Every reading of one picture, with the local noise map, the curve and the stray pixels
-    behind some."""
+    """Every reading of one picture, with the local noise map, the curve, the stray pixels and
+    the repeating waves behind some."""
 
     results: list[Result]
     local: LocalNoise | None
     curve: NoiseCurve | None
     stray: StrayPixels
+    waves: Waves
 
 
 def analyze_all(image: WorkingImage) -> Analysis:
-    """The step-1 readings, the noise unevenness, the noise gain, the read noise and the stray
-    pixels.
+    """The step-1 readings, the noise unevenness, the noise gain, the read noise, the stray
+    pixels and the repeating patterns.
 
-    The local noise map and the noise curve behind three of them, and the pixels flagged, come
-    with them. The command and `analyze_pairs` use this one, so their reports agree. The map and
-    the curve are None only for a picture that is not even one 2 x 2 block.
+    The local noise map and the noise curve behind three of them, the pixels flagged and the
+    patterns found come with them. The command and `analyze_pairs` use this one, so their
+    reports agree. The map and the curve are None only for a picture that is not even one
+    2 x 2 block.
     """
     local = analyze_local(image)
     curve = read_curve(image, local)
     gain, read = brightness_readings(curve, image)
     step_one = analyze(image)
     found = analyze_strays(image, step_one[0], local)
-    results = [*step_one, noise_unevenness(local, image), gain, read, stray_reading(found, image)]
-    return Analysis(results, local, curve, found)
+    waves = analyze_waves(image)
+    results = [
+        *step_one,
+        noise_unevenness(local, image),
+        gain,
+        read,
+        stray_reading(found, image),
+        periodic_reading(waves, image),
+    ]
+    return Analysis(results, local, curve, found, waves)
 
 
 def build_report(
@@ -109,11 +120,12 @@ def build_report(
     local_noise_map: dict[str, Any] | None = None,
     noise_vs_brightness: dict[str, Any] | None = None,
     stray_pixels: dict[str, Any] | None = None,
+    repeating_patterns: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The report. A `comparison` block is added only when a reference was given, a
     `local_noise_map` block only when the local noise map of the picture is passed, a
-    `noise_vs_brightness` block only when its curve is and a `stray_pixels` block only when
-    the flagged pixels are."""
+    `noise_vs_brightness` block only when its curve is, a `stray_pixels` block only when the
+    flagged pixels are and a `repeating_patterns` block only when the patterns are."""
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "source": image.source,
@@ -143,6 +155,8 @@ def build_report(
         report["noise_vs_brightness"] = noise_vs_brightness
     if stray_pixels is not None:
         report["stray_pixels"] = stray_pixels
+    if repeating_patterns is not None:
+        report["repeating_patterns"] = repeating_patterns
     return report
 
 

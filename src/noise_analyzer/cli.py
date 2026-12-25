@@ -14,8 +14,10 @@ from noise_analyzer.diffmap import DifferenceMap
 from noise_analyzer.image import WorkingImage, load_image
 from noise_analyzer.localmap import LocalNoise, local_noise_block
 from noise_analyzer.mapimage import grey_picture, render_map, render_noise_map
+from noise_analyzer.periodic import Waves, periodic_block
 from noise_analyzer.report import analyze_all, build_report, write_report
 from noise_analyzer.result import Result
+from noise_analyzer.spectrumimage import render_spectrum
 from noise_analyzer.stray import StrayPixels, stray_block
 from noise_analyzer.strayimage import render_stray_map
 
@@ -120,6 +122,37 @@ def stray_line(found: StrayPixels, result: Result) -> str:
         f"({found.bright} bright, {found.dark} dark), honest noise alone gives about "
         f"{found.expected:.2g}; {found.touching} touch another flagged pixel"
     )
+    return f"{head}; a check failed ({', '.join(failed)})" if failed else head
+
+
+LISTED_IN_LINE = 3
+
+
+def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
+    """One line on the repeating patterns: how many, and the strongest few with their period,
+    direction, amplitude, height over the floor and whether they may be scene."""
+    if result.value is None:
+        return f"repeating patterns: no floor to measure them against ({waves.reason})"
+    failed = [c.name for c in result.checks if not c.passed]
+    scale = None if (image.white_assumed and image.above_white) else 255 / image.white
+    unit = "" if scale is None else " levels"
+    if waves.count == 0:
+        head = (
+            f"repeating patterns: none stands out of the floor (bar {waves.bar_first:.1f} over its "
+            "median, 0.01 false patterns allowed per picture)"
+        )
+    else:
+        shown = []
+        for p in waves.patterns[:LISTED_IN_LINE]:
+            amplitude = p.amplitude * (scale or 1)
+            where = "may be scene" if p.may_be_scene else "whole frame"
+            shown.append(
+                f"{p.rank}) period {p.period:.4g} px at {p.direction:.1f} degrees, amplitude "
+                f"{amplitude:.3g}{unit}, {p.height:.3g} times the floor, {where}"
+            )
+        more = waves.count - len(shown)
+        tail = f"; and {more} more in the report" if more > 0 else ""
+        head = f"repeating patterns: {waves.count} found; " + "; ".join(shown) + tail
     return f"{head}; a check failed ({', '.join(failed)})" if failed else head
 
 
@@ -230,6 +263,14 @@ def main(argv: list[str] | None = None) -> int:
         "describes the test picture alone, also with --reference",
     )
     parser.add_argument(
+        "--spectrum",
+        help="write the spectrum of the test picture to this PNG file: the log of the power in "
+        "grey with the centre in the middle, each listed repeating pattern ringed and numbered, "
+        "a round ring for one that holds in all four quarters of the picture and a square one "
+        "for one that may be part of the scene. It describes the test picture alone, also with "
+        "--reference",
+    )
+    parser.add_argument(
         "--transfer",
         choices=["linear", "srgb"],
         help="how values relate to light; assumed sRGB for integer files, linear for float. "
@@ -247,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     noise_path = Path(args.noise_map) if args.noise_map else None
     curve_path = Path(args.noise_curve) if args.noise_curve else None
     stray_path = Path(args.stray_map) if args.stray_map else None
+    spectrum_path = Path(args.spectrum) if args.spectrum else None
     if map_path is not None and args.reference is None:
         parser.error("--map needs --reference: the map is the difference between two pictures")
 
@@ -286,6 +328,7 @@ def main(argv: list[str] | None = None) -> int:
         ("--noise-map", noise_path),
         ("--noise-curve", curve_path),
         ("--stray-map", stray_path),
+        ("--spectrum", spectrum_path),
     ):
         if path is None:
             continue
@@ -311,13 +354,14 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
         comparison, curve, found = compared.results, compared.curve, compared.difference_map
-    results, local, bright, strays = analyze_all(image)
+    results, local, bright, strays, waves = analyze_all(image)
     unevenness = next(r for r in results if r.name == "noise_unevenness")
     print(_describe(image))
     _print_results(results)
     print(local_line(local, unevenness))
     print(curve_line(bright, image))
     print(stray_line(strays, next(r for r in results if r.name == "stray_pixels")))
+    print(periodic_line(waves, next(r for r in results if r.name == "periodic_peaks"), image))
     if reference is not None and comparison is not None:
         print(f"compared with {_describe(reference)}")
         _print_results(comparison)
@@ -391,6 +435,18 @@ def main(argv: list[str] | None = None) -> int:
             ),
             "no map was written; no pixel has a full 3 x 3 window of valid values",
         )
+    if spectrum_path is not None:
+        status |= _write_picture(
+            "--spectrum",
+            "spectrum",
+            "picture",
+            spectrum_path,
+            written,
+            None
+            if waves.log_spectrum is None
+            else lambda: render_spectrum(waves, Path(args.image).name),
+            f"no picture was written; the picture has no floor of the spectrum ({waves.reason})",
+        )
     if out is not None:
         # A picture's path can only be compared by file once the picture exists, which catches
         # a second spelling of the same name that the check before the work cannot see.
@@ -419,6 +475,7 @@ def main(argv: list[str] | None = None) -> int:
                     local_block,
                     noise_curve_block(bright, image),
                     stray_block(strays, image),
+                    periodic_block(waves, image),
                 ),
             )
         except OSError as exc:

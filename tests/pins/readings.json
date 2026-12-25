@@ -61,6 +61,10 @@
       "value": 0.02037670001586367,
       "version": 1
     },
+    "blurred_and_moved/periodic_peaks": {
+      "value": 0.0,
+      "version": 1
+    },
     "blurred_and_moved/read_noise": {
       "value": null,
       "version": 3
@@ -137,6 +141,10 @@
       "value": -0.0025702287120725753,
       "version": 1
     },
+    "noisy_copy/periodic_peaks": {
+      "value": 0.0,
+      "version": 1
+    },
     "noisy_copy/read_noise": {
       "value": null,
       "version": 3
@@ -175,6 +183,10 @@
     },
     "poisson_linear/noise_unevenness": {
       "value": 0.22533275256589722,
+      "version": 1
+    },
+    "poisson_linear/periodic_peaks": {
+      "value": 0.0,
       "version": 1
     },
     "poisson_linear/read_noise": {
@@ -239,6 +251,10 @@
     },
     "unrelated/offset": {
       "value": null,
+      "version": 1
+    },
+    "unrelated/periodic_peaks": {
+      "value": 0.0,
       "version": 1
     },
     "unrelated/read_noise": {

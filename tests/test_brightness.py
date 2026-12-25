@@ -534,7 +534,7 @@ def test_the_report_gives_the_curve_for_every_picture_with_its_smallest_count_an
         planted_ramp(19),
         picture(np.clip(np.rint(planted_ramp(19).luma), 0, 255).astype(np.uint8), transfer="srgb"),
     ):
-        results, local, curve, _ = analyze_all(im)
+        results, local, curve, *_ = analyze_all(im)
         block = noise_curve_block(curve, im)
         assert [b["blocks"] for b in block["bins"]] == [b.blocks for b in curve.bins]
         assert block["smallest_bin_blocks"] == curve.smallest >= MIN_BIN_BLOCKS
@@ -725,8 +725,8 @@ def test_the_command_prints_the_line_writes_the_block_and_the_curve(tmp_path, ca
     report = json.loads(out.read_text())
     assert len(report["noise_vs_brightness"]["bins"]) == len(bins) >= 60
     names = [r["name"] for r in report["results"]]
-    assert names[-3:] == ["noise_gain", "read_noise", "stray_pixels"]
-    gain = report["results"][-3]
+    assert names[-4:] == ["noise_gain", "read_noise", "stray_pixels", "periodic_peaks"]
+    gain = report["results"][-4]
     assert gain["value"] == pytest.approx(GAIN, abs=4 * gain["spread"])
     picture_ = Image.open(curve)
     assert picture_.size == (960, 640)
@@ -821,10 +821,11 @@ def test_the_pairs_report_carries_the_curve_too():
     test = poisson(x, GAIN, READ, rng)
     (report,) = list(analyze_pairs([(test, x)], transfer="linear", white=255.0))
     assert "noise_vs_brightness" in report.report
-    assert [r["name"] for r in report.report["results"]][-3:] == [
+    assert [r["name"] for r in report.report["results"]][-4:] == [
         "noise_gain",
         "read_noise",
         "stray_pixels",
+        "periodic_peaks",
     ]
 
 

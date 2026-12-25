@@ -24,6 +24,7 @@ from noise_analyzer.cli import main
 from noise_analyzer.compare import compare, compare_with_curve, comparison_block
 from noise_analyzer.localmap import local_noise_block
 from noise_analyzer.measure import compute_bands, noise_level
+from noise_analyzer.periodic import periodic_block
 from noise_analyzer.report import analyze_all
 from noise_analyzer.stray import stray_block
 
@@ -683,6 +684,7 @@ def test_the_command_prints_the_picture_report_and_then_the_comparison(tmp_path,
         "noise_gain",
         "read_noise",
         "stray_pixels",
+        "periodic_peaks",
     ]
     block = report["comparison"]
     assert block["reference"]["width"] == 128 and block["reference"]["source"] == str(ref)
@@ -696,7 +698,7 @@ def test_without_a_reference_the_command_and_the_report_are_unchanged(tmp_path, 
     out = capsys.readouterr().out
     assert "compared with" not in out and "difference" not in out
     image = load_image(test)
-    results, local, curve, strays = analyze_all(image)
+    results, local, curve, strays, waves = analyze_all(image)
     assert json.loads((tmp_path / "r.json").read_text()) == json.loads(
         json.dumps(
             build_report(
@@ -706,6 +708,7 @@ def test_without_a_reference_the_command_and_the_report_are_unchanged(tmp_path, 
                 local_noise_block(local, image),
                 noise_curve_block(curve, image),
                 stray_block(strays, image),
+                periodic_block(waves, image),
             )
         )
     )
