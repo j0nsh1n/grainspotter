@@ -966,14 +966,16 @@ def test_noise_that_grows_along_a_gradient_is_read_over_the_whole_picture(kind):
     assert unrelated.checks_passed, failed(unrelated)
 
 
-def test_a_step_that_is_no_better_than_no_step_is_not_a_candidate():
+def test_a_step_that_is_no_better_than_no_step_gains_nothing_and_the_axis_gets_none():
     y, g, _ = _gradient_with_noise("grows along x", 3)
     pair = pair_images(from_array(y), from_array(g))
     sp = compare_module._spectra(pair.x, pair.y, pair.usable)
     found = compare_module._step_candidates(sp, y.shape)
-    # Every step fits a gradient equally well; the one that drops the noisy side no longer wins.
-    assert found == [(1.0, (0, 0))]
-    assert align(pair).whole == (0, 0)
+    # Every step fits a gradient equally well, so each leaves within chance of what no shift
+    # leaves on the same pixels (the one that drops the noisy side no longer scores 0.69).
+    assert found[-1] == (1.0, (0, 0)) and min(score for score, _ in found) > 0.99
+    alignment = align(pair)
+    assert alignment.whole == (0, 0) and alignment.x is None and alignment.y is None
 
 
 def _smooth_scene(seed, rows=288, cols=384, length=6):
@@ -986,16 +988,16 @@ def _smooth_scene(seed, rows=288, cols=384, length=6):
     return np.clip(np.rint(65535 * (0.5 + 0.1 * s / s.std())), 0, 65535).astype(np.uint16)
 
 
-def test_two_unrelated_smooth_scenes_give_no_step_at_all():
-    # Smooth scenes make y correlated with a shifted x by chance far more than white noise does,
-    # so a margin counted over every pixel would keep steps; counted over the independent
-    # spectral bins of x it keeps none in 20 pairs (chance 5e-5 per candidate).
-    kept = []
+def test_two_unrelated_smooth_scenes_never_give_a_shift_without_a_failed_check():
+    # A step that leaves a little less than no shift is taken as a candidate whatever its
+    # margin, so by chance about half of the candidates are; what stops a wrong shift being
+    # reported clean is the plane and correlation checks that follow.
     for seed in range(20):
         pair = pair_images(from_array(_smooth_scene(1000 + seed)), from_array(_smooth_scene(seed)))
-        sp = compare_module._spectra(pair.x, pair.y, pair.usable)
-        kept += compare_module._step_candidates(sp, pair.x.shape)[:-1]
-    assert kept == []
+        alignment = align(pair)
+        shifted = alignment.x is not None or alignment.y is not None
+        clean = all(c.passed for c in alignment.checks_x + alignment.checks_y)
+        assert not (shifted and clean), (seed, alignment.x, alignment.y)
 
 
 def test_a_true_step_scores_far_below_one_and_the_unknown_axis_gets_no_step():
@@ -1023,3 +1025,85 @@ def test_blind_spots_name_the_window_weight_of_uneven_noise_and_the_aliased_shif
         spots = " ".join(r[name].blind_spots)
         assert "enlarged or aliased" in spots and "too small" in spots and "0.003" in spots
         assert "reliable" not in spots.lower() and "correct" not in spots.lower()
+
+
+def _power_law_pair(n, slope, amplitude, noise, shift, seed, pad=64):
+    """A scene with power 1/f^(2 slope) (most contrast in a few low bins) seen at a true shift.
+
+    The test picture is the same scene moved by `shift` (rows, columns) with white noise
+    added; both are in levels around 128, so the shift is exact for the integer values used.
+    """
+    size = n + 2 * pad
+    spectrum = np.fft.rfft2(np.random.default_rng(seed).standard_normal((size, size)))
+    radius = np.hypot(np.fft.fftfreq(size)[:, None], np.fft.rfftfreq(size)[None])
+    radius[0, 0] = 1
+    field = np.fft.irfft2(spectrum * radius**-slope, s=(size, size))
+    field = (field - field.mean()) / field.std()
+    inner = field[pad : pad + n, pad : pad + n]
+    k = amplitude / inner.std()
+    moved = field[pad - shift[0] : pad - shift[0] + n, pad - shift[1] : pad - shift[1] + n] * k
+    x = 128 + inner * k
+    y = 128 + moved + noise * np.random.default_rng(seed + 999).standard_normal((n, n))
+    return (x / 255).astype(np.float32), (y / 255).astype(np.float32)
+
+
+@pytest.mark.parametrize("seed", [101, 103, 104])
+def test_a_true_large_shift_is_read_on_a_scene_with_most_of_its_contrast_in_few_low_bins(seed):
+    # 1/f^1.2 at 512 x 512, contrast sd 10, noise 15: the true step (30, 60) leaves only 0.36
+    # less than no shift does, and a margin of chi-square 20 over the bins refused it.
+    x, y = _power_law_pair(512, 1.2, 10, 15, (30, 60), seed)
+    alignment = align(pair_images(from_array(y, white=1.0), from_array(x, white=1.0)))
+    assert alignment.whole == (30, 60)
+    assert alignment.x == pytest.approx(60, abs=0.5) and alignment.y == pytest.approx(30, abs=0.5)
+    assert all(c.passed for c in alignment.checks_x + alignment.checks_y)
+
+
+@pytest.mark.parametrize("seed", [200, 201, 202])
+def test_a_shift_that_cannot_be_fitted_leaves_no_step_behind(seed):
+    # A true step of (30, 60) under texture of sd 3 and noise of 25: the candidate step is found
+    # but too few bins rise above the noise to fit the rest, so the shift is unknown and so is
+    # the step.
+    x, y = _power_law_pair(256, 1.0, 3, 25, (30, 60), seed)
+    pair = pair_images(from_array(y, white=1.0), from_array(x, white=1.0))
+    alignment = align(pair)
+    assert alignment.x is None and alignment.y is None
+    assert alignment.whole == (0, 0)
+    assert alignment.details["whole_pixels_x"] == alignment.details["whole_pixels_y"] == 0
+    assert alignment.spectra is not None and alignment.spectra.reference.shape == pair.shape
+    r = {
+        q.name: q
+        for q in compare_module.compare(from_array(y, white=1.0), from_array(x, white=1.0))
+    }
+    assert r["difference_unrelated"].details["pixels"] == pair.shape[0] * pair.shape[1]
+
+
+def test_a_ramp_cannot_tell_an_unmeasured_shift_from_an_offset_and_the_blind_spot_says_so():
+    # Stripes along y over a ramp across x: the shift along x (6 pixels) cannot be measured, so
+    # the picture is not moved along x, and 6 pixels of a ramp of 40 / 256 levels per pixel
+    # (0.94 level) end up in the offset. This is the known limit the blind spot names.
+    n = 256
+    rg = np.random.default_rng(3)
+    fy, phase = rg.uniform(0.02, 0.3, 30), rg.uniform(0, 2 * np.pi, 30)
+    amp = fy**-0.5
+    amp = 12 * amp / np.sqrt((amp**2).sum() / 2)
+
+    def picture(sx, sy):
+        rows = np.arange(n)[:, None] - sy
+        stripes = (amp * np.cos(2 * np.pi * fy * rows[..., None] + phase)).sum(-1) * np.ones((1, n))
+        return 128 + stripes + 40 * ((np.arange(n)[None, :] - sx) / n - 0.5)
+
+    y = picture(6, 2) + 3 * np.random.default_rng(1).standard_normal((n, n))
+    r = {
+        q.name: q
+        for q in compare_module.compare(
+            from_array((y / 255).astype(np.float32), white=1.0),
+            from_array((picture(0, 0) / 255).astype(np.float32), white=1.0),
+        )
+    }
+    assert r["shift_x"].value is None and r["shift_y"].value == pytest.approx(2, abs=0.05)
+    offset = r["offset"]
+    assert offset.value is not None
+    assert offset.value * 255 == pytest.approx(-6 * 40 / n, abs=3 * offset.spread * 255)
+    spots = " ".join(offset.blind_spots)
+    assert "a ramp across the picture cannot tell a shift from an offset" in spots
+    assert "reliable" not in spots.lower() and "correct" not in spots.lower()

@@ -75,8 +75,6 @@ HOLE_REACH = 2
 MAX_HOLE_SHARE = 0.002
 # Windows moved by fractions this close are taken as the same window (about 1e-9 of its slope).
 SAME_FRACTION = 1e-6
-# A whole pixel step other than none has to beat no shift by this many chi-square units.
-STEP_CHANCE = 20.0
 # A shift scatter above a quarter pixel cannot tell a half-pixel shift from none.
 MAX_SHIFT_SPREAD = 0.25
 # After the whole pixel part, the rest must lie within this. A larger rest means
@@ -197,6 +195,12 @@ OFFSET_BLIND_SPOTS = (
     "level high, at 3 to 5% 0.04 to 0.5 level high (noise of 2 to 8 levels)",
     "the offset is read as the windowed means: pictures that differ in a way the window "
     "weights unevenly, such as a vignette, move it more than the stated scatter",
+    "when the shift along an axis could not be measured the picture is not moved along it, and "
+    "a ramp across the picture cannot tell a shift from an offset: the offset takes up the "
+    "ramp's slope times the shift, which the stated scatter, that allows half a pixel, does "
+    "not cover (stripes along y over a ramp of 40 levels across 256 pixels, a true shift of 6 "
+    "pixels along x and a true offset of 0 read an offset of about -0.9 level, with a stated "
+    "scatter of 0.3 and every check passed)",
 )
 NOISE_BLIND_SPOTS = (
     "rotation, scaling and local movement are not modelled; an edge that sits in a "
@@ -538,11 +542,10 @@ def _step_candidates(
     no shift cannot win by its crop alone: on a gradient with noise that grows along x every
     step fits equally well, and the step whose crop drops the noisy side used to win (5.84
     against 8.46 levels, with the shift unknown). A candidate other than (0, 0) is kept
-    only when it beats no shift by more than chance: with R0 and R the two residual
-    variances, (R0 / R - 1) times n_eff has to reach STEP_CHANCE. n_eff is the number of
-    bins that carry the reference's power, (sum P)^2 / sum P^2, capped at the pixels used;
-    under no gain at all (R0 / R - 1) n_eff is about chi-square with 2 degrees of freedom,
-    so 20 is a chance of 5e-5 for one candidate.
+    only when it leaves less than no shift does on those pixels. No margin is asked for: a
+    threshold that is chi-square under no gain at all (R0 / R - 1 times the independent bins
+    of the reference) refused true steps of 30 and 60 pixels on scenes with most of their
+    contrast in a few low bins, where the true step's gain over no shift is small in R0 / R.
 
     The residual, not the standard deviation of y - x, because a gain other than 1 changes
     which candidate wins on the plain difference: its variance is (g^2 + 1 - 2 g r) times
@@ -559,8 +562,6 @@ def _step_candidates(
     candidates = {(0, 0)}
     for z in (unit, spectra.cross):
         candidates.update(_peaks(np.fft.irfft2(z, s=shape), PEAK_CANDIDATES))
-    weight = spectra.power * spectra.multiplicity
-    n_eff = float(weight.sum()) ** 2 / max(float((weight * spectra.power).sum()), 1e-300)
     # Every stride-th pixel pair is enough to rank the candidates and keeps a 4K picture fast.
     stride = max(1, math.isqrt(spectra.pixels // CANDIDATE_PIXELS))
     found = []
@@ -587,7 +588,7 @@ def _step_candidates(
             if var_0 > 0
             else float(b.var())
         )
-        if left_0 <= 0 or (left_0 / max(left, 1e-300) - 1) * min(n_eff, a.size) < STEP_CHANCE:
+        if left_0 <= 0 or left >= left_0:
             continue
         found.append((math.sqrt(left / left_0), whole))
     return sorted(found)
@@ -886,9 +887,8 @@ def align(pair: Pair) -> Alignment:
         short = Check(
             "enough_pixels", False, f"after the whole pixel shift {whole} too little is shared"
         )
-        return replace(
-            empty, whole=whole, checks_x=base_checks + (short,), checks_y=base_checks + (short,)
-        )
+        # No shift is read, so no step is known either: nothing that crops after this may use it.
+        return replace(empty, checks_x=base_checks + (short,), checks_y=base_checks + (short,))
     # On a smooth scene few bins carry the peak and it can land a pixel off. The plane
     # fit then finds a rest of about a pixel; moving the whole pixel part by that rest
     # and fitting again puts the rest back under half a pixel.
@@ -920,10 +920,12 @@ def align(pair: Pair) -> Alignment:
     }
     if fit is None:
         none = Check("has_structure", False, "too few bins rise above the noise to fit a shift")
+        # No shift is read on either axis, so no step is known: the step that was a pick among
+        # candidates would crop the pictures for whatever reads them after this.
+        details["whole_pixels_x"] = details["whole_pixels_y"] = 0
         return replace(
             empty,
-            whole=whole,
-            spectra=spectra,
+            spectra=first,
             checks_x=base_checks + (none,),
             checks_y=base_checks + (none,),
             details=details,
@@ -1161,9 +1163,12 @@ CURVATURE_NOTE = (
 def _unknown_fraction_error(alignment: Alignment) -> float:
     """Scatter, in full scale, that an unmeasured fraction of a pixel adds to the offset.
 
-    The whole pixel part comes from the peak, so along an axis whose shift could not
-    be measured the rest is anywhere in half a pixel either way: a uniform spread of
-    sd 1/sqrt(12). The reference's mean slope along that axis turns it into brightness.
+    Along an axis whose shift could not be measured the picture is not moved at all, and the
+    whole pixel step along it is set to 0 as well, so the shift there is open to any size, not
+    to half a pixel. This takes half a pixel either way, a uniform spread of sd 1/sqrt(12),
+    which is what a step found by the peak would leave; it understates a shift of more pixels.
+    The reference's mean slope along that axis turns the shift into brightness, which the
+    offset then takes up (OFFSET_BLIND_SPOTS has a case where it is off by 0.9 level).
     """
     sp = alignment.spectra
     if sp is None or (alignment.x is not None and alignment.y is not None):
