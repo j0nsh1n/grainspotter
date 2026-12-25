@@ -605,17 +605,135 @@
 <p>On a strongly textured picture with 4 levels of planted noise, the one-picture rule of section 2 reads 16.3 levels, because it takes the texture for noise. The comparison reads 4.0.</p>
 <p>When the gain is within three stated scatters of 1, or could not be read, the analyzer uses the plain difference <var>y</var> − <var>x</var>. For two 8-bit grey files that difference is a whole number, so the median on a grid from section 2 still applies.</p>
 
+<h3>Lost detail told apart from noise</h3>
+<p>The remainder of the last step has a weakness. Detail that the test picture lost is still in the reference, so it is still in the difference, and the median rule counts it as noise. Waves can tell the two apart. Lost detail is a weaker copy of the reference. Noise is a copy of nothing.</p>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><mtext>error</mtext><mrow><mo>(</mo><mi>T</mi><mo>)</mo></mrow><mo>=</mo><mo>∑</mo><msup><mrow><mrow><mo>|</mo><mi>Y</mi><mo>−</mo><mi>T</mi><mi>X</mi><mo>|</mo></mrow></mrow><mrow><mn>2</mn></mrow></msup></mrow></math></div>
+<p>First the measured shift is taken out of <var>Y</var>: each wave is turned back by the angle the shift gave it, so that matching waves are in step. Then sort the waves by how fine they are, into rings of nearly equal frequency <var>f</var>. Inside one ring, look for the number <var>T</var> that makes <var>T</var> times the reference's waves <var>X</var> fit the test picture's waves <var>Y</var> best. Best means the smallest sum of squared errors.</p></li>
+<li><div class="m"><math display="block"><mrow><mfrac><mrow><mi>d</mi><mtext>&#160;error</mtext></mrow><mrow><mi>d</mi><mi>T</mi></mrow></mfrac><mo>=</mo><mo>−</mo><mn>2</mn><mo>∑</mo><mi>X</mi><mrow><mo>(</mo><mi>Y</mi><mo>−</mo><mi>T</mi><mi>X</mi><mo>)</mo></mrow><mo>=</mo><mn>0</mn><mspace width="0.8em"/><mo>⇒</mo><mspace width="0.8em"/><mi>T</mi><mo>=</mo><mfrac><mrow><mo>∑</mo><mi>X</mi><mi>Y</mi></mrow><mrow><mo>∑</mo><msup><mrow><mrow><mo>|</mo><mi>X</mi><mo>|</mo></mrow></mrow><mrow><mn>2</mn></mrow></msup></mrow></mfrac></mrow></math></div>
+<p>At the smallest error the derivative is zero. Each term is a square, so the chain rule gives 2 times the bracket times −<var>X</var>. Solve for <var>T</var>. It is the share of this detail that survived, times the gain. It is also the slope from the start of the gain section, now taken among waves of one size, so coarse and fine detail no longer mix. Waves are complex numbers, and <var>X</var><var>Y</var> stands for the part of the product in which the two are in step.</p></li>
+<li><div class="m"><math display="block"><mrow><mi>N</mi><mo>=</mo><mi>Y</mi><mo>−</mo><mi>T</mi><mi>X</mi></mrow></math></div>
+<p>Take that copy away. Detail that was weakened by the same share across the ring leaves with it, whatever that share is. What stays is in the test picture and not in the reference. If the share varies inside the ring, as after a strong blur or a blur in one direction, some of the reference stays behind too.</p></li>
+<li><div class="m"><math display="block"><mrow><mtext>level of a ring</mtext><mo>=</mo><msqrt><mrow><mfrac><mrow><mo>∑</mo><msup><mrow><mrow><mo>|</mo><mi>N</mi><mo>|</mo></mrow></mrow><mrow><mn>2</mn></mrow></msup></mrow><mrow><mi>E</mi><mo>×</mo><mrow><mo>(</mo><mi>m</mi><mo>−</mo><mfrac><mrow><mi>B</mi></mrow><mrow><mn>2</mn></mrow></mfrac><mo>)</mo></mrow></mrow></mfrac></mrow></msqrt></mrow></math></div>
+<p>The square root of the mean energy of what is left, for a ring of <var>m</var> waves. <var>E</var> is the sum of the squared window values, which turns the energy of a wave back into a spread per pixel. Pixels stuck at black or white carry no noise, so they are left out of <var>E</var>. Each wave has two parts, so the ring holds 2<var>m</var> numbers. If all of them were independent, fitting <var>T</var> would use up one. The window ties neighbouring waves together, and the fit uses up about <var>B</var> of them instead, where <var>B</var> is the window factor from the shift, 3.78. Half of that, 1.89, comes off <var>m</var>.</p></li>
+<li class="result"><div class="m"><math display="block"><mrow><mtext>white noise:&#160;</mtext><mtext>level of every ring</mtext><mo>=</mo><mi>σ</mi></mrow></math></div>
+<p>White noise puts the same energy into every wave, as section 6 showed. So its level is <var>σ</var> in every ring. The analyzer starts at the finest ring, goes down as long as the rings agree, and reports the level they share.</p></li>
+</ol>
+<p>A made-up example with four waves, written as plain numbers. Half of the detail survived, and noise of size 1 was added.</p>
+<table>
+<tr><th>Row</th><th class="num">Wave 1</th><th class="num">Wave 2</th><th class="num">Wave 3</th><th class="num">Wave 4</th><th class="num">Level</th></tr>
+<tr><td>Reference <var>X</var></td><td class="num">4</td><td class="num">2</td><td class="num">−4</td><td class="num">−2</td><td class="num"></td></tr>
+<tr><td>Noise that was added</td><td class="num">1</td><td class="num">−1</td><td class="num">1</td><td class="num">−1</td><td class="num">1</td></tr>
+<tr><td>Test picture <var>Y</var>, half of <var>X</var> plus the noise</td><td class="num">3</td><td class="num">0</td><td class="num">−1</td><td class="num">−2</td><td class="num"></td></tr>
+<tr><td>Plain difference <var>Y</var> − <var>X</var></td><td class="num">−1</td><td class="num">−2</td><td class="num">3</td><td class="num">0</td><td class="num">1.87</td></tr>
+<tr><td>With the copy taken away, <var>Y</var> − <var>T</var><var>X</var></td><td class="num">1</td><td class="num">−1</td><td class="num">1</td><td class="num">−1</td><td class="num">1</td></tr>
+</table>
+<p>Step 2 gives <var>T</var> = (12 + 0 + 4 + 4) ÷ (16 + 4 + 16 + 4) = 20 ÷ 40 = 0.5, so half survived. Taking half of <var>X</var> away leaves exactly the noise that was added, with level √(4 ÷ 4) = 1. The plain difference has level √(14 ÷ 4) = 1.87, because it counts the lost half as noise. The <var>B</var>/2 of step 4 is left out here to keep the numbers simple.</p>
+<p>Try one: <var>X</var> = 2, −2, 4 and <var>Y</var> = 1, −1, 2. What is <var>T</var>, and how much noise is there?</p>
+<details class="data"><summary>Answer</summary><p><var>T</var> = (2 + 2 + 8) ÷ (4 + 4 + 16) = 12 ÷ 24 = 0.5. Then <var>Y</var> − 0.5 × <var>X</var> is 0, 0, 0. Half of the detail was lost and no noise was added.</p></details>
+<p>On a real picture the finest rings matter most, as the chart shows.</p>
+
+<figure class="demo">
+<svg class="plot" viewBox="0 0 520 262" width="520" role="img" aria-label="Energy that is not in the reference, against how fine the detail is. It rises to 7 levels at middle frequencies and settles at 4 levels at high ones.">
+<line class="axis" x1="46" x2="506" y1="216.0" y2="216.0"/><text x="40" y="220.0" text-anchor="end">0</text>
+<line class="grid" x1="46" x2="506" y1="166.0" y2="166.0"/><text x="40" y="170.0" text-anchor="end">2</text>
+<line class="grid" x1="46" x2="506" y1="116.0" y2="116.0"/><text x="40" y="120.0" text-anchor="end">4</text>
+<line class="grid" x1="46" x2="506" y1="66.0" y2="66.0"/><text x="40" y="70.0" text-anchor="end">6</text>
+<line class="grid" x1="46" x2="506" y1="16.0" y2="16.0"/><text x="40" y="20.0" text-anchor="end">8</text>
+<text x="46.0" y="234" text-anchor="middle">0</text>
+<text x="107.3" y="234" text-anchor="middle">0.1</text>
+<text x="168.7" y="234" text-anchor="middle">0.2</text>
+<text x="230.0" y="234" text-anchor="middle">0.3</text>
+<text x="291.3" y="234" text-anchor="middle">0.4</text>
+<text x="352.7" y="234" text-anchor="middle">0.5</text>
+<text x="414.0" y="234" text-anchor="middle">0.6</text>
+<text x="475.3" y="234" text-anchor="middle">0.7</text>
+<text x="276" y="254" text-anchor="middle">Frequency f (waves per pixel): coarse shapes on the left, fine detail on the right</text>
+<line class="s2 rule dash" x1="46" x2="506" y1="36.0" y2="36.0"/><text class="lab" x="506" y="30.0" text-anchor="end">plain remainder: 7.2 levels</text>
+<line class="ink rule" x1="303.6" x2="506" y1="115.4" y2="115.4"/><text class="lab" x="456.9" y="133.4" text-anchor="end">level the finest rings agree on: 4.03</text>
+<circle class="s1 dot" cx="56.6" cy="120.5" r="4"/>
+<circle class="s1 dot" cx="69.6" cy="113.4" r="4"/>
+<circle class="s1 dot" cx="84.6" cy="104.7" r="4"/>
+<circle class="s1 dot" cx="99.6" cy="99.8" r="4"/>
+<circle class="s1 dot" cx="114.9" cy="98.3" r="4"/>
+<circle class="s1 dot" cx="130.2" cy="96.9" r="4"/>
+<circle class="s1 dot" cx="145.5" cy="86.7" r="4"/>
+<circle class="s1 dot" cx="160.8" cy="77.5" r="4"/>
+<circle class="s1 dot" cx="175.9" cy="66.4" r="4"/>
+<circle class="s1 dot" cx="191.2" cy="52.4" r="4"/>
+<circle class="s1 dot" cx="206.3" cy="47.0" r="4"/>
+<circle class="s1 dot" cx="221.8" cy="42.0" r="4"/>
+<circle class="s1 dot" cx="237.0" cy="50.3" r="4"/>
+<circle class="s1 dot" cx="252.1" cy="70.6" r="4"/>
+<circle class="s1 dot" cx="267.4" cy="84.9" r="4"/>
+<circle class="s1 dot" cx="282.8" cy="100.8" r="4"/>
+<circle class="s1 dot" cx="298.0" cy="110.1" r="4"/>
+<circle class="s1 dot" cx="313.3" cy="115.6" r="4"/>
+<circle class="s1 dot" cx="328.6" cy="115.3" r="4"/>
+<circle class="s1 dot" cx="344.0" cy="116.7" r="4"/>
+<circle class="s1 dot" cx="358.7" cy="113.6" r="4"/>
+<circle class="s1 dot" cx="374.4" cy="116.0" r="4"/>
+<circle class="s1 dot" cx="390.3" cy="113.8" r="4"/>
+<circle class="s1 dot" cx="406.0" cy="117.0" r="4"/>
+<circle class="s1 dot" cx="421.1" cy="116.2" r="4"/>
+<circle class="s1 dot" cx="436.5" cy="112.7" r="4"/>
+<circle class="s1 dot" cx="451.5" cy="115.9" r="4"/>
+<circle class="s1 dot" cx="465.8" cy="112.8" r="4"/>
+<circle class="s1 dot" cx="476.7" cy="134.6" r="4"/>
+</svg>
+<div class="legend"><span><i class="s1"></i>level of each ring, in levels of 255</span><span><i class="ink"></i>reported level</span><span><i class="s2"></i>reading of the plain remainder</span></div>
+<figcaption><b>What to look for.</b> A picture was halved, enlarged again, and then given 4 levels of noise. From 0.43 on the dots lie flat at 4. The last one, in the corner of the spectrum, holds few waves, scatters more and is left out. The hump below that is not noise. Halving a picture folds some of its finest detail onto coarser waves, where it is no copy of the reference at the same place. Enlarging also leaves faint copies of coarse waves at finer frequencies, and those make up most of the hump above 0.25. The plain remainder counts hump and lost detail alike and reads 7.2. The finest rings read 4.03, and rounding to whole levels makes the true value √(16 + 1/12) = 4.01.</figcaption>
+</figure>
+<p>The analyzer prints both readings. When they disagree by more than three times their combined scatter plus a tenth of the larger one, a check on the plain reading fails. Lost detail is one reason. Noise that is stronger in some parts of the picture is another, and so are a few very bright stray pixels, because the plain rule takes a median and this one a mean. The same picture without any noise reads 5.9 levels by the plain rule and 0.29 by this one, which is the 1/√12 = 0.289 that rounding leaves.</p>
+<p>Why the pixels at black must stay out of <var>E</var>: take a picture whose top half is black, with noise of 8 levels in the bottom half. Averaged over everything the noise would read √((8² + 0²) ÷ 2) = 5.66. With the black half left out, the test run read 8.04.</p>
+<p>The transfer <var>T</var> divided by the gain is worth reading on its own. It says which share of the detail survived at each size, as far down as the noise lets it be read. The report lists it ring by ring, and the command prints the frequency where it falls through one half. For a Gaussian blur of width <var>w</var> that point can be worked out, because its transfer is known:</p>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><msup><mi>e</mi><mrow><mrow><mo>−</mo><mn>2</mn><msup><mrow><mrow><mo>(</mo><mi>π</mi><mi>w</mi><mi>f</mi><mo>)</mo></mrow></mrow><mrow><mn>2</mn></mrow></msup></mrow></mrow></msup><mo>=</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac><mspace width="0.8em"/><mo>⇒</mo><mspace width="0.8em"/><mi>f</mi><mo>=</mo><mfrac><mrow><msqrt><mrow><mfrac><mrow><mi>ln</mi><mn>2</mn></mrow><mrow><mn>2</mn></mrow></mfrac></mrow></msqrt></mrow><mrow><mi>π</mi><mi>w</mi></mrow></mfrac></mrow></math></div>
+<p>Take the logarithm of both sides and solve for <var>f</var>. With <var>w</var> = 1.5 pixels this gives 0.125 waves per pixel, a wave of 8 pixels. The analyzer read 0.126.</p></li>
+</ol>
+
+<h3>On real renders</h3>
+<p>One scene was rendered in Blender at 960 by 540 pixels: once with 4096 samples per pixel as the reference, then with few samples. No formula gives the true noise of a render, but two renders with different random seeds do. They share the scene, and only the noise differs:</p>
+<ol class="steps">
+<li class="result"><div class="m"><math display="block"><mrow><mtext>Var</mtext><mo>(</mo><mi>A</mi><mo>−</mo><mi>B</mi><mo>)</mo><mo>=</mo><msup><mi>σ</mi><mn>2</mn></msup><mo>+</mo><msup><mi>σ</mi><mn>2</mn></msup><mspace width="0.8em"/><mo>⇒</mo><mspace width="0.8em"/><mi>σ</mi><mo>=</mo><mfrac><mrow><mtext>spread of&#160;</mtext><mi>A</mi><mo>−</mo><mi>B</mi></mrow><msqrt><mn>2</mn></msqrt></mfrac></mrow></math></div>
+<p>The scene cancels in the difference. The variances of independent noise add, as in section 1. The analyzer never sees the second render, so this is a fair test. The reference has a little noise of its own. With 4096 samples it adds about 3% to the readings at 256 samples and less to the others.</p></li>
+</ol>
+<table>
+<tr><th>Samples per pixel</th><th class="num">Typical noise, true</th><th class="num">Plain remainder read</th><th class="num">Mean-square noise, true</th><th class="num">Finest rings read</th></tr>
+<tr><td>16</td><td class="num">3.02</td><td class="num">2.98</td><td class="num">8.29</td><td class="num">9.69</td></tr>
+<tr><td>64</td><td class="num">1.37</td><td class="num">1.36</td><td class="num">3.83</td><td class="num">3.78</td></tr>
+<tr><td>256</td><td class="num">0.65</td><td class="num">0.65</td><td class="num">1.90</td><td class="num">2.07</td></tr>
+</table>
+<p>All values are levels of 255. The typical noise is the median rule applied to the difference of the two seeds. For a median the √2 is exact only where the noise is a bell curve, so that column is close and not exact. The mean-square noise is weighted by the window, as the second reading is. Three things stand out.</p>
+<ul>
+<li>Both readings follow their own truth, the first within about 1% and the second within 17%. They differ from each other by about three times, for two reasons. The noise is uneven, and a mean square counts the strong spots that a median ignores, which gives a factor of nearly 2. The window weighs the middle most, where this scene is noisier, which gives about 1.5 more.</li>
+<li>Checks fail on every one of these readings, and they should. Render noise is not a bell curve and its rings do not agree, so one number does not describe it.</li>
+<li>Four times the samples should halve the noise, since the spread of a mean falls with the square root of the count. From 16 to 64 to 256 samples the typical noise went 3.02, 1.37, 0.65, a little faster than half each time.</li>
+</ul>
+<p>The shift can be tested the same way. With the camera moved by exactly half a pixel to the side, the analyzer read 0.503 across and 0.001 down, and a gain of 1.000.</p>
+<p>The same scene was also rendered at half and at quarter size and enlarged. Along a row or a column, a half-size picture can hold no wave finer than 0.25 waves per pixel of the full size, and a quarter-size one none finer than 0.125. Diagonal waves can reach 1.41 times that.</p>
+<table>
+<tr><th>Enlarged with</th><th class="num">Half size: half the detail kept up to</th><th class="num">Quarter size</th></tr>
+<tr><td>Bilinear</td><td class="num">0.160</td><td class="num">0.085</td></tr>
+<tr><td>Bicubic</td><td class="num">0.191</td><td class="num">0.097</td></tr>
+<tr><td>Lanczos</td><td class="num">0.213</td><td class="num">0.103</td></tr>
+</table>
+<p>Every value lies below the limit for rows and columns, and the sharper methods keep more. There is one flaw. These pictures did not move, yet the analyzer read shifts of up to 0.11 pixel, with a stated scatter of 0.003 to 0.014. The renderer is not to blame, because averaging the reference itself down to half size gives nearly the same false shift. A likely cause is detail folded onto coarser waves. It follows the scene and is not random, so the scatter formula does not see it. On an enlarged picture, treat a shift of about a tenth of a pixel as no shift.</p>
+
 <h3>What it assumes, and how it fails</h3>
 <table>
 <tr><th>It assumes</th><th>False when</th><th>Then</th></tr>
 <tr><td>The reference is clean.</td><td>The reference has noise of its own.</td><td>The variances add, as in section 1. Noise of 5 levels in each picture gives √(25 + 25) = 7.07, and the test run read 7.07.</td></tr>
 <tr><td>One shift fits the whole picture.</td><td>The test picture is scaled or rotated, or something in it moved.</td><td>Different parts of the picture show different shifts. The analyzer measures each quarter on its own and fails a check when they differ by more than 0.003 pixel per pixel of distance. In tests it marked a rotation of 0.3 degrees and a zoom of 0.4%. Smaller ones, or one object that moved, can pass and still pull the gain far off.</td></tr>
-<tr><td>Lost detail is not noise.</td><td>The test picture was blurred, denoised or enlarged.</td><td>The lost detail stays in the remainder and is counted as noise. An enlarged picture with no noise at all read 5.9 levels, and the whiteness check marked it. The check does not always notice: one enlarged with the sharper Lanczos method read 4.0 levels and passed. The planned curve of detail kept at each scale is meant to tell the two apart.</td></tr>
+<tr><td>Lost detail is not noise.</td><td>The test picture was blurred, denoised or enlarged.</td><td>The lost detail stays in the remainder and is counted as noise. An enlarged picture with no noise at all read 5.9 levels, and the whiteness check marked it. The whiteness check does not always notice, and one enlarged with the sharper Lanczos method read 4.0 levels and passed it. The comparison of the two noise readings marks both.</td></tr>
 <tr><td>Brightness changes along a straight line.</td><td>A tone curve or a different exposure curve.</td><td>The gain and offset describe the best straight line and miss the curve.</td></tr>
 <tr><td>Both pictures show the full range of brightness.</td><td>Noise was cut off at black or white in one of them.</td><td>Only the upward half of the noise survives near black, which pulls the gain down and the offset up. A check fails when more than 1% of the pixels are at a limit in one picture and not in the other.</td></tr>
+<tr><td>Detail of one size is weakened equally.</td><td>A strong blur, or a blur in one direction.</td><td>One number per ring does not fit all its waves. Part of the lost detail stays in the rings and is counted as unrelated. Usually the rings then disagree and a check fails.</td></tr>
+<tr><td>The noise is equally strong everywhere.</td><td>Noise that grows with brightness, or toward the edges.</td><td>Both readings give one number for all of it. The second one weighs the middle of the picture most, because the window fades to the borders.</td></tr>
+<tr><td>The noise reaches the finest waves.</td><td>The noise itself was smoothed, as after denoising or JPEG.</td><td>The finest rings hold less than the rest, and the second reading comes out too low. A check fails when the rings disagree. On a small picture, lightly smoothed noise can pass.</td></tr>
 <tr><td>The coarse waves carry enough contrast.</td><td>Small or flat pictures.</td><td>No gain is reported. A square picture needs at least 45 pixels a side.</td></tr>
 </table>
-<p class="src">The example readings come from generated pictures with planted values, between 256 and 960 pixels a side. No real render has been measured yet.</p>
+<p class="src">Apart from the renders, the example readings come from generated pictures with planted values, between 256 and 960 pixels a side.</p>
 </section>
 
 <!-- ================================================================ -->
@@ -628,7 +746,7 @@
   <li><b>Banding</b>, visible steps in gradients that should be smooth.</li>
   <li><b>Resampling and aliasing</b>, the traces an enlargement leaves, and jagged edges.</li>
   <li><b>Noise spectrum</b>, a full description of non-white noise in place of the single ratio of section 8.</li>
-  <li><b>Detail kept at each scale</b>, the whole curve of section 9 and not only its start, with a map of where the pictures differ.</li>
+  <li><b>A map of the difference</b>, to show where in the picture section 9 finds it.</li>
 </ul>
 
 <h3>Sources</h3>
