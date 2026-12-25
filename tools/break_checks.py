@@ -24,6 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "noise_analyzer"
 M, IM, R, C = "measure.py", "image.py", "report.py", "cli.py"
 CMP = "compare.py"
+DET = "detail.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -175,12 +176,14 @@ BREAKS = [
     ("offset reference mean under the unmoved window", [(CMP, "            reference_mean = float((moved * sp.reference).sum()) / weight_sum\n", "            pass\n")]),
     ("offset spread without the pixel term", [(CMP, "        + ((noise or 0.0) * transfer.window_share) ** 2\n", "")]),
     ("offset spread without the unknown fraction", [(CMP, "        + _unknown_fraction_error(alignment) ** 2\n", "")]),
-    ("limits check never fails", [(CMP, "            pair.mismatch <= MAX_LIMIT_MISMATCH,\n", "            True,\n")]),
+    ("limits check never fails", [(CMP, "        pair.mismatch <= MAX_LIMIT_MISMATCH,\n", "        True,\n")]),
     ("wide allowance for limits that differ", [(CMP, "MAX_LIMIT_MISMATCH = 0.01\n", "MAX_LIMIT_MISMATCH = 0.2\n")]),
     ("limits that differ counted from the test picture only", [(CMP, "usable & (limited_test ^ limited_reference)", "usable & limited_test")]),
     ("limits that match counted as different", [(CMP, "usable & (limited_test ^ limited_reference)", "usable & (limited_test | limited_reference)")]),
     ("missing pixels pull left out of the shift spread", [(CMP, "            HOLE_PULL * holes * abs(fractions[i]),\n", "            0.0,\n")]),
-    ("plane checks left out of gain and offset", [(CMP, "    checks.extend(alignment.plane)\n", "")]),
+    ("plane checks left out of gain and offset", [(CMP, "    checks.extend(alignment.plane)\n    checks.append(_limits_check(pair))\n    if alignment.spectra is not None:\n", "    checks.append(_limits_check(pair))\n    if alignment.spectra is not None:\n")]),
+    ("plane checks left out of the detail readings", [(CMP, "    checks.extend(alignment.plane)\n    checks.append(_limits_check(pair))\n    sp = alignment.spectra\n", "    checks.append(_limits_check(pair))\n    sp = alignment.spectra\n")]),
+    ("limits check left out of the detail readings", [(CMP, "    checks.append(_limits_check(pair))\n    sp = alignment.spectra\n", "    sp = alignment.spectra\n")]),
     ("plane fits never fails", [(CMP, "strain is not None and strain <= MAX_STRAIN,", "True,")]),
     ("plane fits allows a wide strain", [(CMP, "MAX_STRAIN = 0.003\n", "MAX_STRAIN = 0.05\n")]),
     ("plane fits allows no strain at all", [(CMP, "MAX_STRAIN = 0.003\n", "MAX_STRAIN = 0.0003\n")]),
@@ -220,11 +223,53 @@ BREAKS = [
     ("blind spots left off the added noise", [(CMP, "blind_spots=NOISE_BLIND_SPOTS,\n", "blind_spots=(),\n")]),
     # the reference comparison: the command and the report
     ("reference that cannot be read becomes a traceback", [(C, "        except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n", "        except KeyError as exc:\n")]),
-    ("reference that does not match becomes a traceback", [(C, "            comparison = compare(image, reference)\n        except ValueError as exc:\n", "            comparison = compare(image, reference)\n        except KeyError as exc:\n")]),
+    ("reference that does not match becomes a traceback", [(C, "            comparison, curve = compare_with_curve(image, reference)\n        except ValueError as exc:\n", "            comparison, curve = compare_with_curve(image, reference)\n        except KeyError as exc:\n")]),
     ("report can overwrite the reference", [(C, "        if out.samefile(args.reference):\n", "        if False:\n")]),
     ("flags not applied to the reference", [(C, "load_image(args.reference, transfer=args.transfer, white=args.white)", "load_image(args.reference)")]),
     ("comparison block written without a reference", [(R, '    if comparison is not None:\n        report["comparison"] = comparison\n', '    report["comparison"] = comparison\n')]),
     ("help does not say both files", [(C, '16 bits. "\n        "With --reference it applies to both files",', '16 bits",')]),
+    # detail kept per scale and the energy that is not in the reference: the ring statistics
+    ("transfer read from the size of the cross term, not its real part", [(DET, "weights=(zk * np.conj(xk)).real", "weights=np.abs(zk * np.conj(xk))")]),
+    ("residual degrees of freedom keep the one spent on T", [(DET, "        dof = 2 * m - 1\n", "        dof = 2 * m\n")]),
+    ("ring variance without the factor of two", [(DET, "variance = 2 * float(residual[k]) / (energy * dof)", "variance = float(residual[k]) / (energy * dof)")]),
+    ("ring placed at its plain mean radius", [(DET, "centre = float(weighted[k] / total[k]) if total[k] > 0 else float(plain[k] / m)", "centre = float(plain[k] / m)")]),
+    ("ring read with no power rule", [(DET, "readable = total[k] > 0 and mean_power >= RING_POWER_SNR * variance * energy", "readable = total[k] > 0")]),
+    ("rings of one bin kept", [(DET, "MIN_RING_BINS = 8\n", "MIN_RING_BINS = 1\n")]),
+    ("bins at the Nyquist column counted twice", [(DET, "        keep &= ~((fx == 0.5) & (fy <= 0))\n", "        pass\n")]),
+    ("bins of the fx = 0 column counted twice", [(DET, "    keep = (fx > 0) | ((fx == 0) & (fy > 0))\n", "    keep = fx >= 0\n")]),
+    ("variance scatter without the bandwidth", [(DET, "return variance * math.sqrt(2 * bandwidth / dof)", "return variance * math.sqrt(2 / dof)")]),
+    # the plateau of the unrelated energy
+    ("plateau tests one side only", [(DET, "gap = abs(ring.variance - pooled)", "gap = ring.variance - pooled")]),
+    ("plateau never stops", [(DET, "        if gap > PLATEAU_SCATTERS * math.hypot(own, shared) + VARIANCE_FLOOR:\n            break\n", "        if False:\n            break\n")]),
+    ("plateau stops at once", [(DET, "PLATEAU_SCATTERS = 4.0\n", "PLATEAU_SCATTERS = 0.0\n")]),
+    ("plateau tests rings of few degrees of freedom", [(DET, "MIN_PLATEAU_DOF = 40.0\n", "MIN_PLATEAU_DOF = 0.0\n")]),
+    ("plateau has no floor for rounding of the arithmetic", [(DET, "VARIANCE_FLOOR = 1e-12\n", "VARIANCE_FLOOR = 0.0\n")]),
+    ("plateau pools rings without their weights", [(DET, "pooled = (pooled * dof + ring.variance * ring.dof) / (dof + ring.dof)", "pooled = (pooled + ring.variance) / 2")]),
+    # the half point
+    ("half point line crosses the wrong level", [(DET, "    return f[0] + (t[0] - 0.5) / (t[0] - t[1]) * (f[1] - f[0])\n", "    return f[0] + (t[0] - 0.4) / (t[0] - t[1]) * (f[1] - f[0])\n")]),
+    ("gap between rings not noticed", [(DET, "        if previous[0] != index - 1:\n", "        if False:\n")]),
+    ("curve already below one half not noticed", [(DET, "        if previous is None:\n            return None, None, \"the curve is already", "        if False:\n            return None, None, \"the curve is already")]),
+    ("half point crossing read upwards", [(DET, "        if value >= 0.5:\n", "        if value <= 0.5:\n")]),
+    ("half point spread ignores the gain's error", [(DET, "return point, math.hypot(math.sqrt(total), scaled - point), None", "return point, math.sqrt(total), None")]),
+    ("half point spread from one ring", [(DET, "        for j in range(2):\n", "        for j in range(1):\n")]),
+    # the readings built from the rings
+    ("agreement check never fails", [(CMP, '"agrees_with_unrelated_noise", abs(difference) <= allowed, note, difference / allowed', '"agrees_with_unrelated_noise", True, note, difference / allowed')]),
+    ("agreement check passes when the unrelated energy is missing", [(CMP, '"agrees_with_unrelated_noise", False, "the unrelated energy could not be read; " + note', '"agrees_with_unrelated_noise", True, "the unrelated energy could not be read; " + note')]),
+    ("wide margin on the agreement check", [(CMP, "NOISE_AGREEMENT = 0.10\n", "NOISE_AGREEMENT = 5.0\n")]),
+    ("agreement check ignores the scatters", [(CMP, "NOISE_AGREEMENT_SCATTERS = 3.0\n", "NOISE_AGREEMENT_SCATTERS = 0.0\n")]),
+    ("unrelated energy not tested for being the same in every ring", [(CMP, '            "unrelated_is_white",\n            not outside,\n', '            "unrelated_is_white",\n            True,\n')]),
+    ("curve not divided by the gain", [(CMP, "            over = ring.transfer / g\n", "            over = ring.transfer\n")]),
+    ("curve spread leaves out the gain's error", [(CMP, "total = math.hypot(noise_part, abs(over) * scale_error)", "total = noise_part")]),
+    ("all rings energy taken as a plain mean over rings", [(CMP, "all_rings = sum(r.bins * r.variance for r in rings) / total_bins", "all_rings = sum(r.variance for r in rings) / len(rings)")]),
+    ("unrelated noise given no 8-bit levels", [(CMP, '"in_8bit_levels": _in_8bit_levels(pair, level),', '"in_8bit_levels": None,')]),
+    ("unrelated spread left as a variance spread", [(CMP, "pooled_scatter / (2 * level) if level > 0 else None", "pooled_scatter if level > 0 else None")]),
+    ("wavelength of the half point not the inverse", [(CMP, '"wavelength_pixels": None if point is None else 1 / point,', '"wavelength_pixels": None if point is None else point,')]),
+    ("unknown shift allowed for a reference with detail", [(CMP, "    if (alignment.x is None or alignment.y is None) and not flat:\n", "    if False:\n")]),
+    ("shift left in the phase of the rings", [(CMP, "sp.test * turn, shifted", "sp.test, shifted")]),
+    ("rings turned the wrong way", [(CMP, "    turn = np.exp(2j * np.pi * sp.fy[:, :1] * fraction_y)", "    turn = np.exp(-2j * np.pi * sp.fy[:, :1] * fraction_y)")]),
+    ("rings read through the unmoved window", [(CMP, "    _, shifted = _moved_spectrum(sp, fraction_x, fraction_y)\n", "    _, shifted = _moved_spectrum(sp, 0.0, 0.0)\n")]),
+    ("blind spots left off the unrelated noise", [(CMP, "        noise_details,\n        UNRELATED_BLIND_SPOTS,\n", "        noise_details,\n        (),\n")]),
+    ("blind spots left off the half point", [(CMP, "        half_details,\n        DETAIL_BLIND_SPOTS,\n", "        half_details,\n        (),\n")]),
 ]  # fmt: skip
 
 
