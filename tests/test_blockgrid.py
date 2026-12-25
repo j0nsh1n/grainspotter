@@ -76,8 +76,8 @@ def test_a_planted_tile_offset_gives_its_period_and_a_strength_within_its_scatte
     assert g.period == 8 and g.direction == "both"
     assert (g.cut_left, g.cut_top) == (0, 0)
     want = planted_strength(sigma, tau)
-    assert abs(g.strength - want) < 3 * g.spread + 0.02
-    assert 0 < g.spread < 0.1
+    assert abs(g.strength - want) <= 3 * g.spread
+    assert g.spread > 0
 
 
 @pytest.mark.parametrize("period", [3, 5, 6, 8, 12, 16, 24])
@@ -112,20 +112,25 @@ def count_false(make, count):
     return sum(found(make(i)).period is not None for i in range(count))
 
 
+def planned_most(count):
+    """The most false grids that `count` pictures may show: the planned rate times the count and
+    3 scatters of a count with that mean."""
+    return grid_module.FALSE_RATE * count + 3 * math.sqrt(grid_module.FALSE_RATE * count)
+
+
 def test_white_noise_gives_false_grids_at_no_more_than_about_the_planned_rate():
     count = 400
     bad = count_false(
         lambda i: np.rint(128 + 10 * np.random.default_rng(1000 + i).standard_normal((96, 96))),
         count,
     )
-    # 1% planned: 4 expected, and 12 would be a 3 scatter excess
-    assert bad <= 12
+    assert bad <= planned_most(count)
 
 
 def test_pictures_with_real_edges_and_no_tiles_give_false_grids_at_about_the_planned_rate():
     count = 80
     bad = count_false(lambda i: scene(2000 + i, (256, 320)), count)
-    assert bad <= 5
+    assert bad <= planned_most(count)
 
 
 def test_a_jpeg_gives_period_8_and_no_cut_at_every_quality_and_stronger_when_coarser():
@@ -158,6 +163,9 @@ def test_a_jpeg_enlarged_by_one_and_a_half_gives_period_12_at_quality_30():
     big = np.asarray(im.resize((960, 768), Image.Resampling.BILINEAR), float)
     g = found(big)
     assert g.period == 12 and g.direction == "both"
+    # the enlarged picture's own tiles start at its left and top edge, and the bilinear
+    # enlargement smears each border over 2 pixels: the strength is real but weaker than at 8
+    assert (g.cut_left, g.cut_top) == (0, 0) and 1.0 < g.strength < 4.0
 
 
 def test_a_picture_enlarged_by_two_with_nearest_pixels_shows_the_enlargements_own_period_of_2():
@@ -182,16 +190,30 @@ def test_a_planted_grid_is_not_found_in_pixels_that_are_all_marked_missing():
 
 
 @pytest.mark.parametrize(
-    "shape", [(1, 1), (1, 40), (40, 1), (7, 300), (33, 31), (8, 8), (16, 17), (2, 2000)]
+    "shape, has_value",
+    [
+        ((1, 1), False),
+        ((1, 40), False),
+        ((40, 1), False),
+        ((7, 300), True),
+        ((33, 31), True),
+        ((8, 8), False),
+        ((16, 17), False),
+        ((2, 2000), True),
+    ],
 )
-def test_small_and_odd_pictures_do_not_raise_and_give_no_value_or_a_checked_one(shape):
+def test_small_and_odd_pictures_do_not_raise_and_say_what_was_not_tested(shape, has_value):
+    # Random pixels have jumps of 85 levels on the average, so most are left out as edges and the
+    # check on the share left out fails everywhere. A direction with too few borders, or with no
+    # group of 8 borders with a jump kept, is not tested: a picture with none tested has no value.
     pixels = np.random.default_rng(15).integers(0, 255, shape).astype(float)
     image = working(pixels)
     reading = grid_reading(analyze_grid(image), image)
-    if reading.value is None:
-        assert any(not c.passed for c in reading.checks)
-    block = grid_block(analyze_grid(image), image)
-    json.dumps(block)
+    assert (reading.value is not None) == has_value
+    assert any(not c.passed for c in reading.checks)
+    if not has_value:
+        assert not next(c for c in reading.checks if c.name == "borders_enough_for_a_period").passed
+    json.dumps(grid_block(analyze_grid(image), image))
 
 
 @pytest.mark.parametrize("make", ["flat", "white", "black", "nan"])
@@ -257,11 +279,10 @@ def test_the_block_says_found_period_cuts_and_both_searches_and_dumps_as_json():
     assert block["columns"]["significant"] and block["rows"]["significant"]
     assert len(block["columns"]["group_mean_jumps"]) == 8
     json.dumps(block)
-    none = grid_block(
-        analyze_grid(working(128 + 5 * np.random.default_rng(21).standard_normal((100, 100)))),
-        image,
-    )
-    assert not none["found"] and not none["jpeg_tile_size"]
+    quiet_image = working(128 + 5 * np.random.default_rng(21).standard_normal((100, 100)))
+    none = grid_block(analyze_grid(quiet_image), quiet_image)
+    assert not none["found"] and not none["jpeg_tile_size"] and none["measured"]
+    assert none["jpeg_tile_size_was_tried"] and none["periods_tried"] == "periods 2 to 12"
 
 
 def test_a_grid_that_is_not_of_8_is_not_called_a_jpeg_tile():
@@ -302,7 +323,9 @@ def test_the_command_prints_one_line_for_the_grid_and_writes_the_block(tmp_path,
     text = capsys.readouterr().out
     lines = [ln for ln in text.splitlines() if ln.startswith("block grid:")]
     assert len(lines) == 1 and "period 8" in lines[0]
-    assert "0 columns cut from the left and 0 rows from the top" in lines[0]
+    assert "the grid starts at column 0 and row 0" in lines[0]
+    assert "a cut of 0 columns from the left and 0 rows from the top" in lines[0]
+    assert "or that and a multiple of 8" in lines[0]
     report = json.loads(out.read_text())
     assert report["block_grid"]["period"] == 8
     assert report["results"][-1]["name"] == "block_grid"
@@ -343,21 +366,24 @@ def test_the_line_names_the_rows_alone_when_only_the_rows_have_a_grid():
     grid = analyze_grid(image)
     line = grid_line(grid, grid_reading(grid, image))
     assert "period 8 (the size of a JPEG tile) in the rows only" in line
-    assert "0 rows from the top" in line and "columns cut" not in line
+    assert "a cut of 0 rows from the top" in line and "columns" not in line.split("starts")[1]
 
 
 def test_the_line_for_a_period_that_is_not_8_does_not_call_it_a_jpeg_tile():
     image = working(tiles((384, 512), 12, 2.0, 2.0, 29))
     grid = analyze_grid(image)
     line = grid_line(grid, grid_reading(grid, image))
-    assert "period 12 in both" in line and "JPEG" not in line
+    assert "period 12 in both" in line and "the size of a JPEG tile" not in line
+    assert "the enlargement itself" in line and "cut" not in line
+    assert "the grid starts at column 0 and row 0" in line
 
 
 def test_a_period_needs_eight_borders_in_every_group_so_a_64_wide_picture_stops_at_period_7():
-    g = found(tiles((64, 64), 8, 2.0, 2.0, 30))
     # 63 borders: periods 2 to 7 can have 8 borders in each of their groups, 8 cannot
-    assert g.columns.periods == 6 and g.rows.periods == 6
-    assert g.period is None or g.period < 8
+    for seed in range(30, 50):
+        g = found(tiles((64, 64), 8, 2.0, 2.0, seed))
+        assert g.columns.periods == 6 and g.rows.periods == 6
+        assert g.period in (None, 2, 3, 4, 5, 6, 7) and not g.tile_tried
 
 
 def test_the_bar_is_the_normal_point_that_spreads_the_false_rate_over_every_period_and_offset():
@@ -383,3 +409,161 @@ def test_the_median_of_a_few_values_scatters_by_pi_over_two_m_of_one_value():
     medians = np.median(rng.standard_normal((40000, m)), axis=1)
     assert grid_module._median_variance(m) == pytest.approx(float(np.var(medians)), rel=0.1)
     assert grid_module._median_variance(1) == 1.0
+
+
+# --- flat tile insides, a divisor against a multiple, the other direction, the words ----------
+
+
+def measured_all_ways(luma):
+    image = working(luma)
+    grid = analyze_grid(image)
+    reading = grid_reading(grid, image)
+    return grid, reading, grid_block(grid, image), grid_line(grid, reading)
+
+
+def test_a_ramp_saved_as_jpeg_has_flat_tile_insides_and_is_measured_with_a_lower_bound():
+    ramp = np.tile(np.linspace(0, 255, 512), (384, 1))
+    grid, reading, block, line = measured_all_ways(jpeg(ramp, 25))
+    assert grid.period == 8 and grid.lower_bound and not grid.quiet
+    assert reading.value == grid.strength and reading.value is not None
+    assert reading.details["strength_is_a_lower_bound"] is True
+    assert block["found"] and block["measured"] and block["strength_is_a_lower_bound"] is True
+    assert "strength at least" in line and "not measured" not in line
+    assert any(
+        c.name == "jumps_are_above_the_floor" and "lower bound" in c.note for c in reading.checks
+    )
+
+
+@pytest.mark.parametrize("factor", [2, 3])
+def test_pixels_doubled_or_tripled_have_flat_insides_and_a_grid_of_the_enlargement(factor):
+    small = tiles((192, 256), 8, 2.0, 2.0, 11)
+    grid, reading, block, line = measured_all_ways(np.kron(small, np.ones((factor, factor))))
+    assert grid.period == factor and grid.direction == "both" and grid.lower_bound
+    assert reading.value is not None and block["measured"] and block["found"]
+    assert "strength at least" in line and "the enlargement itself" in line
+    assert "not measured" not in line
+
+
+def test_a_picture_whose_every_group_is_under_the_floor_is_quiet_in_all_three_places():
+    # 0.004 of a level a pixel: under the floor of 0.01 level whatever the groups' order
+    grid, reading, block, line = measured_all_ways(np.tile(np.linspace(100, 102, 512), (384, 1)))
+    assert grid.quiet and reading.value is None and not block["measured"]
+    assert line.startswith("block grid: not measured") and "jumps_are_above_the_floor" in line
+
+
+def test_a_noise_free_ramp_gives_no_grid_and_not_a_strength_of_a_millionth():
+    ramp = np.tile(np.linspace(0, 200, 512), (384, 1))
+    grid, reading, block, line = measured_all_ways(ramp)
+    assert grid.period is None and reading.value == 0.0 and not block["found"]
+    assert not grid.columns.significant and not grid.rows.significant
+    # the borders at every 8th column jump a little more, but by less than the floor
+    nudged = ramp + 0.003 * (np.arange(512) // 8)[None, :]
+    assert found(nudged).period is None
+    stepped = ramp + 0.5 * (np.arange(512) // 8 % 2)[None, :]
+    assert found(stepped).period == 16  # a grid that is over the floor is still found
+
+
+@pytest.mark.parametrize("seed", [100, 116, 123])
+def test_a_weak_grid_of_8_is_not_reported_as_its_divisor_when_8_stood_over_the_bar(seed):
+    # a divisor (4) stands out of a period-8 grid too, and 8 as a repeat of it lost to it; 8
+    # passed the bar here with a higher z than 4
+    g = found(tiles((384, 512), 8, 2.0, 0.45, seed))
+    assert g.columns.period == 8 and g.columns.significant
+    stats = {s.period: s for s in g.columns.per_period}
+    assert stats[8].z > stats[4].z
+
+
+def test_a_true_grid_of_4_is_still_not_reported_as_its_multiple_8():
+    for seed in range(5):
+        g = found(tiles((384, 512), 4, 2.0, 2.0, seed))
+        assert g.period == 4
+
+
+def test_the_strength_scatter_is_that_of_the_readings_with_the_grid_itself_out_of_it():
+    for tau in (0.6, 2.0):
+        values, printed = [], []
+        for seed in range(60):
+            g = found(tiles((384, 512), 8, 2.0, tau, 500 + seed))
+            assert g.period == 8
+            values.append(g.strength)
+            printed.append(g.spread)
+        # the scatter of a scatter over 60 readings is 9%, and the delta method with the median
+        # of 7 groups taken as pi / 14 of a group's variance is about 20% short
+        assert 0.6 < np.mean(printed) / np.std(values) < 1.4
+
+
+def test_when_one_direction_has_a_grid_the_other_is_asked_for_the_same_period_alone():
+    for seed in (11, 12):
+        j = jpeg(scene(seed, (256, 320)), 50)[5:, 3:]
+        g = found(j)
+        assert g.direction == "both" and (g.cut_left, g.cut_top) == (3, 5)
+        assert g.rows.from_the_other and not g.columns.from_the_other
+        # alone the rows are under the bar for every period and offset
+        assert g.rows.z < NormalDist().inv_cdf(1 - 0.01 / (2 * g.rows.tried)) + 0.3
+        assert g.rows.bar == pytest.approx(NormalDist().inv_cdf(1 - 0.01 / 16))
+
+
+def test_the_other_direction_needs_the_bar_for_its_offsets_and_a_gap_over_the_floor():
+    axis = found(128 + 5 * np.random.default_rng(31).standard_normal((300, 400))).rows
+    floor = 0.01 / 255 * 255.0
+    bar = NormalDist().inv_cdf(1 - 0.01 / 16)
+    means = np.ones(8)
+
+    def stat(z, gap):
+        return grid_module.PeriodStat(8, 2, z, gap, 0.3, 0.05, 1.0, means)
+
+    for z, gap, passes in (
+        (bar + 0.05, 0.05, True),
+        (bar - 0.05, 0.05, False),
+        (9.0, 0.005, False),
+    ):
+        axis_with = grid_module.replace(axis, per_period=(stat(z, gap),))
+        got = grid_module._in_the_other_direction(axis_with, 8, floor)
+        assert got.significant is passes
+        if passes:
+            assert (got.period, got.offset, got.cut) == (8, 2, 5) and got.from_the_other
+        else:
+            assert got is axis_with
+    # another period asked for: nothing at that period to look at
+    assert grid_module._in_the_other_direction(axis_with, 5, floor) is axis_with
+
+
+def test_the_line_says_where_the_grid_starts_and_a_cut_only_for_the_tile_of_a_jpeg():
+    j = jpeg(scene(4), 60)[5:, 3:]
+    grid, reading, block, line = measured_all_ways(j)
+    assert "the grid starts at column 5 and row 3" in line
+    assert (
+        "a cut of 3 columns from the left and 5 rows from the top, or that and a multiple of 8"
+        in line
+    )
+    assert (block["grid_starts_at_column"], block["grid_starts_at_row"]) == (5, 3)
+    assert block["cut_is_known_only_modulo_the_period"] is True
+    assert reading.details["grid_starts_at_column"] == 5
+    enlarged = tiles((384, 512), 12, 2.0, 2.0, 41, left=4, top=1)
+    grid, reading, block, line = measured_all_ways(enlarged)
+    assert "the grid starts at column 8 and row 11" in line and "cut" not in line
+    assert "the enlargement itself" in block["meaning"]
+
+
+def test_the_line_names_the_periods_tried_and_says_when_8_was_not_among_them():
+    noisy = 128 + 5 * np.random.default_rng(26).standard_normal((64, 64))
+    grid, reading, block, line = measured_all_ways(noisy)
+    assert "none found (periods 2 to 7 tried" in line
+    assert "8, the size of a JPEG tile, was not among them" in line
+    assert block["periods_tried"] == "periods 2 to 7" and not block["jpeg_tile_size_was_tried"]
+    big = 128 + 5 * np.random.default_rng(27).standard_normal((300, 400))
+    grid, reading, block, line = measured_all_ways(big)
+    assert "none found (periods 2 to 32 tried" in line and "not among" not in line
+    assert block["jpeg_tile_size_was_tried"]
+    odd = 128 + 5 * np.random.default_rng(28).standard_normal((33, 31))
+    assert found(odd).tried == "periods 2 to 3 in the columns and 2 to 4 in the rows"
+
+
+def test_the_strength_scatter_has_the_tallest_groups_own_and_the_rests_own_parts():
+    # tallest group: mean 2.0, scatter 0.1 of a border over 100 borders; the median of the 7
+    # others (mean 1.0 each, scatter 0.5 of a border, 100 borders in a group) has pi / 14 of one
+    # group's variance; strength = 2 - 1 so d(strength) = d(tall) / 1 and d(ref) * 2 / 1
+    got = grid_module._strength_spread((0.1, 0.5), 2.0, 1.0, 100.0, 100.0, 7)
+    var_tall = 0.1**2 / 100
+    var_ref = (math.pi / 14) * 0.5**2 / 100
+    assert got == pytest.approx(math.sqrt(var_tall + 4 * var_ref), rel=1e-12)

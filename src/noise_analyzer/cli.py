@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from noise_analyzer.blockgrid import JPEG_TILE, BlockGrid, grid_block
+from noise_analyzer.blockgrid import JPEG_TILE, BlockGrid, grid_block, starts_at
 from noise_analyzer.brightness import TREND_SCATTERS, NoiseCurve, noise_curve_block, trend
 from noise_analyzer.compare import compare_all, comparison_block, map_block
 from noise_analyzer.curveimage import render_noise_curve
@@ -158,29 +158,46 @@ def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
 
 
 def grid_line(grid: BlockGrid, result: Result) -> str:
-    """One line on the block grid: its period, strength and the columns and rows cut from the
-    left and top, or why there is none."""
+    """One line on the block grid: its period, strength and where it starts, or why there is
+    none. Only the cut modulo the period is known, so a cut is spoken of for a period of 8
+    alone, the tile of a JPEG, and says it may be more by a whole number of tiles."""
     failed = [c.name for c in result.checks if not c.passed]
     if result.value is None:
         return f"block grid: not measured ({', '.join(failed)})"
     if grid.period is None:
+        eight = "" if grid.tile_tried else "; 8, the size of a JPEG tile, was not among them"
         head = (
-            "block grid: none found (no period of 2 to 32 stands over the bar that allows 0.01 "
-            "false grids per picture)"
+            f"block grid: none found ({grid.tried} tried, none stands over the bar that allows "
+            f"0.01 false grids per picture{eight})"
         )
     else:
         where = f"{grid.direction}" if grid.direction == "both" else f"the {grid.direction} only"
-        cuts = []
+        starts = []
         if grid.cut_left is not None:
-            cuts.append(f"{grid.cut_left} columns cut from the left")
+            starts.append(f"column {starts_at(grid.cut_left, grid.period)}")
         if grid.cut_top is not None:
-            cuts.append(f"{grid.cut_top} rows from the top")
+            starts.append(f"row {starts_at(grid.cut_top, grid.period)}")
         spread = "" if grid.spread is None else f" +- {grid.spread:.2g}"
-        tile = " (the size of a JPEG tile)" if grid.period == JPEG_TILE else ""
-        head = (
-            f"block grid: period {grid.period}{tile} in {where}, strength {grid.strength:.3g}"
-            f"{spread}, {' and '.join(cuts)}"
-        )
+        low = " at least" if grid.lower_bound else ""
+        head = f"block grid: period {grid.period}"
+        if grid.period == JPEG_TILE:
+            cuts = []
+            if grid.cut_left is not None:
+                cuts.append(f"{grid.cut_left} columns from the left")
+            if grid.cut_top is not None:
+                cuts.append(f"{grid.cut_top} rows from the top")
+            head += (
+                f" (the size of a JPEG tile) in {where}, strength{low} "
+                f"{grid.strength:.3g}{spread}, "
+                f"the grid starts at {' and '.join(starts)}: a cut of {' and '.join(cuts)}, or "
+                f"that and a multiple of {JPEG_TILE}"
+            )
+        else:
+            head += (
+                f" in {where} (an enlarged JPEG, another codec, a grid in the scene, or the "
+                f"enlargement itself), strength{low} {grid.strength:.3g}{spread}, the grid "
+                f"starts at {' and '.join(starts)}"
+            )
         if grid.note:
             head += f"; {grid.note}"
     return f"{head}; a check failed ({', '.join(failed)})" if failed else head
