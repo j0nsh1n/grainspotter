@@ -4,6 +4,7 @@
     "blurred_and_moved/test": "479aa09b8dcf2d642a46e60fbc2d9af157c4d4044aa4c9516011be39369f4833",
     "noisy_copy/reference": "bbb0518bf72054ccfc2dbb3c717452425d4d40b0ea894db2d64b7bb687e9b03a",
     "noisy_copy/test": "5530fab89431123ccf52ec51ec8cd558ed63128de012da04e7fb4dd0a0ebe802",
+    "poisson_linear/test": "1c41d0921455b542aa37cc989442b7edad322811323edce32b53729b639811ae",
     "unrelated/reference": "bbb0518bf72054ccfc2dbb3c717452425d4d40b0ea894db2d64b7bb687e9b03a",
     "unrelated/test": "53909d8d4a8b817a2f7aa5d5c183c808c47c7de147fa649492c44eb9bc34d679"
   },
@@ -44,6 +45,10 @@
       "value": 0.8994593948517511,
       "version": 1
     },
+    "blurred_and_moved/noise_gain": {
+      "value": null,
+      "version": 1
+    },
     "blurred_and_moved/noise_level": {
       "value": 2.9069260479190024,
       "version": 1
@@ -54,6 +59,10 @@
     },
     "blurred_and_moved/offset": {
       "value": 0.02037670001586367,
+      "version": 1
+    },
+    "blurred_and_moved/read_noise": {
+      "value": null,
       "version": 1
     },
     "blurred_and_moved/shift_x": {
@@ -108,6 +117,10 @@
       "value": 1.0054676801072973,
       "version": 1
     },
+    "noisy_copy/noise_gain": {
+      "value": null,
+      "version": 1
+    },
     "noisy_copy/noise_level": {
       "value": 11.311705815264963,
       "version": 1
@@ -118,6 +131,10 @@
     },
     "noisy_copy/offset": {
       "value": -0.0025702287120725753,
+      "version": 1
+    },
+    "noisy_copy/read_noise": {
+      "value": null,
       "version": 1
     },
     "noisy_copy/shift_x": {
@@ -134,6 +151,30 @@
     },
     "noisy_copy/whiteness_ratio": {
       "value": 0.567786391042205,
+      "version": 1
+    },
+    "poisson_linear/clipped_fraction": {
+      "value": 0.0,
+      "version": 1
+    },
+    "poisson_linear/noise_gain": {
+      "value": 0.5103354590913329,
+      "version": 1
+    },
+    "poisson_linear/noise_level": {
+      "value": 7.865058173982156,
+      "version": 1
+    },
+    "poisson_linear/noise_unevenness": {
+      "value": 0.22533275256589722,
+      "version": 1
+    },
+    "poisson_linear/read_noise": {
+      "value": 3.0988805469377234,
+      "version": 1
+    },
+    "poisson_linear/whiteness_ratio": {
+      "value": 1.0592226586306082,
       "version": 1
     },
     "unrelated/added_noise": {
@@ -172,6 +213,10 @@
       "value": null,
       "version": 1
     },
+    "unrelated/noise_gain": {
+      "value": null,
+      "version": 1
+    },
     "unrelated/noise_level": {
       "value": 12.549168778065273,
       "version": 1
@@ -181,6 +226,10 @@
       "version": 1
     },
     "unrelated/offset": {
+      "value": null,
+      "version": 1
+    },
+    "unrelated/read_noise": {
       "value": null,
       "version": 1
     },

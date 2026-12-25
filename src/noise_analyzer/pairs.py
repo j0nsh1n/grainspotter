@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 
+from noise_analyzer.brightness import noise_curve_block
 from noise_analyzer.compare import compare_all, comparison_block, map_block
 from noise_analyzer.image import Transfer, WorkingImage, from_array
 from noise_analyzer.localmap import local_noise_block
@@ -50,10 +51,11 @@ def _report(
 ) -> dict[str, Any]:
     test, reference = pair
     image = _working(test, f"pair {index} test", transfer, white)
-    results, local = analyze_all(image)
+    results, local, curve = analyze_all(image)
     local_block = None if local is None else local_noise_block(local, image)
+    curve_block = noise_curve_block(curve, image)
     if reference is None:
-        return build_report(image, results, None, local_block)
+        return build_report(image, results, None, local_block, curve_block)
     other = _working(reference, f"pair {index} reference", transfer, white)
     compared = compare_all(image, other)
     found = compared.difference_map
@@ -63,7 +65,7 @@ def _report(
         compared.curve,
         None if found is None else map_block(found, compared.pair),
     )
-    return build_report(image, results, block, local_block)
+    return build_report(image, results, block, local_block, curve_block)
 
 
 def analyze_pairs(

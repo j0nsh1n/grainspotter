@@ -53,12 +53,18 @@ def _eight_bit(values: np.ndarray) -> np.ndarray:
 
 
 def pictures() -> dict[str, dict[str, np.ndarray]]:
-    """Three (test, reference) pairs: a noisy copy, a blurred and moved copy, unrelated scenes."""
+    """Three (test, reference) pairs: a noisy copy, a blurred and moved copy, unrelated scenes.
+
+    A fourth picture has no reference: linear counts (gain 0.5, read noise 3) on a ramp, the one
+    picture that gives a gain. Against a ramp the comparison's detail part is a difference of
+    large sums that moves by 2e-5 of itself with the thread count, so it is not pinned."""
     x = _scene(11)
     rg = np.random.default_rng(12)
     blurred = _fourier_shift(x, -0.6, 1.3)
     f = np.hypot(np.fft.fftfreq(128)[:, None], np.fft.fftfreq(128)[None])
     blurred = np.fft.ifft2(np.fft.fft2(blurred) * np.exp(-2 * (np.pi * 0.8 * f) ** 2)).real
+    ramp = np.broadcast_to(np.linspace(20, 220, 256)[None, :], (256, 256))
+    counts = np.random.default_rng(14)
     return {
         "noisy_copy": {
             "test": _eight_bit(x + 4 / 255 * rg.standard_normal(x.shape)),
@@ -69,6 +75,9 @@ def pictures() -> dict[str, dict[str, np.ndarray]]:
             "reference": _eight_bit(x),
         },
         "unrelated": {"test": _eight_bit(_scene(13)), "reference": _eight_bit(x)},
+        "poisson_linear": {
+            "test": 0.5 * counts.poisson(ramp / 0.5) + counts.normal(0, 3.0, ramp.shape),
+        },
     }
 
 
@@ -87,9 +96,13 @@ def current() -> dict:
     pics = pictures()
     readings: dict[str, dict] = {}
     for pair, both in pics.items():
-        test = from_array(both["test"], transfer="srgb")
-        reference = from_array(both["reference"], transfer="srgb")
-        for r in [*analyze_all(test)[0], *compare_all(test, reference).results]:
+        linear = both["test"].dtype.kind == "f" and pair == "poisson_linear"
+        kind = {"transfer": "linear", "white": 255.0} if linear else {"transfer": "srgb"}
+        test = from_array(both["test"], **kind)
+        compared = []
+        if "reference" in both:
+            compared = compare_all(test, from_array(both["reference"], **kind)).results
+        for r in [*analyze_all(test)[0], *compared]:
             readings[f"{pair}/{r.name}"] = {"version": r.version, "value": r.value}
     return {"pictures": picture_hashes(pics), "readings": readings}
 

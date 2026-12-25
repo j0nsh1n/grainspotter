@@ -19,6 +19,7 @@ from PIL import Image
 
 import noise_analyzer.compare as compare_module
 from noise_analyzer import analyze, build_report, from_array, load_image, write_report
+from noise_analyzer.brightness import noise_curve_block
 from noise_analyzer.cli import main
 from noise_analyzer.compare import compare, compare_with_curve, comparison_block
 from noise_analyzer.localmap import local_noise_block
@@ -678,6 +679,8 @@ def test_the_command_prints_the_picture_report_and_then_the_comparison(tmp_path,
         "clipped_fraction",
         "whiteness_ratio",
         "noise_unevenness",
+        "noise_gain",
+        "read_noise",
     ]
     block = report["comparison"]
     assert block["reference"]["width"] == 128 and block["reference"]["source"] == str(ref)
@@ -691,9 +694,17 @@ def test_without_a_reference_the_command_and_the_report_are_unchanged(tmp_path, 
     out = capsys.readouterr().out
     assert "compared with" not in out and "difference" not in out
     image = load_image(test)
-    results, local = analyze_all(image)
+    results, local, curve = analyze_all(image)
     assert json.loads((tmp_path / "r.json").read_text()) == json.loads(
-        json.dumps(build_report(image, results, None, local_noise_block(local, image)))
+        json.dumps(
+            build_report(
+                image,
+                results,
+                None,
+                local_noise_block(local, image),
+                noise_curve_block(curve, image),
+            )
+        )
     )
     assert "comparison" not in json.loads((tmp_path / "r.json").read_text())
 

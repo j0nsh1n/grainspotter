@@ -6,7 +6,9 @@ from pathlib import Path
 
 from PIL import Image
 
+from noise_analyzer.brightness import TREND_SCATTERS, NoiseCurve, noise_curve_block, trend
 from noise_analyzer.compare import compare_all, comparison_block, map_block
+from noise_analyzer.curveimage import render_noise_curve
 from noise_analyzer.diffmap import DifferenceMap
 from noise_analyzer.image import WorkingImage, load_image
 from noise_analyzer.localmap import LocalNoise, local_noise_block
@@ -70,6 +72,40 @@ def local_line(local: LocalNoise | None, result: Result) -> str:
     return f"{head}; the noise differs between windows by {differs}, level {level}"
 
 
+def curve_line(curve: NoiseCurve | None, image: WorkingImage) -> str:
+    """One line on the noise against brightness: rises, falls or stays level, in words."""
+    if curve is None:
+        return "noise against brightness: the picture holds no 2 x 2 block"
+    if not curve.bins:
+        return (
+            f"noise against brightness: {curve.blocks} blocks kept, under the 1024 a bin needs; "
+            "no curve"
+        )
+    t = trend(curve)
+    factor = None if (image.white_assumed and image.above_white) else 255 / image.white
+    unit = " levels" if factor is not None else " file units"
+    scale = factor or 1.0
+    used = curve.used
+    head = (
+        f"noise against brightness: {len(curve.bins)} bin{'s' if len(curve.bins) != 1 else ''} "
+        f"of {curve.smallest} blocks or more, {len(used)} used"
+    )
+    if t.verdict == "none":
+        return f"{head}; too few bins to compare"
+    lo, hi = used[0], used[-1]
+    span = f"from {lo.brightness * scale:.3g} to {hi.brightness * scale:.3g}{unit}"
+    levels = f"{lo.sigma * scale:.3g} to {hi.sigma * scale:.3g}{unit}"
+    test = f"chi square {t.chi_square:.3g} against a constant, limit {t.limit:.3g}"
+    words = {
+        "level": f"the noise stays level with brightness, {levels} ({test})",
+        "rises": f"the noise rises with brightness, {levels} ({test})",
+        "falls": f"the noise falls with brightness, {levels} ({test})",
+        "varies": "the noise changes with brightness without a steady rise or fall "
+        f"({test}; slope under {TREND_SCATTERS:g} scatters)",
+    }
+    return f"{head} {span}; {words[t.verdict]}"
+
+
 def where_line(found: DifferenceMap, factor: float | None) -> str:
     """One line that says where most of the difference is, and of what kind."""
     s = found.split
@@ -118,6 +154,12 @@ def main(argv: list[str] | None = None) -> int:
         "--reference",
     )
     parser.add_argument(
+        "--noise-curve",
+        help="write the noise against brightness of the test picture to this PNG file: one "
+        "point for each brightness bin with a bar of its scatter, and the fitted line when "
+        "there is one. It describes the test picture alone, also with --reference",
+    )
+    parser.add_argument(
         "--transfer",
         choices=["linear", "srgb"],
         help="how values relate to light; assumed sRGB for integer files, linear for float. "
@@ -133,6 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(args.out) if args.out else None
     map_path = Path(args.map) if args.map else None
     noise_path = Path(args.noise_map) if args.noise_map else None
+    curve_path = Path(args.noise_curve) if args.noise_curve else None
     if map_path is not None and args.reference is None:
         parser.error("--map needs --reference: the map is the difference between two pictures")
 
@@ -167,20 +210,25 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--map would overwrite one of the input pictures")
         if out is not None and map_path.resolve() == out.resolve():
             parser.error("--map and --out name the same file")
-    if noise_path is not None:
-        if noise_path.suffix.lower() != ".png":
-            parser.error("--noise-map: the file name must end in .png")
-        if not noise_path.parent.is_dir():
-            parser.error(f"--noise-map: the folder {noise_path.parent} does not exist")
-        if noise_path.is_dir():
-            parser.error(f"--noise-map: {noise_path} is a folder")
+    earlier = [("--map", map_path)]
+    for flag, path in (("--noise-map", noise_path), ("--noise-curve", curve_path)):
+        if path is None:
+            continue
+        if path.suffix.lower() != ".png":
+            parser.error(f"{flag}: the file name must end in .png")
+        if not path.parent.is_dir():
+            parser.error(f"{flag}: the folder {path.parent} does not exist")
+        if path.is_dir():
+            parser.error(f"{flag}: {path} is a folder")
         inputs = [args.image] + ([args.reference] if args.reference is not None else [])
-        if noise_path.exists() and any(noise_path.samefile(i) for i in inputs):
-            parser.error("--noise-map would overwrite one of the input pictures")
-        if out is not None and noise_path.resolve() == out.resolve():
-            parser.error("--noise-map and --out name the same file")
-        if map_path is not None and noise_path.resolve() == map_path.resolve():
-            parser.error("--noise-map and --map name the same file")
+        if path.exists() and any(path.samefile(i) for i in inputs):
+            parser.error(f"{flag} would overwrite one of the input pictures")
+        if out is not None and path.resolve() == out.resolve():
+            parser.error(f"{flag} and --out name the same file")
+        for other_flag, other in earlier:
+            if other is not None and path.resolve() == other.resolve():
+                parser.error(f"{flag} and {other_flag} name the same file")
+        earlier.append((flag, path))
     comparison, curve, found = None, [], None
     if reference is not None:
         try:
@@ -188,11 +236,12 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
         comparison, curve, found = compared.results, compared.curve, compared.difference_map
-    results, local = analyze_all(image)
-    unevenness = results[-1]
+    results, local, bright = analyze_all(image)
+    unevenness = next(r for r in results if r.name == "noise_unevenness")
     print(_describe(image))
     _print_results(results)
     print(local_line(local, unevenness))
+    print(curve_line(bright, image))
     if reference is not None and comparison is not None:
         print(f"compared with {_describe(reference)}")
         _print_results(comparison)
@@ -238,10 +287,38 @@ def main(argv: list[str] | None = None) -> int:
                 status = 1
             else:
                 print(f"noise map written to {noise_path}")
+    if curve_path is not None:
+        for flag, written in (("map", map_path), ("noise map", noise_path)):
+            if written is not None and curve_path.exists() and curve_path.samefile(written):
+                print(
+                    f"--noise-curve: not written, it is the same file as the {flag}",
+                    file=sys.stderr,
+                )
+                return 1
+        if bright is None:
+            print(
+                "--noise-curve: no picture was written; the picture has no 2 x 2 block",
+                file=sys.stderr,
+            )
+            status = 1
+        else:
+            gain = next(r for r in results if r.name == "noise_gain")
+            picture = render_noise_curve(bright, image, gain, Path(args.image).name)
+            try:
+                picture.save(curve_path, format="PNG")
+            except OSError as exc:
+                print(f"--noise-curve: the picture was not written: {exc}", file=sys.stderr)
+                status = 1
+            else:
+                print(f"noise curve written to {curve_path}")
     if out is not None:
         # A picture's path can only be compared by file once the picture exists, which catches
         # a second spelling of the same name that the check before the work cannot see.
-        for flag, written in (("map", map_path), ("noise map", noise_path)):
+        for flag, written in (
+            ("map", map_path),
+            ("noise map", noise_path),
+            ("noise curve", curve_path),
+        ):
             if written is not None and out.exists() and out.samefile(written):
                 print(f"--out: not written, it is the same file as the {flag}", file=sys.stderr)
                 return 1
@@ -257,7 +334,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         local_block = None if local is None else local_noise_block(local, image)
         try:
-            write_report(out, build_report(image, results, block, local_block))
+            write_report(
+                out,
+                build_report(image, results, block, local_block, noise_curve_block(bright, image)),
+            )
         except OSError as exc:
             print(f"--out: the report was not written: {exc}", file=sys.stderr)
             status = 1

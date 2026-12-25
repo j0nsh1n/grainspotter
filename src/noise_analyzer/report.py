@@ -3,10 +3,11 @@
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
+from noise_analyzer.brightness import NoiseCurve, brightness_readings, read_curve
 from noise_analyzer.image import PIXEL_HASH_COVERS, WorkingImage, pixel_sha256
 from noise_analyzer.localmap import LocalNoise, analyze_local, noise_unevenness
 from noise_analyzer.measure import clipped_fraction, compute_bands, noise_level, whiteness_ratio
@@ -73,14 +74,26 @@ def analyze(image: WorkingImage) -> list[Result]:
     return [level, clipped, white]
 
 
-def analyze_all(image: WorkingImage) -> tuple[list[Result], LocalNoise | None]:
-    """The step-1 readings and the noise unevenness, with the local noise map behind the latter.
+class Analysis(NamedTuple):
+    """Every reading of one picture, with the local noise map and the curve behind some."""
 
-    The command and `analyze_pairs` use this one, so their reports agree. The map is None only
-    for a picture that is not even one 2 x 2 block.
+    results: list[Result]
+    local: LocalNoise | None
+    curve: NoiseCurve | None
+
+
+def analyze_all(image: WorkingImage) -> Analysis:
+    """The step-1 readings, the noise unevenness, the noise gain and the read noise.
+
+    The local noise map and the noise curve behind the last three come with them. The command
+    and `analyze_pairs` use this one, so their reports agree. The map and the curve are None
+    only for a picture that is not even one 2 x 2 block.
     """
     local = analyze_local(image)
-    return [*analyze(image), noise_unevenness(local, image)], local
+    curve = read_curve(image, local)
+    gain, read = brightness_readings(curve, image)
+    results = [*analyze(image), noise_unevenness(local, image), gain, read]
+    return Analysis(results, local, curve)
 
 
 def build_report(
@@ -88,9 +101,11 @@ def build_report(
     results: list[Result],
     comparison: dict[str, Any] | None = None,
     local_noise_map: dict[str, Any] | None = None,
+    noise_vs_brightness: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The report. A `comparison` block is added only when a reference was given, and a
-    `local_noise_map` block only when the local noise map of the picture is passed."""
+    """The report. A `comparison` block is added only when a reference was given, a
+    `local_noise_map` block only when the local noise map of the picture is passed, and a
+    `noise_vs_brightness` block only when its curve is."""
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "source": image.source,
@@ -116,6 +131,8 @@ def build_report(
         report["comparison"] = comparison
     if local_noise_map is not None:
         report["local_noise_map"] = local_noise_map
+    if noise_vs_brightness is not None:
+        report["noise_vs_brightness"] = noise_vs_brightness
     return report
 
 

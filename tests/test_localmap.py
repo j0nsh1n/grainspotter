@@ -384,7 +384,7 @@ def test_the_command_prints_the_line_writes_the_block_and_the_picture(tmp_path, 
     assert len(lines) == 1 and "80 of 80 windows" in lines[0] and "kept" in lines[0]
     assert "noise map written" in text
     report = json.loads(out.read_text())
-    assert [r["name"] for r in report["results"]][-1] == "noise_unevenness"
+    assert "noise_unevenness" in [r["name"] for r in report["results"]]
     block = report["local_noise_map"]
     assert len(block["sigma"]) == 8 and len(block["sigma"][0]) == 10
     assert block["in_8bit_factor"] == 1.0
