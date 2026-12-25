@@ -730,7 +730,7 @@ BREAKS = [
     ("bright: curve picture of the reference", [(C, "render_noise_curve(bright, image, gain, Path(args.image).name)", "render_noise_curve(bright, image, gain, Path(args.reference or args.image).name)")]),
     ('nodata: no block leaves unevenness without a failed check', [(LM, 'Check("has_2x2_block", False, "the picture holds no 2 x 2 block")', 'Check("has_2x2_block", True, "the picture holds no 2 x 2 block")')]),
     ('nodata: no block leaves the curve readings without a failed check', [(BR, 'Check("has_2x2_block", False, "the picture holds no 2 x 2 block")', 'Check("has_2x2_block", True, "the picture holds no 2 x 2 block")')]),
-    ('nodata: an unsolved line without a failed check', [(BR, 'Check("line_fitted", False,', 'Check("line_fitted", True,')]),
+    ('nodata: an unsolved line without a failed check', [(BR, '            "line_fitted",\n            False,\n', '            "line_fitted",\n            True,\n')]),
     ('nodata: a negative intercept without a failed check', [(BR, '                "intercept_not_below_zero",\n                False,', '                "intercept_not_below_zero",\n                True,')]),
     ('nodata: read noise ignores its own checks', [(BR, '        read_checks,\n        read_details,', '        checks,\n        read_details,')]),
     ('stray: the pixel left out of its own window', [(ST, '        out[top:bottom] = part[1:-1, 1:-1] - _median_of_nine(planes)\n', '        planes[4] = planes[3]\n        out[top:bottom] = part[1:-1, 1:-1] - _median_of_nine(planes)\n')]),
@@ -1036,6 +1036,15 @@ BREAKS = [
     ('added: fine detail off by any scatter fails', [(ST, 'FINE_SCATTERS = 3.0\n', 'FINE_SCATTERS = 0.0\n')]),
     ('added: no ring read passes the fine detail check', [(ST, '    if not rows:\n        return Check(\n            name,\n            False,\n', '    if not rows:\n        return Check(\n            name,\n            True,\n')]),
     ('stray2: the outnumber note names only one pixel wide lines', [(ST, 'scene holds corners, thin lines, text or blobs of three or more pixels, and the pixels "\n        "flagged may be some of the same"', 'scene holds lines one pixel wide"')]),
+    # the zero slope of the median of a mixture, and the second opinion's reasons
+    ('zero slope: the median of a mixture by Newton steps alone', [(BR, '        inside = np.isfinite(step) & (step > low) & (step < high)\n', '        inside = np.ones(m.shape, dtype=bool)\n')]),
+    ('zero slope: a step that has no slope is taken as it is', [(BR, '        inside = np.isfinite(step) & (step > low) & (step < high)\n', '        inside = ~np.isnan(step)\n')]),
+    ('zero slope: the bracket never narrows from above', [(BR, '        high = np.where(value > 0, m, high)\n', '        high = high\n')]),
+    ('zero slope: the bracket never narrows from below', [(BR, '        low = np.where(value < 0, m, low)\n', '        low = low\n')]),
+    ('zero slope: no bisection after the steps', [(BR, 'MEDIAN_BISECTIONS = 60\n', 'MEDIAN_BISECTIONS = 0\n')]),
+    ('zero slope: a fit that is not finite is kept', [(BR, '    if not (np.all(np.isfinite(params)) and np.all(np.isfinite(covariance))):\n        return None\n', '    if False:\n        return None\n')]),
+    ('zero slope: a fit with a negative variance is kept', [(BR, '    if covariance[0, 0] <= 0 or covariance[1, 1] <= 0:\n        return None\n', '    if False:\n        return None\n')]),
+    ('zero slope: a singular covariance ends the command', [(BR, '    try:\n        covariance = np.linalg.inv(design.T @ (design * weight[:, None]))\n    except np.linalg.LinAlgError:\n        return None\n', '    covariance = np.linalg.inv(design.T @ (design * weight[:, None]))\n')]),
 ]  # fmt: skip
 
 

@@ -80,6 +80,8 @@ MAX_BINS = 64
 # Newton steps for the median of a mixture; from the root of the mean variance the error shrinks
 # from at most a few percent to under 1e-15 in 4, so 5 leave nothing.
 MEDIAN_STEPS = 5
+# Steps of bisection that may follow them, for a row Newton's steps do not settle.
+MEDIAN_BISECTIONS = 60
 # Rows of variances that differ by less than this share of their mean are taken as equal.
 SPREAD_FLOOR = 1e-3
 # Brightnesses of a bin kept for working out how low its median reads, as equal-count quantiles.
@@ -439,11 +441,25 @@ def median_ratio(variance: np.ndarray) -> np.ndarray:
     f, mean_f = f[wide], mean_f[wide]
     sigma = np.sqrt(f)
     m = _Z75 * np.sqrt(mean_f)
-    for _ in range(MEDIAN_STEPS):
+    # The root of a row whose variances differ by orders of magnitude (most blocks at the floor
+    # and a few wide ones) lies far under the start, where the function is flat: a Newton step
+    # from there leaves the positive axis, and further out the slope underflows to 0 and the
+    # step is infinite (the page's weave gave a row of 81% blocks at the floor). The root is
+    # kept inside a bracket that the sign of the function narrows (it rises, and is below 0 at
+    # m = 0), and a step that leaves the bracket or has no slope is replaced by its middle.
+    low, high = np.zeros_like(m), 10 * sigma.max(axis=1)
+    for _ in range(MEDIAN_STEPS + MEDIAN_BISECTIONS):
         u = m[:, None] / (sigma * math.sqrt(2))
         value = np.asarray(_ERF(u), dtype=np.float64).mean(axis=1) - 0.5
         slope = (math.sqrt(2 / math.pi) / sigma * np.exp(-(u**2))).mean(axis=1)
-        m = m - value / slope
+        low = np.where(value < 0, m, low)
+        high = np.where(value > 0, m, high)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            step = m - value / slope
+        inside = np.isfinite(step) & (step > low) & (step < high)
+        m = np.where(inside, step, (low + high) / 2)
+        if np.all(np.abs(value) < 1e-13):
+            break
     ratio[wide] = (m / _Z75) ** 2 / mean_f
     return ratio
 
@@ -518,7 +534,16 @@ def fit_line(
     use = vn if measured_weights else fitted
     sd = 2 * SCATTER * np.maximum(use, _FLOOR) / np.sqrt(n)
     weight = 1 / sd**2
-    covariance = np.linalg.inv(design.T @ (design * weight[:, None]))
+    try:
+        covariance = np.linalg.inv(design.T @ (design * weight[:, None]))
+    except np.linalg.LinAlgError:
+        return None
+    if not (np.all(np.isfinite(params)) and np.all(np.isfinite(covariance))):
+        return None
+    # A variance of the slope or of the intercept at 0 or below means the weights were not those of
+    # a fit (the fitted variance reached 0 in a bin); no scatter can be read from it.
+    if covariance[0, 0] <= 0 or covariance[1, 1] <= 0:
+        return None
     chi2 = float(np.sum(((vn / ratio - fitted) / sd) ** 2))
     slope, intercept = float(params[0] * vs / xs), float(params[1] * vs)
     return LineFit(
@@ -604,7 +629,11 @@ def brightness_readings(curve: NoiseCurve | None, image: WorkingImage) -> tuple[
     slopes = np.array([b.log_density_slope for b in used])
     fit = fit_line(x, s**2, n, profile=profiles, log_slope=slopes)
     if fit is None:
-        failed_fit = Check("line_fitted", False, "the weighted line could not be solved")
+        failed_fit = Check(
+            "line_fitted",
+            False,
+            "the weighted line could not be solved: the fit was singular or not finite",
+        )
         return none("the line could not be fitted", (linear, enough, failed_fit))
     spread = x.max() - x.min()
     gap = float(np.max(np.diff(x)) / spread) if spread > 0 else 1.0
