@@ -250,6 +250,31 @@
   <figcaption><b>What to look for.</b> On the weave, six orange dots stay high: the three stripe patterns in that scene each occupy two directions. The other nineteen drop onto the dashed line, and the eigenvalue rule reads the truth where the median rule reads double. The readout usually says the rule kept 18 of the 19, and never more: a set counts as balanced only when as many values lie above its mean as below, which needs an even count. Random grain is the hard case: its blue dots never fall to zero. At <var>σ</var> = 10 the smallest of them are far below the noise and the reading is only about 4% high. Lower <var>σ</var> to 4 and the tail of the scene lifts the orange dots off the line: the reading is about 22% high. From one image, random fine texture cannot be told from noise.</figcaption>
 </figure>
 
+<h3>How exact it is</h3>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><mfrac><mrow><mn>1</mn></mrow><mrow><mn>25</mn></mrow></mfrac><mo>∑</mo><msub><mi>λ</mi><mi>k</mi></msub><mo>=</mo><mtext>mean of the 25 variances</mtext><mo>≈</mo><msup><mi>s</mi><mrow><mn>2</mn></mrow></msup></mrow></math></div>
+<p>The eigenvalues of a matrix add up to the sum of its diagonal, whatever the directions are. Here <var>λ</var><sub><var>k</var></sub> are the eigenvalues of the noisy patches, with the noise already in them. The diagonal holds the variances of the 25 patch positions. Every position sweeps over nearly the whole image, so each is nearly <var>s</var>², the plain variance of all pixels.</p></li>
+<li><div class="m"><math display="block"><mrow><mtext>scatter of&#160;</mtext><mi>s</mi><mo>≈</mo><mfrac><mrow><mi>σ</mi></mrow><mrow><msqrt><mrow><mrow><mn>2</mn><mi>N</mi></mrow></mrow></msqrt></mrow></mfrac></mrow></math></div>
+<p>The best case, on pure noise with <var>N</var> pixels and all 25 eigenvalues kept. The variance of <var>s</var>² is 2<var>σ</var>⁴ ÷ <var>N</var>. A small change of 2% in <var>s</var>² is a change of 1% in <var>s</var>, so the relative scatter halves.</p></li>
+<li class="result"><div class="m"><math display="block"><mrow><mfrac><mrow><mtext>median rule</mtext></mrow><mrow><mtext>patches, best case</mtext></mrow></mfrac><mo>=</mo><mfrac><mrow><mrow><mn>2.33</mn><mo>/</mo><msqrt><mrow><mi>N</mi></mrow></msqrt></mrow></mrow><mrow><mrow><mn>0.71</mn><mo>/</mo><msqrt><mrow><mi>N</mi></mrow></msqrt></mrow></mrow></mfrac><mo>≈</mo><mn>3.3</mn></mrow></math></div>
+<p>The median rule has a scatter of 1.17<var>σ</var> ÷ √<var>n</var> with one block for four pixels, <var>n</var> = <var>N</var> ÷ 4, and 1.166 ÷ √<var>n</var> becomes 2.33 ÷ √<var>N</var>. The patches use every pixel and a mean, so at best they are 3.3 times as exact.</p></li>
+</ol>
+<p>The rule that finds the flat tail costs some of that. Even on pure noise it always drops at least one eigenvalue, because 25 is odd, and often a few more. In 150 noise images of 512 by 512 pixels the readings scattered by 0.24% instead of the best case of 0.14%, and were 0.2% too low on average. The median rule scattered by 0.44% on the same images. The analyzer adds the pull of the rule back and states the scatter it measured on such noise images.</p>
+<p>More exact does not mean more right. The patches take a mean, so a few wild pixels move them, and the median rule hardly notices those.</p>
+
+<h3>When the two disagree</h3>
+<div class="m"><math display="block"><mrow><mo>|</mo><msub><mi>σ</mi><mtext>median</mtext></msub><mo>−</mo><msub><mi>σ</mi><mtext>patches</mtext></msub><mo>|</mo><mo>&gt;</mo><mn>3</mn><msqrt><mrow><mrow><msup><mrow><msub><mi>u</mi><mn>1</mn></msub></mrow><mrow><mn>2</mn></mrow></msup><mo>+</mo><msup><mrow><msub><mi>u</mi><mn>2</mn></msub></mrow><mrow><mn>2</mn></mrow></msup></mrow></mrow></msqrt><mo>+</mo><mn>0.10</mn><mo>×</mo><mtext>the larger</mtext></mrow></math></div>
+<p><var>u</var><sub>1</sub> and <var>u</var><sub>2</sub> are the scatters of the two readings. Independent errors add as squares, and three times the result is almost never reached by chance. The extra 10% is there because neither rule is exact on a real scene, however many pixels there are. The two readings share pixels and tend to err the same way, so their difference scatters less than the formula says and the limit is a little wider than it has to be. At 512 by 512 pixels the scatters are 0.44% and 0.24% of <var>σ</var>, so the 10% is most of the limit.</p>
+<p>The median rule stays the main number. When the difference is above the limit, both are shown and the main reading gets a failed check. Which one is larger is a clue:</p>
+<table>
+<tr><th>Larger</th><th>Likely reason</th></tr>
+<tr><td>Median rule</td><td>A fine regular texture fills the HH filter, like the weave above. The patches are closer to the truth.</td></tr>
+<tr><td>Patches</td><td>A scene full of edges and detail, which uses all 25 directions. A few wild pixels, or noise that is stronger in some parts of the image. Random fine texture can lift either.</td></tr>
+<tr><td>Either one</td><td>Smoothed noise. Both readings are then too low, so look at the whiteness check of section 8 first.</td></tr>
+</table>
+<p>On our five Blender renders the patches read 1.8 to 6.5 times the median rule, because bricks, grass and text leave no direction empty. The check fails on all of them. So on a detailed picture this check says that one image is not enough, and a clean reference is the way to measure its noise. On smooth pictures the two agree.</p>
+<p>Two readings that agree can still both be wrong. Texture as fine as single pixels lifts both, and smoothed noise lowers both. And noise twice as strong in half of the image makes a gap of only 13%, which just passes the limit.</p>
+
 <h3>What it assumes, and how it fails</h3>
 <table>
 <tr><th>It assumes</th><th>False when</th><th>Then the reading is</th></tr>
@@ -369,11 +394,36 @@
   <figcaption><b>What to look for.</b> Small red rings mark replaced pixels that were caught. Larger blue rings mark false flags. In the histogram, honest pixels form the hump on the left and die out well before the threshold. Replaced pixels pile up at the far right. A gap between the two is what a clean detection looks like. The few false flags that remain sit on sharp corners of the scene. Raise the background noise and the gap narrows. Raise the density to 8% or more and two things go wrong. The noise estimate inflates, by 1.75 times at 10%, which raises the bar. And pixels on slanted edges lose their one-vote majority and are flagged.</figcaption>
 </figure>
 
+<h3>Wrong pixel or fine detail?</h3>
+<p>The rule above asks whether a pixel fits its window. On a flat wall that is enough. On a detailed render it is not: the corners of bricks, blades of grass and small text do not fit their windows either. On our 16-sample Blender render it flags 25,021 pixels, and 23,891 of them are scene. So a stray pixel has to stand alone as well.</p>
+<p>Turn the signs so that the pixel is on the high side. Call its value <var>v</var>, the median of the window <var>m</var>, the highest of the eight neighbours <var>t</var> and the second highest <var>s</var>.</p>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><mi>v</mi><mo>−</mo><mi>t</mi><mo>&gt;</mo><mn>3</mn><mi>σ</mi></mrow></math></div>
+<p>Alone. The pixel is higher than every neighbour, by more than noise explains. A corner or a line fails here, because at least one neighbour belongs to it and is as high.</p></li>
+<li><div class="m"><math display="block"><mrow><mi>v</mi><mo>−</mo><mi>s</mi><mo>&gt;</mo><mn>2</mn><mrow><mo>(</mo><mrow><mi>s</mi><mo>−</mo><mi>m</mi></mrow><mo>)</mo></mrow></mrow></math></div>
+<p>Abrupt. A bright spot of the scene is blurred a little by the lens or the renderer, so its neighbours are raised too: <var>s</var> lies between <var>m</var> and <var>v</var>. A wrong pixel leaves its neighbours as they were. The step from <var>s</var> up to <var>v</var> has to be more than twice the step from <var>m</var> up to <var>s</var>.</p></li>
+<li class="result"><div class="m"><math display="block"><mrow><mi>v</mi><mo>−</mo><mi>s</mi><mo>&gt;</mo><mn>3</mn><mi>σ</mi></mrow></math></div>
+<p>Or one of a pair. Two wrong pixels can touch by chance, and then <var>t</var> is the other one. If the highest neighbour is just as abrupt and leans the same way, the two are taken together and compared with <var>s</var>. Step 3 can stand in for step 1, but step 2 must always hold.</p></li>
+</ol>
+<p>How often do two touch? With 1% of pixels wrong, a pixel has eight chances of a wrong neighbour: 1 − 0.99⁸ = 7.7%. If half the wrong pixels are white and half black, about half of those lean the same way, 3.9%. If all are bright, as the fireflies of a render are, it is the full 7.7%. Without step 3 these are lost, and about 96.1% are found. In a test with black and white it was 96.0% without it and 99.8% with it.</p>
+<p>An example with <var>σ</var> = 2. The neighbours are 97, 98, 99, 100, 100, 101, 102, 103 and the pixel is 130. The median is 100, so <var>r</var> = 30, far above 5 × 0.9715 × 2 = 9.7. Then 130 − 103 = 27 is more than 6, and 130 − 102 = 28 is more than 2 × (102 − 100) = 4. It is stray.</p>
+<p>Try one: the same pixel, but the two highest neighbours are 118 and 115 and the median is 100. Stray or scene?</p>
+<details class="data"><summary>Answer</summary><p>It passes the first rule, <var>r</var> = 30, and 130 − 118 = 12 is more than 6. But 130 − 115 = 15 is less than 2 × (115 − 100) = 30. The brightness climbs towards the pixel, so it is counted as scene.</p></details>
+<p>The price: three or more touching wrong pixels that lean the same way are usually missed. So is a wrong pixel beside a strong edge when it leans towards the level across the edge. On the 16-sample render 1,114 pixels are left of the 25,021, and 661 of them are really wrong: they differ from the clean render by more than 10 levels. The analyzer also says how many pixels passed only the first rule. When they outnumber the stray ones, the likely cause is scene detail one pixel wide, and even the marks that are left may be scene. Very dense or clumped faults do the same.</p>
+
+<h3>With a clean reference</h3>
+<ol class="steps">
+<li class="result"><div class="m"><math display="block"><mrow><mi>d</mi><mo>=</mo><mi>y</mi><mo>−</mo><mi>g</mi><msub><mi>x</mi><mtext>shifted</mtext></msub><mo>−</mo><mi>b</mi></mrow></math></div>
+<p>Take the scene away. <var>x</var><sub>shifted</sub> is the reference, moved by the shift, and <var>g</var> and <var>b</var> are the gain and the offset of section 9. What is left is noise and faults.</p></li>
+</ol>
+<p>The first rule is now applied to <var>d</var>, without the questions about standing alone, because there are no bricks or letters left that could be taken for faults. Here <var>σ</var> is measured on <var>d</var>. On the same render it finds 1,218 of the 1,571 pixels that are really wrong, where one picture alone gives 661.</p>
+<p>This works when the pictures line up, the test picture is not softened and the noise is even. Otherwise edges or strong noise are flagged too. The analyzer checks the detail curve of section 9 and says when fine detail was lost.</p>
+
 <h3>What it assumes, and how it fails</h3>
 <table>
 <tr><th>It assumes</th><th>False when</th><th>Then</th></tr>
 <tr><td>A real pixel has at least four similar neighbours.</td><td>Sharp corners, one-pixel lines, stars, glints, small text.</td><td>Real detail is flagged. One image cannot tell a star from a hot pixel. Requiring the value to be exactly 0 or the maximum removes most of these.</td></tr>
-<tr><td>Impulses are rare and one pixel wide.</td><td>Density near 10% and above, or impulses smeared into blobs by resizing or demosaicing.</td><td>The noise estimate inflates and raises the bar, edge pixels are flagged, and blobs are missed because the pixels of a blob agree with each other. In a smooth area a single-pixel impulse that clears the bar is missed only when four of its eight neighbours are bad in the same direction, which is rare below 20%.</td></tr>
+<tr><td>Impulses are rare and one pixel wide.</td><td>Density near 10% and above, or impulses smeared into blobs by resizing or demosaicing.</td><td>The noise estimate inflates and raises the bar, edge pixels are flagged, and blobs are missed because the pixels of a blob agree with each other. In a smooth area a single-pixel impulse that clears the bar passes the first rule unless four of its eight neighbours are bad in the same direction, which is rare below 20%. Standing alone is stricter: two such neighbours are usually enough to hide it.</td></tr>
 <tr><td>An impulse differs from its surroundings.</td><td>Salt on an already white area.</td><td>Missed, harmlessly: nothing changed.</td></tr>
 </table>
 <p class="src">Garnett and co-authors (2005) use a close relative: add up the four smallest absolute differences between a pixel and its eight neighbours. On a straight edge a pixel still has five neighbours on its own side, so the sum stays small. The figure uses the median form because its false-alarm rate can be worked out as above. Leaving the pixel out of its own window would be a mistake. With eight values the median is a midpoint, and every pixel on a slanted edge with four neighbours on each side would be flagged.</p>
