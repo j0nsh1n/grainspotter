@@ -207,11 +207,12 @@ def assign_bins(brightness: np.ndarray, count: int) -> np.ndarray:
 def read_curve(image: WorkingImage, local: LocalNoise | None) -> NoiseCurve | None:
     """Noise against brightness over the blocks of the windows the local map keeps.
 
-    A block counts when its window is kept (read, not marked as scene detail) and none of its
-    pixels is at a limit, piled up or invalid. The blocks are sorted by mean brightness into
-    min(16, blocks / 1024) bins of equal count, ties kept together, and a bin under 1024 blocks
-    is joined to its neighbour. The median rule reads each bin, grid-aware when the local map's
-    was. None when there is no local map. A curve without bins when under 1024 blocks are kept.
+    A block counts when its window is kept (read, not marked as scene detail or smoothed noise)
+    and none of its pixels is at a limit, piled up or invalid. The blocks are sorted by mean
+    brightness into min(16, blocks / 1024) bins of equal count, ties kept together, and a bin
+    under 1024 blocks is joined to its neighbour. The median rule reads each bin, grid-aware
+    when the local map's was. None when there is no local map. A curve without bins when under
+    1024 blocks are kept.
     """
     if local is None:
         return None

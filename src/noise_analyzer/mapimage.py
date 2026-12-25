@@ -245,9 +245,9 @@ def render_noise_map(
     """The picture of the local noise map: `test_grey` and the noise level of every window.
 
     The level is in one hue from 0 to its 98th percentile over the windows kept; a window marked
-    as scene detail is hatched, as it holds picture and not only noise; a window that could not be
-    read, and the part of the picture outside the windows, is plain grey. `factor` turns file
-    units into 8-bit levels, or is None when levels mean nothing.
+    as scene detail or smoothed noise is hatched, as it holds picture and not only noise; a
+    window that could not be read, and the part of the picture outside the windows, is plain
+    grey. `factor` turns file units into 8-bit levels, or is None when levels mean nothing.
     """
     height, width = test_grey.shape
     shrink = min(1.0, MAX_PANEL_WIDTH / width)
@@ -263,13 +263,13 @@ def render_noise_map(
     top, largest = _top(kept, floor)
     unit = "levels" if level else "file units"
     if kept.size:
-        second = f"0 to {_number(top, scale)} {unit}; hatched: scene detail, not noise"
+        second = f"0 to {_number(top, scale)} {unit}; hatched: scene detail or smoothed noise"
         third = (
             f"{SCALE_PERCENTILE}th percentile of the windows kept; "
             f"largest: {_number(largest, scale)}"
         )
     else:
-        second = "no window could be read as noise; hatched: scene detail, not noise"
+        second = "no window could be read as noise; hatched: scene detail or smoothed noise"
         third = "there is no scale, as no window was kept"
     shown = [
         (

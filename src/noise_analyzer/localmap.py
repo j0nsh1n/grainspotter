@@ -22,9 +22,11 @@ s sqrt(2 / pi) and its variance s^2 (1 - 2 / pi), so the mean of 2n such values 
 s sqrt(2 / pi) has relative variance (pi / 2 - 1) / (2n). The denominator sigma_W is made from HH
 alone, which is independent of LH and HL, with relative variance SCATTER^2 / n. The two add:
 (pi / 2 - 1) / 2 + SCATTER^2 = 0.2854 + 1.3605 = 1.6459, a scatter of 1.283 / sqrt(n) for D.
-A window is marked when D exceeds 1 + 4 x 1.283 / sqrt(n): four scatters, which chance alone
-reaches for about 1 window in 30,000 if D were normal. D is a ratio with a skewed
-denominator (skew 0.33), so measured it is about 1 window in 2,200.
+A window is marked when D exceeds 1 + 4 x 1.283 / sqrt(n): four scatters. If D were normal
+chance alone would reach that for 1 window in 30,000. D is a ratio with a skewed denominator
+(skew 0.33), so chance reaches it more often, measured on 400,000 windows of white noise: about
+1 in 2,300 at n = 256 (a full window), 1 in 500 at n = 64 and 1 in 100 at n = 16 (a picture of
+8 x 8 pixels).
 """
 
 import math
@@ -57,7 +59,21 @@ MIN_KEPT_SHARE = 0.10
 NOISE_UNEVENNESS_BLIND_SPOTS = (
     "noise that was smoothed raises D in every window, so few windows are kept and the check "
     "on the share kept fails; a smoothing too light to do that passes and lowers every reading "
-    "by the same share, which unevenness does not see",
+    "by the same share, which unevenness does not see. Near the limit the choice itself keeps "
+    "the windows that read high, as D has the reading in its denominator: at a true D of 1.2, "
+    "1.3 and 1.45 the level of the windows kept reads about 1.5, 4.5 and 11% above that of the "
+    "noise, and an unevenness of up to 0.04, 0.05 and 0.06 is hidden, as the readings kept "
+    "scatter less than chance",
+    "a region smoothed on its own, a denoised patch or a blurred area, is marked like scene "
+    "detail and left out, so the windows kept can be the same in noise while a part of the "
+    "picture has none of it: the line says the same in every window kept, not in every window",
+    "JPEG at quality 90 to 95 quantises HH, so the readings of even noise of 3 to 5 levels "
+    "scatter by about 1.6 / sqrt(n) (2.4 at quality 90) and not 1.17 / sqrt(n): the chance term "
+    "is too small and even noise reads an unevenness of 0.06 to 0.07 +- 0.004; at quality 85 "
+    "nearly every window is marked",
+    "a flat window, such as the bar of a letterbox that JPEG has left exactly flat, reads a "
+    "noise of 0 and is kept, as nothing in it is marked: it counts as a window with no noise "
+    "and raises the unevenness",
     "fine diagonal texture puts as much into HH as into LH and HL, is not marked and reads as "
     "noise",
     "a region smaller than a window cannot be told from chance, and a window half in one "
@@ -243,7 +259,8 @@ def noise_unevenness(local: LocalNoise | None, image: WorkingImage) -> Result:
         "kept_share": share,
         "window_pixels": 2 * WINDOW_BLOCKS,
         "scene_rule": (
-            "a window is marked when D = (mean|LH| + mean|HL|) / 2 / (sqrt(2/pi) sigma_W) "
+            "a window is marked as scene detail or smoothed noise when "
+            "D = (mean|LH| + mean|HL|) / 2 / (sqrt(2/pi) sigma_W) "
             f"exceeds 1 + {SCENE_SCATTERS:g} x {D_SCATTER:.3f} / sqrt(n)"
         ),
     }
@@ -258,12 +275,16 @@ def noise_unevenness(local: LocalNoise | None, image: WorkingImage) -> Result:
         Check(
             "share_kept",
             share >= MIN_KEPT_SHARE,
-            f"{n_kept} of {n_read} windows read are kept, the rest are marked as scene detail "
-            f"({MIN_KEPT_SHARE:.0%} wanted); smoothed noise marks nearly every window",
+            f"{n_kept} of {n_read} windows read are kept, the rest are marked as scene detail or "
+            f"smoothed noise ({MIN_KEPT_SHARE:.0%} wanted); smoothed noise marks nearly every "
+            "window",
             share,
         ),
     ]
     if n_kept < 2 or float(s.mean()) <= 0:
+        details["reason"] = (
+            "the windows kept hold no noise" if n_kept >= 2 else "fewer than 2 windows kept"
+        )
         return Result(
             "noise_unevenness", None, unit, None, tuple(checks), details,
             NOISE_UNEVENNESS_BLIND_SPOTS,
@@ -342,6 +363,6 @@ def local_noise_block(local: LocalNoise, image: WorkingImage) -> dict[str, Any]:
             for i, j in zip(*np.nonzero(local.marked), strict=True)
         ],
         "note": "sigma is null where under half the blocks of a window were usable; a marked "
-        "window had more horizontal and vertical detail than white noise gives, so its sigma "
-        "is mostly picture",
+        "window (scene detail or smoothed noise) had more horizontal and vertical detail than "
+        "white noise gives, so its sigma is mostly picture or not that of the noise",
     }

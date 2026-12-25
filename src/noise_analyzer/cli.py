@@ -44,11 +44,11 @@ def local_line(local: LocalNoise | None, result: Result) -> str:
     head = (
         f"local noise map: {d['windows_read']} of {d['windows']} windows of "
         f"{d['window_pixels']} x {d['window_pixels']} pixels read, {d['windows_marked']} marked "
-        f"as scene detail, {d['windows_kept']} kept"
+        f"as scene detail or smoothed noise, {d['windows_kept']} kept"
     )
     failed = [c.name for c in result.checks if not c.passed]
     if result.value is None:
-        why = f"a check failed ({', '.join(failed)})" if failed else "too few windows"
+        why = f"a check failed ({', '.join(failed)})" if failed else str(result.details["reason"])
         return f"{head}; not compared, {why}"
     in_levels = d["level_p10_in_8bit_levels"] is not None
     low, high = (
@@ -67,7 +67,7 @@ def local_line(local: LocalNoise | None, result: Result) -> str:
     spread = result.spread or 0.0
     differs = f"{result.value:.0%} (scatter {spread:.0%})"
     if result.value <= 3 * spread:
-        same = f"about the same in every window, differing by {differs}"
+        same = f"about the same in every window kept, differing by {differs}"
         return f"{head}; the noise is {same}, level {level}"
     return f"{head}; the noise differs between windows by {differs}, level {level}"
 
@@ -104,6 +104,18 @@ def curve_line(curve: NoiseCurve | None, image: WorkingImage) -> str:
         f"({test}; slope under {TREND_SCATTERS:g} scatters)",
     }
     return f"{head} {span}; {words[t.verdict]}"
+
+
+def _same_file_as(path: Path, written: list[tuple[str, Path]]) -> str | None:
+    """The name of a picture written earlier that `path` is another name for, or None.
+
+    Only pictures that were saved are looked at: a name never written, because its save failed
+    or its picture was too small, is no file, and comparing files with it would raise.
+    """
+    for name, other in written:
+        if path.exists() and path.samefile(other):
+            return name
+    return None
 
 
 def where_line(found: DifferenceMap, factor: float | None) -> str:
@@ -150,8 +162,8 @@ def main(argv: list[str] | None = None) -> int:
         "--noise-map",
         help="write the local noise map of the test picture to this PNG file: the picture in "
         "grey and, beside it, the noise level of every 32 x 32 window in one hue, windows "
-        "marked as scene detail hatched. It describes the test picture alone, also with "
-        "--reference",
+        "marked as scene detail or smoothed noise hatched. It describes the test picture alone, "
+        "also with --reference",
     )
     parser.add_argument(
         "--noise-curve",
@@ -251,6 +263,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("difference map: too few pixels shared to make one")
     status = 0
+    written: list[tuple[str, Path]] = []
     if map_path is not None and reference is not None:
         if found is None:
             print("--map: no map was written; the pictures share too few pixels", file=sys.stderr)
@@ -265,11 +278,13 @@ def main(argv: list[str] | None = None) -> int:
                 status = 1
             else:
                 print(f"map written to {map_path}")
+                written.append(("map", map_path))
     if noise_path is not None:
-        if map_path is not None and noise_path.exists() and noise_path.samefile(map_path):
-            print("--noise-map: not written, it is the same file as the map", file=sys.stderr)
-            return 1
-        if local is None:
+        same = _same_file_as(noise_path, written)
+        if same is not None:
+            print(f"--noise-map: not written, it is the same file as the {same}", file=sys.stderr)
+            status = 1
+        elif local is None:
             print(
                 "--noise-map: no map was written; the picture has no 2 x 2 block", file=sys.stderr
             )
@@ -287,15 +302,13 @@ def main(argv: list[str] | None = None) -> int:
                 status = 1
             else:
                 print(f"noise map written to {noise_path}")
+                written.append(("noise map", noise_path))
     if curve_path is not None:
-        for flag, written in (("map", map_path), ("noise map", noise_path)):
-            if written is not None and curve_path.exists() and curve_path.samefile(written):
-                print(
-                    f"--noise-curve: not written, it is the same file as the {flag}",
-                    file=sys.stderr,
-                )
-                return 1
-        if bright is None:
+        same = _same_file_as(curve_path, written)
+        if same is not None:
+            print(f"--noise-curve: not written, it is the same file as the {same}", file=sys.stderr)
+            status = 1
+        elif bright is None:
             print(
                 "--noise-curve: no picture was written; the picture has no 2 x 2 block",
                 file=sys.stderr,
@@ -311,17 +324,14 @@ def main(argv: list[str] | None = None) -> int:
                 status = 1
             else:
                 print(f"noise curve written to {curve_path}")
+                written.append(("noise curve", curve_path))
     if out is not None:
         # A picture's path can only be compared by file once the picture exists, which catches
         # a second spelling of the same name that the check before the work cannot see.
-        for flag, written in (
-            ("map", map_path),
-            ("noise map", noise_path),
-            ("noise curve", curve_path),
-        ):
-            if written is not None and out.exists() and out.samefile(written):
-                print(f"--out: not written, it is the same file as the {flag}", file=sys.stderr)
-                return 1
+        same = _same_file_as(out, written)
+        if same is not None:
+            print(f"--out: not written, it is the same file as the {same}", file=sys.stderr)
+            return 1
         block = (
             None
             if reference is None or comparison is None

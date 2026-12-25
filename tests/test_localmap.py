@@ -226,8 +226,13 @@ def test_on_a_drawing_the_marked_windows_hold_the_wrong_readings_and_the_kept_on
         reads += int(local.read.sum())
         wrong_kept += int((ratio[local.kept] > 1.25).sum())
         kept_n += int(local.kept.sum())
-    assert wrong_all / reads >= 0.04  # of all the windows, 4% or more read 25% too high
-    assert kept_n > 40 and wrong_kept / kept_n <= 0.016  # of those kept, 1.6% or less
+    # Measured on these four seeds: 93 of 1024 windows read (9.1%) read over 25% high, and 1 of
+    # the 70 kept (1.4%) does. No limit is derived for that rate: it is set by how many windows
+    # have their edges nearly diagonal, which the mark cannot see (a blind spot). What the mark
+    # must do is cut the share of wrong readings at least by half, compared with the same run,
+    # and there must be enough wrong windows (40) and kept windows (40) for that to mean anything.
+    assert wrong_all >= 40 and kept_n >= 40
+    assert wrong_kept / kept_n <= 0.5 * wrong_all / reads
 
 
 def test_blurred_noise_marks_nearly_every_window_so_the_check_fails_and_it_is_not_called_even():
@@ -765,3 +770,239 @@ def test_the_chance_of_a_window_follows_its_own_number_of_blocks():
     assert result.details["variance_ratio_scatter"] == pytest.approx(
         chance * math.sqrt(2 / 100), rel=0.35
     )
+
+
+# ---- the review of the local noise map: wording, blind spots with numbers, and gaps ----
+
+
+def _jpeg(values, quality):
+    import io
+
+    buffer = io.BytesIO()
+    Image.fromarray(values).save(buffer, "JPEG", quality=quality)
+    buffer.seek(0)
+    return np.asarray(Image.open(buffer).convert("L"))
+
+
+def _lone_blind_spot(words):
+    spots = [s for s in NOISE_UNEVENNESS_BLIND_SPOTS if words in s]
+    assert len(spots) == 1, words
+    return spots[0]
+
+
+def test_a_region_smoothed_on_its_own_is_marked_and_the_line_says_every_window_kept():
+    x = white((512, 512), 4.0, 51)
+    left = x[:, :224]  # seven whole windows
+    box = (
+        left + np.roll(left, 1, 0) + np.roll(left, 1, 1) + np.roll(np.roll(left, 1, 0), 1, 1)
+    ) / 4
+    x[:, :224] = 128 + (box - 128) * 2.0  # four pixels averaged, scaled back to the same level
+    im, local, result = read(np.clip(np.rint(x), 0, 255).astype(np.uint8), transfer="srgb")
+    assert local.marked[:, :7].mean() > 0.9 and not local.marked[:, 7:].any()
+    line = local_line(local, result)
+    assert "marked as scene detail or smoothed noise" in line
+    assert "in every window kept" in line and "in every window," not in line
+    assert "every window kept, not in every window" in _lone_blind_spot("smoothed on its own")
+
+
+def test_every_place_that_shows_the_mark_calls_it_scene_detail_or_smoothed_noise(
+    tmp_path, capsys, monkeypatch
+):
+    from PIL import ImageDraw
+
+    from noise_analyzer import mapimage
+
+    drawn = []
+    original = ImageDraw.ImageDraw.text
+    monkeypatch.setattr(
+        ImageDraw.ImageDraw,
+        "text",
+        lambda self, xy, string, *a, **k: (
+            drawn.append(string),
+            original(self, xy, string, *a, **k),
+        )[1],
+    )
+    x = white((128, 128), 4.0, 52)
+    x[:32, :32] += 80 * (np.indices((32, 32))[0] % 6 < 3)
+    im, local, result = read(np.clip(x, 0, 255))
+    assert local.marked.sum() == 1
+    mapimage.render_noise_map(np.full((128, 128), 100, np.uint8), local, 1.0, "x.png")
+    assert any("hatched: scene detail or smoothed noise" in s for s in drawn)
+    assert "scene detail or smoothed noise" in result.details["scene_rule"]
+    assert "scene detail or smoothed noise" in local_noise_block(local, im)["note"]
+    assert "scene detail or smoothed noise" in check_note(result, "share_kept")
+    np.save(tmp_path / "t.npy", np.clip(x, 0, 255))
+    main([str(tmp_path / "t.npy"), "--transfer", "linear", "--white", "255"])
+    assert "marked as scene detail or smoothed noise" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert "scene detail or smoothed noise" in " ".join(capsys.readouterr().out.split())
+
+
+def check_note(result, name):
+    return next(c.note for c in result.checks if c.name == name)
+
+
+def test_jpeg_at_quality_92_makes_even_noise_read_an_unevenness_of_0_07_as_the_blind_spot_says():
+    rng = np.random.default_rng(53)
+    flat = np.clip(np.rint(128 + 5.0 * rng.standard_normal((1024, 1024))), 0, 255).astype(np.uint8)
+    im, local, result = read(_jpeg(flat, 92), transfer="srgb")
+    assert result.checks_passed and local.kept.sum() > 950
+    relative = float(np.std(local.sigma[local.kept]) / np.mean(local.sigma[local.kept])) * 16
+    assert 1.4 < relative < 2.0  # about 1.6 / sqrt(n) for n = 256 blocks, not 1.17
+    assert 0.05 < result.value < 0.09 and result.value > 10 * result.spread
+    text = _lone_blind_spot("JPEG at quality 90 to 95")
+    assert "1.6 / sqrt(n)" in text and "0.06 to 0.07" in text and "quality 85" in text
+
+
+def test_choosing_windows_by_d_keeps_the_high_readings_near_the_limit_by_the_stated_numbers():
+    rng = np.random.default_rng(54)
+    n, count, sigma = 256, 20000, 4.0
+    limit = 1 + SCENE_SCATTERS * D_SCATTER / math.sqrt(n)
+    chance = SCATTER**2 / n
+    for true_d, level_low, level_high, hidden_low, hidden_high in (
+        (1.2, 0.010, 0.022, 0.030, 0.050),
+        (1.3, 0.035, 0.058, 0.040, 0.065),
+        (1.45, 0.090, 0.135, 0.050, 0.075),
+    ):
+        hh = np.abs(sigma * rng.standard_normal((count, n)))
+        lh = np.abs(true_d * sigma * rng.standard_normal((count, n)))
+        hl = np.abs(true_d * sigma * rng.standard_normal((count, n)))
+        s = np.median(hh, 1) / MAD_K
+        d = (lh.mean(1) + hl.mean(1)) / 2 / (math.sqrt(2 / math.pi) * s)
+        kept = s[d <= limit]
+        assert level_low < kept.mean() / sigma - 1 < level_high
+        hidden = math.sqrt(max(chance - kept.var(ddof=1) / kept.mean() ** 2, 0.0))
+        assert hidden_low < hidden < hidden_high
+    text = _lone_blind_spot("the choice itself keeps")
+    assert "1.2, 1.3 and 1.45" in text and "1.5, 4.5 and 11%" in text
+    assert "0.04, 0.05 and 0.06" in text
+
+
+def test_windows_that_hold_no_noise_are_called_so_and_not_too_few():
+    constant = np.full((512, 512), 100, np.uint8)
+    im, local, result = read(constant, transfer="srgb")
+    assert result.value is None and local.kept.sum() == 256 and result.checks_passed is False
+    assert result.details["reason"] == "the windows kept hold no noise"
+    line = local_line(local, result)
+    assert "the windows kept hold no noise" in line and "too few" not in line
+    one = read(white((32, 32), 3.0, 55))
+    assert one[2].details["reason"] == "fewer than 2 windows kept"
+    assert "too few windows" not in local_line(one[1], one[2])
+
+
+def test_flat_bars_that_jpeg_leaves_exactly_flat_are_kept_with_a_noise_of_0():
+    rng = np.random.default_rng(56)
+    x = np.clip(np.rint(128 + 6.0 * rng.standard_normal((1024, 1024))), 0, 255)
+    x[:130], x[-130:] = 16, 16
+    im, local, result = read(_jpeg(x.astype(np.uint8), 92), transfer="srgb")
+    flat = local.kept & (local.sigma == 0)
+    assert flat.sum() >= 200 and local.marked.sum() == 0
+    assert result.value > 0.3  # the bars count as windows with no noise
+    assert "a flat window" in _lone_blind_spot("a flat window")
+
+
+def test_a_second_run_of_the_scatter_check_the_chance_of_a_mark_at_16_blocks_is_about_one_in_100():
+    from noise_analyzer.localmap import read_windows
+
+    rng = np.random.default_rng(57)
+    marked = 0
+    total = 12000
+    for _ in range(total):
+        # 8 x 8 pixels: one window of 4 x 4 = 16 blocks.
+        found = read_windows(100 + 4 * rng.standard_normal((8, 8)), np.zeros((8, 8), bool))
+        marked += int(found.marked[0, 0])
+    assert found.used[0, 0] == 16
+    # 1 in 103 measured on 400,000; a normal tail would give 1 in 30,000 (0.4 of one window here).
+    assert 60 < marked < 190
+
+
+def test_a_marked_window_off_the_diagonal_of_a_picture_with_odd_sizes_is_found_where_it_is():
+    x = white((100, 133), 3.0, 58, 128.0)
+    rows, cols = np.indices((100, 133))
+    x[66:100, 100:132] += 40 * (rows[66:100, 100:132] % 6 < 3)  # last window row, 4th column
+    x[:, 132] = 1000.0  # the odd last column is not read
+    im, local, _ = read(x)
+    assert local.rows.tolist() == [0, 34, 66, 100] and local.columns.tolist() == [
+        0,
+        32,
+        66,
+        100,
+        132,
+    ]
+    assert local.marked.shape == (3, 4) and local.marked.sum() == 1 and local.marked[2, 3]
+    assert (np.abs(local.sigma[~local.marked] / 3.0 - 1) < 0.3).all()
+    block = local_noise_block(local, im)
+    assert block["marked_windows"] == [{"x": 100, "y": 66, "width": 32, "height": 34}]
+
+
+def test_noise_of_0_4_levels_on_whole_steps_reads_about_right_but_fails_the_step_check():
+    rng = np.random.default_rng(59)
+    x = np.clip(np.rint(128 + 0.4 * rng.standard_normal((512, 512))), 0, 255).astype(np.uint8)
+    im, local, result = read(x, transfer="srgb")
+    assert local.step == 0.5  # the half-step grid of HH
+    assert np.median(local.sigma) == pytest.approx(0.4, rel=0.1)
+    step = next(c for c in result.checks if c.name == "above_one_stored_step")
+    assert not step.passed and step.value == pytest.approx(0.4, rel=0.1)
+    assert not result.checks_passed  # the unevenness it gives is not to be trusted
+    good = read(
+        np.clip(np.rint(128 + 3.0 * rng.standard_normal((512, 512))), 0, 255).astype(np.uint8)
+    )
+    assert next(c for c in good[2].checks if c.name == "above_one_stored_step").passed
+
+
+def test_values_piled_up_at_250_are_left_out_of_the_windows_that_hold_them():
+    rng = np.random.default_rng(60)
+    x = 128 + 6.0 * rng.standard_normal((512, 512))
+    x[:, 256:] = np.minimum(x[:, 256:] + 125, 250)  # most of the right half sits at 250
+    x = np.clip(np.rint(x), 0, 255).astype(np.uint8)
+    im = image_of(x, transfer="srgb")
+    assert im.piled.sum() > 3000 and "250" in " ".join(im.notes)
+    local = analyze_local(im)
+    assert np.isnan(local.sigma[:, 8:]).sum() >= 100  # mostly piled windows are not read
+    assert (local.used[:, 8:] < local.blocks[:, 8:]).all()
+    # Windows with nine tenths of their blocks usable read right, within four scatters of a
+    # full window, 4 x 1.1664 / sqrt(256); a window only just over half
+    # usable keeps the blocks the pile spared, which are a cut-off sample, so it is not asserted.
+    mostly = local.used >= 0.9 * local.blocks
+    assert (
+        mostly.sum() >= 100 and np.nanmax(np.abs(local.sigma[mostly] / 6.0 - 1)) < 4 * SCATTER / 16
+    )
+    # Read as they are, the same windows come out far too low: the pile is a limit.
+    naive = read_windows(im.luma, np.zeros(x.shape, bool), im.step)
+    assert np.nanmin(naive.sigma[:, 8:] / 6.0) < 0.5
+
+
+def test_unevenness_at_five_scatters_is_found_and_its_stated_scatter_is_never_too_small():
+    values, stated = [], []
+    for k in range(150):
+        x = white((512, 512), 4.0, 3700 + k)
+        x[:, 256:] = white((512, 256), 4.4, 4700 + k)
+        _, _, result = read(x)
+        values.append(result.value)
+        stated.append(result.spread)
+    planted = 0.2 / 4.2  # the spread of two equal halves over their mean
+    values = np.array(values)
+    assert 4.5 < planted / np.mean(stated) < 6.5  # five scatters
+    # The value is a root, so a little low (Jensen, and the chance term is 3% large at 256).
+    assert abs(values.mean() - planted) < 0.1 * planted
+    assert (np.abs(values - planted) < 3 * np.array(stated)).all()
+    # The stated scatter is the delta rule with the chance term's own scatter; it runs 1.2 to
+    # 1.3 times the real one here, so it is a cautious one and never a small one.
+    assert 1.0 < np.mean(stated) / values.std(ddof=1) < 1.35
+
+
+def test_blocks_used_counts_the_blocks_without_a_pixel_at_a_limit():
+    rng = np.random.default_rng(61)
+    x = np.clip(np.rint(128 + 6.0 * rng.standard_normal((128, 128))), 1, 254)
+    x[40:48, 40:48] = 255  # 8 x 8 on the grid: 16 blocks
+    x[55:60, 53:58] = 255  # 5 x 5 off the grid: 3 x 3 = 9 blocks, in window (1, 1)
+    x[:28, :32] = 255  # 28 rows of window (0, 0): 14 x 16 = 224 of 256 blocks
+    im, local, _ = read(x.astype(np.uint8), transfer="srgb")
+    assert local.blocks.tolist() == [[256] * 4] * 4
+    assert local.used[1, 1] == 256 - 16 - 9
+    assert local.used[0, 0] == 256 - 224 and np.isnan(local.sigma[0, 0])  # under half: unread
+    assert local.used[3, 3] == 256 and local.used[0, 1] == 256
+    block = local_noise_block(local, im)
+    assert block["blocks_used"] == local.used.tolist()
+    assert block["sigma"][0][0] is None and block["blocks_used"][1][1] == 231
