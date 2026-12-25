@@ -15,6 +15,7 @@ from noise_analyzer.diffmap import DifferenceMap
 from noise_analyzer.image import WorkingImage, load_image
 from noise_analyzer.localmap import LocalNoise, local_noise_block
 from noise_analyzer.mapimage import grey_picture, render_map, render_noise_map
+from noise_analyzer.patches import DIM, Patches, patches_block
 from noise_analyzer.periodic import Waves, periodic_block
 from noise_analyzer.report import analyze_all, build_report, write_report
 from noise_analyzer.result import Result
@@ -40,6 +41,38 @@ def _print_results(results: list[Result]) -> None:
         failed = [c.name for c in r.checks if not c.passed]
         verdict = "failed: " + ", ".join(failed) if failed else "all checks passed"
         print(f"  {r.name}: {value}{spread} [{verdict}]")
+
+
+def second_opinion_line(found: Patches, level: Result, second: Result) -> str:
+    """One line for the two ways to measure the noise together: the median rule, which stays the
+    main number, the eigenvalues of 5 x 5 patches, and whether they agree."""
+    if level.value is None:
+        return "noise two ways: no median reading, so nothing to compare"
+    if second.value is None:
+        failed = [c.name for c in second.checks if not c.passed]
+        why = f"a check failed ({', '.join(failed)})" if failed else "no usable patches"
+        return f"noise two ways: median rule {level.value:.4g}; patches give no reading, {why}"
+    head = (
+        f"noise two ways: median rule {level.value:.4g} (scatter {level.spread or 0.0:.2g}), "
+        f"patches {second.value:.4g} (scatter {second.spread or 0.0:.2g}), "
+        f"{found.kept} of {DIM} eigenvalues kept"
+    )
+    failed = [c.name for c in second.checks if not c.passed]
+    weak = f"; patches: a check failed ({', '.join(failed)})" if failed else ""
+    agrees = next((c for c in level.checks if c.name == "agrees_with_second_opinion"), None)
+    if agrees is None:
+        return head + weak
+    if agrees.passed:
+        return f"{head}, they agree{weak}"
+    larger = level.details.get("larger_of_median_and_patches")
+    cause = {
+        "median rule": "fine texture lifts the median rule, smoothed noise lowers the patches more",
+        "patches": "uneven noise or a few wild pixels lift the patches, which take a mean",
+    }.get(str(larger), "")
+    return (
+        f"{head}, they disagree: the {larger} reading is larger ({cause}); the median rule stays "
+        f"the main number and noise_level carries a failed check{weak}"
+    )
 
 
 def local_line(local: LocalNoise | None, result: Result) -> str:
@@ -401,10 +434,17 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
         comparison, curve, found = compared.results, compared.curve, compared.difference_map
-    results, local, bright, strays, waves, grid = analyze_all(image)
+    results, local, bright, strays, waves, grid, patch_eigen = analyze_all(image)
     unevenness = next(r for r in results if r.name == "noise_unevenness")
     print(_describe(image))
     _print_results(results)
+    print(
+        second_opinion_line(
+            patch_eigen,
+            next(r for r in results if r.name == "noise_level"),
+            next(r for r in results if r.name == "noise_level_second_opinion"),
+        )
+    )
     print(local_line(local, unevenness))
     print(curve_line(bright, image))
     print(stray_line(strays, next(r for r in results if r.name == "stray_pixels")))
@@ -525,6 +565,12 @@ def main(argv: list[str] | None = None) -> int:
                     stray_block(strays, image),
                     periodic_block(waves, image),
                     grid_block(grid, image),
+                    patches_block(
+                        patch_eigen,
+                        next(r for r in results if r.name == "noise_level"),
+                        next(r for r in results if r.name == "noise_level_second_opinion"),
+                        image,
+                    ),
                 ),
             )
         except OSError as exc:

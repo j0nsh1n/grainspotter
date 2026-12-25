@@ -12,6 +12,12 @@ from noise_analyzer.brightness import NoiseCurve, brightness_readings, read_curv
 from noise_analyzer.image import PIXEL_HASH_COVERS, WorkingImage, pixel_sha256
 from noise_analyzer.localmap import LocalNoise, analyze_local, noise_unevenness
 from noise_analyzer.measure import clipped_fraction, compute_bands, noise_level, whiteness_ratio
+from noise_analyzer.patches import (
+    Patches,
+    analyze_patches,
+    patches_reading,
+    with_second_opinion,
+)
 from noise_analyzer.periodic import Waves, analyze_waves, periodic_reading
 from noise_analyzer.result import Check, Result
 from noise_analyzer.stray import StrayPixels, analyze_strays, stray_reading
@@ -87,6 +93,7 @@ class Analysis(NamedTuple):
     stray: StrayPixels
     waves: Waves
     grid: BlockGrid
+    patches: Patches
 
 
 def analyze_all(image: WorkingImage) -> Analysis:
@@ -105,6 +112,9 @@ def analyze_all(image: WorkingImage) -> Analysis:
     found = analyze_strays(image, step_one[0], local)
     waves = analyze_waves(image)
     grid = analyze_grid(image)
+    found_patches = analyze_patches(image)
+    second = patches_reading(found_patches, image)
+    step_one = [with_second_opinion(step_one[0], second), second, *step_one[1:]]
     results = [
         *step_one,
         noise_unevenness(local, image),
@@ -114,7 +124,7 @@ def analyze_all(image: WorkingImage) -> Analysis:
         periodic_reading(waves, image),
         grid_reading(grid, image),
     ]
-    return Analysis(results, local, curve, found, waves, grid)
+    return Analysis(results, local, curve, found, waves, grid, found_patches)
 
 
 def build_report(
@@ -126,12 +136,13 @@ def build_report(
     stray_pixels: dict[str, Any] | None = None,
     repeating_patterns: dict[str, Any] | None = None,
     block_grid: dict[str, Any] | None = None,
+    noise_second_opinion: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The report. A `comparison` block is added only when a reference was given, a
     `local_noise_map` block only when the local noise map of the picture is passed, a
     `noise_vs_brightness` block only when its curve is, a `stray_pixels` block only when the
     flagged pixels are, a `repeating_patterns` block only when the patterns are and a
-    `block_grid` block only when the grid is."""
+    `block_grid` block only when the grid is and a `noise_second_opinion` block only when it is."""
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "source": image.source,
@@ -165,6 +176,8 @@ def build_report(
         report["repeating_patterns"] = repeating_patterns
     if block_grid is not None:
         report["block_grid"] = block_grid
+    if noise_second_opinion is not None:
+        report["noise_second_opinion"] = noise_second_opinion
     return report
 
 

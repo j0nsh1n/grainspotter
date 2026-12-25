@@ -41,6 +41,13 @@ READINGS: dict[str, Reading] = {
     "noise_level": Reading(
         1, "judge", f"a median of block values, so {_MEDIAN}, and a blank picture scores best"
     ),
+    "noise_level_second_opinion": Reading(
+        1,
+        "judge",
+        "the mean of the flat tail of eigenvalues, where the tail is found by dropping the "
+        "largest until balanced, so it changes in jumps when one more is dropped, and random fine "
+        "texture lifts it",
+    ),
     "clipped_fraction": Reading(1, "judge", "a count of pixels at a limit has no slope"),
     "whiteness_ratio": Reading(
         1, "judge", "a ratio of two medians, which only the middle blocks feel"

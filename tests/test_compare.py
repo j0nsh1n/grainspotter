@@ -25,6 +25,7 @@ from noise_analyzer.cli import main
 from noise_analyzer.compare import compare, compare_with_curve, comparison_block
 from noise_analyzer.localmap import local_noise_block
 from noise_analyzer.measure import compute_bands, noise_level
+from noise_analyzer.patches import patches_block
 from noise_analyzer.periodic import periodic_block
 from noise_analyzer.report import analyze_all
 from noise_analyzer.stray import stray_block
@@ -679,6 +680,7 @@ def test_the_command_prints_the_picture_report_and_then_the_comparison(tmp_path,
     report = json.loads((tmp_path / "r.json").read_text())
     assert [r["name"] for r in report["results"]] == [
         "noise_level",
+        "noise_level_second_opinion",
         "clipped_fraction",
         "whiteness_ratio",
         "noise_unevenness",
@@ -700,7 +702,7 @@ def test_without_a_reference_the_command_and_the_report_are_unchanged(tmp_path, 
     out = capsys.readouterr().out
     assert "compared with" not in out and "difference" not in out
     image = load_image(test)
-    results, local, curve, strays, waves, grid = analyze_all(image)
+    results, local, curve, strays, waves, grid, eigen = analyze_all(image)
     assert json.loads((tmp_path / "r.json").read_text()) == json.loads(
         json.dumps(
             build_report(
@@ -712,6 +714,7 @@ def test_without_a_reference_the_command_and_the_report_are_unchanged(tmp_path, 
                 stray_block(strays, image),
                 periodic_block(waves, image),
                 grid_block(grid, image),
+                patches_block(eigen, results[0], results[1], image),
             )
         )
     )
