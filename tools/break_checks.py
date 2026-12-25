@@ -160,6 +160,7 @@ BREAKS = [
     ("gain read from a wide band", [(CMP, "GAIN_BAND = 0.1\n", "GAIN_BAND = 0.3\n")]),
     ("shift not taken out of the cross-spectrum phase", [(CMP, "    turn = np.exp(2j * np.pi * (sp.fx[usable] * fraction_x + sp.fy[usable] * fraction_y))\n", "    turn = 1.0\n")]),
     ("shift taken out the wrong way round", [(CMP, "    turn = np.exp(2j * np.pi * (sp.fx[usable] * fraction_x", "    turn = np.exp(-2j * np.pi * (sp.fx[usable] * fraction_x")]),
+    ("shift read through one window that does not move", [(CMP, "WINDOW_ROUNDS = 2\n", "WINDOW_ROUNDS = 0\n")]),
     ("reference read through the unmoved window", [(CMP, "    if fraction_x != 0 or fraction_y != 0:\n", "    if False:\n")]),
     ("model error left out of the gain's spread", [(CMP, "        math.hypot(spread, model_error),\n", "        spread,\n")]),
     ("gain spread ignores the window", [(CMP, "* sp.bandwidth * float(inverse[0, 0]))", "* float(inverse[0, 0]))")]),

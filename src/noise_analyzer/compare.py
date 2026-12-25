@@ -47,6 +47,10 @@ PHASE_NOISE_MAX = 0.3
 MIN_REACH = 2.0
 # The whole pixel part is moved and the plane fitted again at most this many times.
 MAX_REFITS = 3
+# The plane is fitted again this many times with the reference's window moved by the
+# fraction found so far. Each round cuts what is left of the pull towards 0 about tenfold:
+# a planted 0.5 on a very smooth scene (blur 24) reads 0.464, then 0.497, then 0.500.
+WINDOW_ROUNDS = 2
 # A mask of missing pixels does not move with the scene, and its edge pulls a fractional
 # shift towards 0 by about this many times the share of missing pixels times the fraction
 # (measured on a shift of 0.5: scattered pixels 1.3, 1 to 8%; a block or a disc 0.5 to
@@ -766,6 +770,16 @@ def align(pair: Pair) -> Alignment:
             break
         attempt, refits = again, refits + 1
     whole, spectra, sigma, fit = attempt.whole, attempt.spectra, attempt.sigma, attempt.fit
+    # The same window on both pictures is itself detail that does not move, and pulls the
+    # fraction towards 0. The reference's window has to move with the scene.
+    for _ in range(WINDOW_ROUNDS):
+        if fit is None or float(np.abs(fit[0]).max()) > MAX_FRACTION:
+            break
+        _, power, cross = _moved_reference(spectra, float(fit[0][0]), float(fit[0][1]))
+        again_fit = _fit_plane(replace(spectra, power=power, cross=cross), sigma)
+        if again_fit is None:
+            break
+        fit = again_fit
     details: dict[str, float | int | str | None] = {
         "whole_pixels_x": whole[1],
         "whole_pixels_y": whole[0],

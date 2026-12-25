@@ -473,6 +473,18 @@ def test_a_smooth_scene_with_no_shift_or_a_planted_one_raises_no_false_shift_war
         assert abs(r[name].value - planted) <= max(4 * r[name].spread, 0.01)
 
 
+@pytest.mark.parametrize("blur", [2, 24])
+@pytest.mark.parametrize("shift", [(0.5, 0.5), (-0.4, 0.25), (3.45, -2.3)])
+def test_the_window_does_not_pull_a_fraction_of_a_pixel_towards_zero(blur, shift):
+    # The fade to the borders sits still while the scene moves. Seen through one window on
+    # both pictures, a planted 0.5 read 0.464 at blur 24. Nothing else is in the pair, so
+    # what is left must be far under the 0.02 pixel the readings aim for.
+    x = smooth_field((512, 512), blur, 1)
+    r = read(moved(x, *shift), x)
+    assert r["shift_x"].value == pytest.approx(shift[0], abs=0.002)
+    assert r["shift_y"].value == pytest.approx(shift[1], abs=0.002)
+
+
 def test_the_scene_texture_a_shift_leaves_behind_is_predicted_and_flagged():
     x = scene(SHAPE, seed=31, power=0.0)
     y = scene(SHAPE, seed=31, power=0.0, shift=(0.4, 0.0))
