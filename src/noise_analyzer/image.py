@@ -54,7 +54,8 @@ class WorkingImage:
     does not state or a flat area. `invalid` marks pixels that held NaN or
     infinity or were fully transparent; their brightness is stored as 0 and
     must not be used. `file_sha256` is the SHA-256 of the file's bytes when the image was read
-    from a file, else None.
+    from a file, else None. `pixels_sha256` is the hash of the decoded samples, taken while the
+    image was made (PIXEL_HASH_COVERS).
     """
 
     luma: np.ndarray
@@ -73,6 +74,7 @@ class WorkingImage:
     notes: tuple[str, ...]
     source: str
     file_sha256: str | None = None
+    pixels_sha256: str = ""
 
     @property
     def height(self) -> int:
@@ -141,27 +143,48 @@ def _piled_limit(levels: np.ndarray, counts: np.ndarray, highest: bool) -> float
     return float(levels[order[0]]) if piled else None
 
 
-PIXEL_HASH_TAG = b"noise-analyzer.pixels/1\0"
+PIXEL_HASH_TAG = b"noise-analyzer.pixels/2\0"
 PIXEL_HASH_COVERS = (
-    "SHA-256 of: the text 'noise-analyzer.pixels/1' and a zero byte (24 bytes); height and "
-    "width as two unsigned 64-bit little-endian integers; the brightness array (the Rec. 709 "
-    "weighted sum of the stored colour values, or the one grey value, on the file's own scale; "
-    "0 where invalid) "
-    "as float32, little-endian, row by row from the top; the invalid mask as one byte per pixel "
-    "(1 for invalid), in the same order; the full scale as a float64 little-endian number. "
-    "Colour channels are reduced to brightness first, so two colour pictures with the same "
-    "brightness hash alike, and the same picture saved as PNG or .npy hashes alike"
+    "SHA-256 of: the text 'noise-analyzer.pixels/2' and a zero byte; height, width and the "
+    "number of colour channels (1 or 3, alpha not counted) as three unsigned 64-bit "
+    "little-endian integers; the sample type of the decoded array (such as 'u1', 'u2', 'f4') "
+    "and a zero byte; the transfer curve taken ('srgb' or 'linear') and a zero byte; the full "
+    "scale as a float64 little-endian number; the invalid mask as one byte per pixel (1 for a "
+    "pixel with NaN or infinity, an overflowing sum or a fully transparent alpha), row by row "
+    "from the top; then every colour sample as decoded, before colour is reduced to "
+    "brightness, little-endian, row by row from the top, the channels of a pixel together. "
+    "Alpha counts only through the mask, as the analyzer uses it. The limits the analyzer "
+    "finds follow from these samples and are not hashed. Two colour pictures with the same "
+    "brightness but other colours differ; the same samples saved as PNG or .npy, "
+    "little-endian or big-endian, hash alike; the same samples read under another transfer "
+    "curve or full scale differ"
 )
+_HASH_BLOCK = 1 << 22
+
+
+def _hash_pixels(
+    colour: np.ndarray, invalid: np.ndarray, kind: str, transfer: str, full: float
+) -> str:
+    """The pixel hash PIXEL_HASH_COVERS describes, taken from the decoded colour samples.
+
+    `kind` is the sample type of the array as decoded, such as 'u1'. The samples go in a block
+    of rows at a time, so no second copy of the whole array is made.
+    """
+    h = hashlib.sha256(PIXEL_HASH_TAG)
+    h.update(struct.pack("<QQQ", *colour.shape))
+    h.update(kind.encode() + b"\0" + transfer.encode() + b"\0")
+    h.update(struct.pack("<d", full))
+    h.update(np.ascontiguousarray(invalid, dtype=bool).view(np.uint8).data)
+    little = colour.dtype.newbyteorder("<")
+    rows = max(1, _HASH_BLOCK // max(colour[0].nbytes, 1))
+    for start in range(0, colour.shape[0], rows):
+        h.update(np.ascontiguousarray(colour[start : start + rows], dtype=little).data)
+    return h.hexdigest()
 
 
 def pixel_sha256(image: WorkingImage) -> str:
-    """The SHA-256 of the pixels as the analyzer used them (PIXEL_HASH_COVERS says what)."""
-    h = hashlib.sha256(PIXEL_HASH_TAG)
-    h.update(struct.pack("<QQ", image.height, image.width))
-    h.update(np.ascontiguousarray(image.luma, dtype="<f4").tobytes())
-    h.update(np.ascontiguousarray(image.invalid, dtype=np.uint8).tobytes())
-    h.update(struct.pack("<d", image.white))
-    return h.hexdigest()
+    """The SHA-256 of the decoded pixels, taken when the image was made (see PIXEL_HASH_COVERS)."""
+    return image.pixels_sha256
 
 
 def sha256_file(path: str | Path) -> str:
@@ -197,6 +220,7 @@ def from_array(
         raise ValueError(f"white must be a finite positive number, got {white}")
 
     kind, is_float = arr.dtype.kind, False
+    sample_type = f"{kind}{arr.dtype.itemsize}"
     bit_depth: int | None
     if kind == "b":
         arr, bit_depth, scale = arr.astype(np.uint8), 1, 1.0
@@ -234,6 +258,8 @@ def from_array(
     overflowed = ~np.isfinite(luma)
     invalid |= overflowed
     luma[overflowed] = 0.0
+    taken = transfer if transfer is not None else ("linear" if kind == "f" else "srgb")
+    digest = _hash_pixels(colour, invalid, sample_type, taken, full)
 
     usable = values[~invalid]
     picked = usable
@@ -287,6 +313,7 @@ def from_array(
         invalid=invalid,
         notes=notes,
         source=source,
+        pixels_sha256=digest,
     )
 
 
