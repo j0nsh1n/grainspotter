@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from noise_analyzer.blockgrid import JPEG_TILE, BlockGrid, grid_block
 from noise_analyzer.brightness import TREND_SCATTERS, NoiseCurve, noise_curve_block, trend
 from noise_analyzer.compare import compare_all, comparison_block, map_block
 from noise_analyzer.curveimage import render_noise_curve
@@ -153,6 +154,35 @@ def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
         more = waves.count - len(shown)
         tail = f"; and {more} more in the report" if more > 0 else ""
         head = f"repeating patterns: {waves.count} found; " + "; ".join(shown) + tail
+    return f"{head}; a check failed ({', '.join(failed)})" if failed else head
+
+
+def grid_line(grid: BlockGrid, result: Result) -> str:
+    """One line on the block grid: its period, strength and the columns and rows cut from the
+    left and top, or why there is none."""
+    failed = [c.name for c in result.checks if not c.passed]
+    if result.value is None:
+        return f"block grid: not measured ({', '.join(failed)})"
+    if grid.period is None:
+        head = (
+            "block grid: none found (no period of 2 to 32 stands over the bar that allows 0.01 "
+            "false grids per picture)"
+        )
+    else:
+        where = f"{grid.direction}" if grid.direction == "both" else f"the {grid.direction} only"
+        cuts = []
+        if grid.cut_left is not None:
+            cuts.append(f"{grid.cut_left} columns cut from the left")
+        if grid.cut_top is not None:
+            cuts.append(f"{grid.cut_top} rows from the top")
+        spread = "" if grid.spread is None else f" +- {grid.spread:.2g}"
+        tile = " (the size of a JPEG tile)" if grid.period == JPEG_TILE else ""
+        head = (
+            f"block grid: period {grid.period}{tile} in {where}, strength {grid.strength:.3g}"
+            f"{spread}, {' and '.join(cuts)}"
+        )
+        if grid.note:
+            head += f"; {grid.note}"
     return f"{head}; a check failed ({', '.join(failed)})" if failed else head
 
 
@@ -354,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
         comparison, curve, found = compared.results, compared.curve, compared.difference_map
-    results, local, bright, strays, waves = analyze_all(image)
+    results, local, bright, strays, waves, grid = analyze_all(image)
     unevenness = next(r for r in results if r.name == "noise_unevenness")
     print(_describe(image))
     _print_results(results)
@@ -362,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     print(curve_line(bright, image))
     print(stray_line(strays, next(r for r in results if r.name == "stray_pixels")))
     print(periodic_line(waves, next(r for r in results if r.name == "periodic_peaks"), image))
+    print(grid_line(grid, next(r for r in results if r.name == "block_grid")))
     if reference is not None and comparison is not None:
         print(f"compared with {_describe(reference)}")
         _print_results(comparison)
@@ -476,6 +507,7 @@ def main(argv: list[str] | None = None) -> int:
                     noise_curve_block(bright, image),
                     stray_block(strays, image),
                     periodic_block(waves, image),
+                    grid_block(grid, image),
                 ),
             )
         except OSError as exc:

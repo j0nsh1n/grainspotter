@@ -100,6 +100,12 @@ READINGS: dict[str, Reading] = {
         "a count of bins over a bar, which changes in whole patterns and has no slope, and a "
         "picture with its patterns smoothed out or its fine detail blurred scores best",
     ),
+    "block_grid": Reading(
+        1,
+        "judge",
+        "a ratio of mean jumps that is zero when no period stands out and jumps when one does, and "
+        "a picture that was saved at high quality, or resized, scores best",
+    ),
     "difference_brightness": Reading(2, "steer", _PART),
     "difference_detail": Reading(2, "steer", _PART),
     "difference_unrelated": Reading(2, "steer", _PART),

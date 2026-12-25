@@ -1,0 +1,474 @@
+"""The block grid of one picture: a jump at every 8th column and row, as a JPEG leaves.
+
+JPEG cuts a picture into tiles 8 pixels on a side and codes each on its own, so the brightness
+jumps a little more across a tile border than inside a tile. For every column border j (between
+column j and column j + 1) the jump is d = |y(j + 1) - y(j)| averaged down the rows; the same is
+done for row borders. For a period p from 2 to 32 the borders fall into p groups by j mod p, the
+mean jump of each group B_k is taken, and the strength of a grid is
+
+    B_max / median(the other groups) - 1
+
+A tile border falls between columns 7 and 8, 15 and 16, and so on, so for an uncropped JPEG the
+tallest group is k = 7 and for one cropped by c columns from the left it is k = (7 - c) mod 8, so
+c = (p - 1 - k) mod p columns were cut from the left; rows are the same with the top. Jumps above
+JUMP_LEVELS gray levels of 255 are left out: they are the picture's real edges and would drown
+the grid.
+
+Which group is tallest, and whether it is by more than chance, is judged on ranks, not on the
+jumps: a picture's real edges give a border a jump many times the rest, and a rank is bounded.
+Under chance alone the mean rank of a group of n of the J borders is that of a draw without
+replacement, so its spread is known without guessing the shape of the jumps. The excess of the
+tallest group's mean rank over the median of the others has the variance of one group's mean
+rank plus that of a median of the rest, and the bar is the normal point that leaves FALSE_RATE
+over every (period, offset) tried, which is the sum of the periods, in both directions, plus
+BAR_MARGIN scatters because neighbouring borders are alike. The strength is still the page's
+(the tallest group's mean jump over the median of the others, less 1), with a scatter from the
+borders' own.
+
+A multiple of a true period shows the same grid in fewer, taller groups and must not win over
+the period: of the periods that pass the bar the longest wins, unless it does not stand over the
+groups that share its place in a shorter period that divides it (see `_is_not_a_repeat`).
+
+After a picture has been enlarged the grid has the period of the enlargement (a whole factor
+only; 1.5 gives 12), after a resize to another factor it is smeared and not found, and a picture
+that was never cut into tiles has none. This module works on arrays only.
+"""
+
+import math
+from dataclasses import dataclass
+from statistics import NormalDist
+from typing import Any
+
+import numpy as np
+
+from noise_analyzer.image import WorkingImage
+from noise_analyzer.result import Check, Result
+
+# False grids allowed per picture with no grid in it, over every period and offset tried.
+FALSE_RATE = 0.01
+# JPEG codes a picture in tiles of this many pixels on a side.
+JPEG_TILE = 8
+MIN_PERIOD, MAX_PERIOD = 2, 32
+# Jumps above this many levels of 255 are the picture's own edges and are left out.
+JUMP_LEVELS = 30.0
+# A group of borders needs at least this many for its mean to say anything.
+MIN_GROUP = 8
+# The borders of a picture next to each other are alike, which a draw without replacement does
+# not know, so the bar is raised by this many scatters.
+BAR_MARGIN = 0.3
+# Above this share of jumps left out for being edges the mean is no longer of the quiet picture.
+MAX_CUT = 0.5
+# The strength is never taken against less than this many levels of 255.
+FLOOR_LEVELS = 0.01
+
+BLIND_SPOTS = (
+    "a picture that was resized by another factor than a whole number, whose grid is smeared "
+    "over several periods",
+    "an enlarged picture, which shows the enlargement's own grid (period 2 for pixels doubled, "
+    "period 3 for a bilinear 1.5 times) when that is stronger than the codec's, so the codec's "
+    "tile size may not be the period reported",
+    "interface screenshots and pixel art laid out on 8 pixel cells, which have a real grid "
+    "that is not a codec's",
+    "a grid lost at high quality, where the tile borders jump no more than the noise does",
+    "a video codec, whose blocks are not on a fixed grid of 8",
+    "very low quality on smooth sky, where the steps across a border exceed the cut-off and "
+    "are left out",
+    "a picture saved twice with different crops, whose two grids lie on top of each other",
+)
+
+
+@dataclass(frozen=True)
+class AxisGrid:
+    """The search along one direction: the columns' borders, or the rows'."""
+
+    name: str
+    borders: int
+    used: int
+    left_out: int
+    cut_share: float | None
+    periods: int
+    tried: int
+    bar: float | None
+    period: int | None
+    offset: int | None
+    cut: int | None
+    strength: float | None
+    spread: float | None
+    z: float | None
+    significant: bool
+    groups: tuple[float, ...]
+    runner_up: str | None
+    reason: str | None = None
+    typical: float | None = None
+
+
+@dataclass(frozen=True)
+class BlockGrid:
+    """The block grid of a picture, from both directions."""
+
+    height: int
+    width: int
+    columns: AxisGrid
+    rows: AxisGrid
+    period: int | None
+    direction: str | None
+    strength: float | None
+    spread: float | None
+    cut_left: int | None
+    cut_top: int | None
+    note: str
+
+
+def _tail(z: float) -> float:
+    return 1.0 - NormalDist().cdf(z)
+
+
+def _median_variance(count: int) -> float:
+    """The variance of the median of `count` normal values, in units of one value's variance,
+    from the large-sample pi / (2 count), and 1 for a single value."""
+    return 1.0 if count <= 1 else math.pi / (2 * count)
+
+
+def _periods(borders: int) -> list[int]:
+    top = min(MAX_PERIOD, borders // MIN_GROUP)
+    return list(range(MIN_PERIOD, top + 1))
+
+
+def _mid_ranks(values: np.ndarray) -> np.ndarray:
+    """The ranks 1..n of `values`, tied values sharing the middle of the ranks they span."""
+    unique, inverse, counts = np.unique(values, return_inverse=True, return_counts=True)
+    start = np.cumsum(counts) - counts
+    return (start + (counts + 1) / 2.0)[inverse]
+
+
+def _group_stats(
+    total: np.ndarray, count: np.ndarray, series: np.ndarray, ok: np.ndarray, p: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float] | None:
+    """For period p: the mean jump of each group of borders (pixel weighted), the mean rank of
+    the per-border mean jumps in each group among all borders, the number of borders in each,
+    and the variance of one border's rank. None when a group has too few borders to say
+    anything.
+
+    Ranks stand in for the jumps when groups are compared. A picture's real edges give a border
+    a jump many times the rest, and a few such borders in one group move its mean as far as a
+    grid would; a rank is bounded, and under chance alone the mean rank of a group of n of the J
+    borders is exactly that of a draw without replacement, so that its spread is known without
+    guessing the shape of the jumps: variance(rank) / n x (1 - n / J)."""
+    index = np.arange(total.size) % p
+    sums = np.bincount(index, weights=total, minlength=p)
+    counts = np.bincount(index, weights=count, minlength=p)
+    members = np.bincount(index[ok], minlength=p)
+    if np.any(members < MIN_GROUP) or np.any(counts <= 0):
+        return None
+    means = sums / counts
+    ranks = _mid_ranks(series[ok])
+    which = index[ok]
+    rank_means = np.bincount(which, weights=ranks, minlength=p) / members
+    return means, rank_means, members, float(np.var(ranks))
+
+
+def _spread_of_mean_rank(variance: float, n: float, borders: int) -> float:
+    return variance / n * (1.0 - n / borders)
+
+
+def _is_not_a_repeat(
+    p: int,
+    lifts: dict[int, tuple[int, float, np.ndarray, np.ndarray, float]],
+    borders: int,
+    bar: float,
+) -> bool:
+    """Whether the tallest group of period p stands over the groups that share its place in
+    every shorter period d that divides p, by the bar.
+
+    A multiple of a true period has two or more tall groups that are the same group of the true
+    period, and so no more than their mates in it; a true period stands over its mates. The
+    mates of group k in period d are the groups k + i d, i = 1 .. p / d - 1."""
+    k, _, rank_means, members, variance = lifts[p]
+    for d in range(2, p):
+        if p % d != 0:
+            continue
+        mates = [(k + i * d) % p for i in range(1, p // d)]
+        excess = float(rank_means[k] - np.median(rank_means[mates]))
+        n_mate = float(np.median(members[mates]))
+        var = _spread_of_mean_rank(variance, float(members[k]), borders) + _median_variance(
+            len(mates)
+        ) * _spread_of_mean_rank(variance, n_mate, borders)
+        z = math.inf if var <= 0 < excess else (0.0 if var <= 0 else excess / math.sqrt(var))
+        if z < bar:
+            return False
+    return True
+
+
+def scan_axis(
+    name: str,
+    total: np.ndarray,
+    count: np.ndarray,
+    left_out: int,
+    pairs: int,
+    white: float,
+) -> AxisGrid:
+    """The grid along one direction, from the sum of the jumps kept at each border (`total`) and
+    how many were kept there (`count`); `left_out` jumps were cut for being edges, of `pairs`
+    valid pairs of neighbours.
+
+    The strength is the page's: the mean jump of the tallest group over the median of the means
+    of the others, less 1. Which group is tallest, and whether it is by more than chance, is
+    judged on the mean ranks of the groups (see `_group_stats`): the excess of the tallest over
+    the median of the others has the variance of one group's mean rank plus that of a median of
+    m others, pi / (2 m) times a group's; the bar is the normal point that leaves FALSE_RATE over
+    every (period, offset) tried."""
+    borders = total.size
+    used = int(count.sum())
+    cut = None if pairs == 0 else left_out / pairs
+    periods = _periods(borders)
+    empty = AxisGrid(
+        name, borders, used, left_out, cut, len(periods), 0, None, None, None, None, None, None,
+        None, False, (), None,
+    )  # fmt: skip
+    if not periods:
+        return _with_reason(
+            empty, f"{borders} borders is too few for any period to have {MIN_GROUP} each"
+        )
+    ok = count > 0
+    series = np.divide(total, count, out=np.zeros_like(total, dtype=float), where=ok)
+    tried = sum(periods)
+    bar = NormalDist().inv_cdf(1 - FALSE_RATE / (2 * tried)) + BAR_MARGIN
+    floor = FLOOR_LEVELS / 255 * white
+    valid_borders = int(ok.sum())
+    # period, offset, z, excess in mean ranks, strength, its scatter, the group means
+    found: list[tuple[int, int, float, float, float, float, np.ndarray]] = []
+    lifts: dict[int, tuple[int, float, np.ndarray, np.ndarray, float]] = {}
+    for p in periods:
+        stats = _group_stats(total, count, series, ok, p)
+        if stats is None:
+            continue
+        means, rank_means, members, variance = stats
+        k = int(np.argmax(rank_means))
+        others = np.delete(rank_means, k)
+        excess = float(rank_means[k] - np.median(others))
+        n_other = float(np.median(np.delete(members, k)))
+        var = _spread_of_mean_rank(variance, float(members[k]), valid_borders) + _median_variance(
+            others.size
+        ) * _spread_of_mean_rank(variance, n_other, valid_borders)
+        z = math.inf if var <= 0 < excess else (0.0 if var <= 0 else excess / math.sqrt(var))
+        reference = float(np.median(np.delete(means, k)))
+        strength = float(means[k]) / max(reference, floor) - 1
+        # The scatter of the strength: that of the groups' means from the borders' own scatter.
+        spread = float(np.std(series[ok])) * math.sqrt(1 / float(members[k]) + 1 / n_other)
+        found.append((p, k, z, excess, strength, spread / max(reference, floor), means))
+        lifts[p] = (k, z, rank_means, members, variance)
+    if not found:
+        return _with_reason(empty, "no period has enough borders with jumps kept in every group")
+    by_period = {f[0]: f for f in found}
+    real = [
+        by_period[p]
+        for p in by_period
+        if by_period[p][2] >= bar and _is_not_a_repeat(p, lifts, valid_borders, bar)
+    ]
+    # The longest real period: a shorter one that it contains is a part of its pattern.
+    chosen = max(real, key=lambda f: f[0]) if real else max(found, key=lambda f: f[2])
+    p, k, z, _, strength, spread, means = chosen
+    others = sorted((f for f in found if f[0] != p), key=lambda f: -f[2])
+    runner = (
+        None if not others else f"period {others[0][0]} offset {others[0][1]} z {others[0][2]:.3g}"
+    )
+    return AxisGrid(
+        name, borders, used, left_out, cut, len(periods), tried, bar, p, k, (p - 1 - k) % p,
+        strength, spread, z, z >= bar, tuple(float(v) for v in means), runner, None,
+        float(np.median(series[ok])),
+    )  # fmt: skip
+
+
+def _with_reason(axis: AxisGrid, reason: str) -> AxisGrid:
+    return AxisGrid(
+        axis.name, axis.borders, axis.used, axis.left_out, axis.cut_share, axis.periods,
+        axis.tried, axis.bar, axis.period, axis.offset, axis.cut, axis.strength, axis.spread,
+        axis.z, axis.significant, axis.groups, axis.runner_up, reason, axis.typical,
+    )  # fmt: skip
+
+
+def find_grid(luma: np.ndarray, invalid: np.ndarray, white: float) -> BlockGrid:
+    """The block grid of a picture: `luma` in file units, `invalid` marking pixels to leave out,
+    `white` the file's full scale (the cut-off is JUMP_LEVELS of 255 of it)."""
+    rows, cols = luma.shape
+    usable = ~invalid & np.isfinite(luma)
+    cutoff = JUMP_LEVELS / 255 * white
+    results = {}
+    for name, axis in (("columns", 1), ("rows", 0)):
+        results[name] = _axis(luma, usable, axis, cutoff, white, name)
+    return _combine(rows, cols, results["columns"], results["rows"])
+
+
+def _axis(
+    luma: np.ndarray, usable: np.ndarray, axis: int, cutoff: float, white: float, name: str
+) -> AxisGrid:
+    if axis == 1:
+        a, b = luma[:, 1:], luma[:, :-1]
+        ok = usable[:, 1:] & usable[:, :-1]
+    else:
+        a, b = luma[1:, :], luma[:-1, :]
+        ok = usable[1:, :] & usable[:-1, :]
+    if ok.size == 0:
+        borders = 0
+        return scan_axis(name, np.zeros(borders), np.zeros(borders), 0, 0, white)
+    d = np.abs(np.where(ok, a, 0.0) - np.where(ok, b, 0.0))
+    kept = ok & (d <= cutoff)
+    reduce_over = 0 if axis == 1 else 1
+    total = np.where(kept, d, 0.0).sum(axis=reduce_over)
+    count = kept.sum(axis=reduce_over).astype(float)
+    return scan_axis(name, total, count, int(ok.sum() - kept.sum()), int(ok.sum()), white)
+
+
+def _combine(rows: int, cols: int, columns: AxisGrid, rows_axis: AxisGrid) -> BlockGrid:
+    sig = [a for a in (columns, rows_axis) if a.significant and a.period is not None]
+    if not sig:
+        return BlockGrid(rows, cols, columns, rows_axis, None, None, 0.0, None, None, None, "")
+    lead = max(sig, key=lambda a: a.z if a.z is not None else 0.0)
+    assert lead.period is not None
+    same = [a for a in sig if a.period == lead.period]
+    strengths = [a.strength for a in same if a.strength is not None]
+    spreads = [a.spread for a in same if a.spread is not None]
+    value = float(np.mean(strengths))
+    spread = math.sqrt(sum(s * s for s in spreads)) / len(spreads)
+    left = next((a.cut for a in same if a.name == "columns"), None)
+    top = next((a.cut for a in same if a.name == "rows"), None)
+    direction = "both" if len(same) == 2 else lead.name
+    note = ""
+    if len(sig) == 2 and len(same) == 1:
+        other = next(a for a in sig if a is not lead)
+        note = f"the {other.name} show a grid of period {other.period} instead"
+    return BlockGrid(
+        rows, cols, columns, rows_axis, lead.period, direction, value, spread, left, top, note
+    )
+
+
+def analyze_grid(image: WorkingImage) -> BlockGrid:
+    """The block grid of a working image."""
+    return find_grid(image.luma, image.invalid, image.white)
+
+
+def _in_levels(image: WorkingImage) -> float:
+    return 255 / image.white
+
+
+def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
+    """The reading `block_grid`: how much taller the jump across the tile borders is than the
+    jump inside a tile, as a ratio less 1, at the period found; 0 when no period stands out.
+
+    A picture whose jumps cannot be compared (no direction has a period with enough borders, or
+    every jump is below FLOOR_LEVELS of 255) has no value and a failed check that says why.
+    """
+    axes = (grid.columns, grid.rows)
+    tested = [a for a in axes if a.tried > 0]
+    typical = [a.typical for a in tested if a.typical is not None]
+    floor = FLOOR_LEVELS / 255 * image.white
+    quiet = not typical or max(typical) < floor
+    details: dict[str, float | int | str | None] = {
+        "period": grid.period,
+        "direction": grid.direction,
+        "strength": grid.strength if tested and not quiet else None,
+        "cut_from_the_left": grid.cut_left,
+        "cut_from_the_top": grid.cut_top,
+        "false_grids_allowed_per_picture": FALSE_RATE,
+        "jump_cutoff_in_8bit_levels": JUMP_LEVELS,
+        "in_8bit_factor": _in_levels(image),
+        "note": grid.note or None,
+        "rule": (
+            "for each period from 2 to 32 the column borders (and the row borders) fall into "
+            "groups by position; the tallest group's mean jump over the median of the others, "
+            "less 1, is the strength; it counts when its rank excess passes the bar that holds "
+            "0.01 false grids per picture over every period and offset tried"
+        ),
+    }
+    for a in axes:
+        details[f"{a.name}_borders"] = a.borders
+        details[f"{a.name}_periods_tried"] = a.periods
+        details[f"{a.name}_period"] = a.period
+        details[f"{a.name}_offset"] = a.offset
+        details[f"{a.name}_z"] = a.z
+        details[f"{a.name}_bar"] = a.bar
+        details[f"{a.name}_significant"] = int(a.significant)
+        details[f"{a.name}_strength"] = a.strength
+        details[f"{a.name}_jumps_left_out_share"] = a.cut_share
+        details[f"{a.name}_runner_up"] = a.runner_up
+        details[f"{a.name}_reason"] = a.reason
+    shares = [a.cut_share for a in tested if a.cut_share is not None]
+    worst = max(shares) if shares else None
+    checks = (
+        Check(
+            "borders_enough_for_a_period",
+            bool(tested),
+            "; ".join(f"{a.name}: {a.periods} periods have {MIN_GROUP} borders each" for a in axes)
+            if tested
+            else "; ".join(f"{a.name}: {a.reason}" for a in axes),
+            float(max((a.periods for a in axes), default=0)),
+        ),
+        Check(
+            "few_jumps_left_out",
+            worst is not None and worst <= MAX_CUT,
+            "no jumps to compare"
+            if worst is None
+            else f"at most {worst:.1%} of the jumps are over {JUMP_LEVELS:.0f} of 255 and left "
+            f"out as the picture's own edges; above {MAX_CUT:.0%} the mean is no longer of the "
+            "quiet picture",
+            worst,
+        ),
+        Check(
+            "jumps_are_above_the_floor",
+            bool(tested) and not quiet,
+            "no direction was tested"
+            if not tested
+            else f"the typical jump between neighbours is {max(typical) * _in_levels(image):.3g} "
+            f"of 255 at most; under {FLOOR_LEVELS} of 255 a ratio of jumps says nothing"
+            if quiet
+            else f"the typical jump between neighbours is {max(typical) * _in_levels(image):.3g} "
+            "of 255",
+            max(typical) * _in_levels(image) if typical else None,
+        ),
+    )
+    if not tested or quiet:
+        return Result("block_grid", None, "ratio", None, checks, details, BLIND_SPOTS)
+    spread = grid.spread if grid.period is not None else None
+    return Result("block_grid", grid.strength, "ratio", spread, checks, details, BLIND_SPOTS)
+
+
+def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
+    """The `block_grid` entry of the report: whether a grid was found, its period, strength,
+    the columns and rows cut from the left and top, and the search in each direction."""
+
+    def axis(a: AxisGrid) -> dict[str, Any]:
+        return {
+            "borders": a.borders,
+            "periods_tried": a.periods,
+            "period": a.period,
+            "offset": a.offset,
+            "cut": a.cut,
+            "strength": a.strength,
+            "strength_spread": a.spread,
+            "z": a.z,
+            "bar": a.bar,
+            "significant": a.significant,
+            "group_mean_jumps": list(a.groups),
+            "jumps_left_out_share": a.cut_share,
+            "runner_up": a.runner_up,
+            "reason": a.reason,
+        }
+
+    found = grid.period is not None
+    return {
+        "found": found,
+        "period": grid.period,
+        "direction": grid.direction,
+        "strength": grid.strength,
+        "strength_spread": grid.spread,
+        "cut_from_the_left": grid.cut_left,
+        "cut_from_the_top": grid.cut_top,
+        "jpeg_tile_size": found and grid.period == JPEG_TILE,
+        "note": grid.note or None,
+        "columns": axis(grid.columns),
+        "rows": axis(grid.rows),
+        "meaning": (
+            "a period of 8 is the tile size of a JPEG; any other period is the tile size "
+            "of an enlarged JPEG (12 for 1.5 times), a different codec, or a grid in the scene"
+        ),
+    }

@@ -35,6 +35,7 @@ BR = "brightness.py"
 CI = "curveimage.py"
 ST, SI = "stray.py", "strayimage.py"
 PE, SP = "periodic.py", "spectrumimage.py"
+BG = "blockgrid.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -572,7 +573,7 @@ BREAKS = [
     ('local: report leaves the block out', [(R, '        report["local_noise_map"] = local_noise_map\n', '        pass\n')]),
     ('local: unevenness left out of analyze_all', [(R, '        noise_unevenness(local, image),\n', '')]),
     ('local: table says steer', [(RD, '"noise_unevenness": Reading(\n        1,\n        "judge",', '"noise_unevenness": Reading(\n        1,\n        "steer",')]),
-    ('local: pairs leave the block out', [(PR, '    return build_report(image, results, block, local_block, curve_block, stray, repeating)', '    return build_report(image, results, block, curve_block, stray, repeating)')]),
+    ('local: pairs leave the block out', [(PR, '    return build_report(\n        image, results, block, local_block, curve_block, stray, repeating, block_grid\n    )', '    return build_report(\n        image, results, block, curve_block, stray, repeating, block_grid\n    )')]),
     ('local: noise map name not a png', [(C, '        if path.suffix.lower() != ".png":\n', '        if False:\n')]),
     ('local: noise map folder not checked', [(C, '        if not path.parent.is_dir():\n', '        if False:\n')]),
     ('local: noise map folder not refused', [(C, '        if path.is_dir():\n', '        if False:\n')]),
@@ -645,8 +646,8 @@ BREAKS = [
     ('bright: fit weights without the count', [(BR, '        weight = n / (2 * SCATTER', '        weight = 1.0 / (2 * SCATTER')]),
     ('bright: report without the readings', [(R, '        gain,\n        read,\n', '')]),
     ('bright: report without the curve', [(R, '    if noise_vs_brightness is not None:\n        report["noise_vs_brightness"] = noise_vs_brightness\n', '    pass\n')]),
-    ('bright: pairs without the curve', [(PR, '        return build_report(image, results, None, local_block, curve_block, stray, repeating)', '        return build_report(image, results, None, local_block, stray, repeating)')]),
-    ('bright: pairs with a reference without the curve', [(PR, '    return build_report(image, results, block, local_block, curve_block, stray, repeating)', '    return build_report(image, results, block, local_block, stray, repeating)')]),
+    ('bright: pairs without the curve', [(PR, '        return build_report(\n            image, results, None, local_block, curve_block, stray, repeating, block_grid\n        )', '        return build_report(\n            image, results, None, local_block, stray, repeating, block_grid\n        )')]),
+    ('bright: pairs with a reference without the curve', [(PR, '    return build_report(\n        image, results, block, local_block, curve_block, stray, repeating, block_grid\n    )', '    return build_report(\n        image, results, block, local_block, stray, repeating, block_grid\n    )')]),
     ('bright: line says rises for falls', [(C, '        "rises": f"the noise rises with brightness, {levels} ({test})",\n        "falls": f"the noise falls with brightness, {levels} ({test})",', '        "falls": f"the noise rises with brightness, {levels} ({test})",\n        "rises": f"the noise falls with brightness, {levels} ({test})",')]),
     ('bright: line without levels', [(C, '    unit = " levels" if factor is not None else " file units"\n', '    unit = " file units"\n')]),
     ('bright: line scale not applied', [(C, '    scale = factor or 1.0\n    used = curve.used\n', '    scale = 1.0\n    used = curve.used\n')]),
@@ -784,7 +785,7 @@ BREAKS = [
     ('stray map: a narrow picture not enlarged', [(SI, '    zoom = min(MAX_ZOOM, max(1, -(-MIN_WIDTH // width)))\n', '    zoom = 1\n')]),
     ('stray map: canvas as wide as the picture only', [(SI, '    total_w = max(out_w, int(np.ceil(longest)) + 4)\n', '    total_w = out_w\n')]),
     ('stray map: written for a picture with no window', [(C, '            if strays.tested == 0\n', '            if False\n')]),
-    ('stray: pairs without the block', [(PR, 'build_report(image, results, None, local_block, curve_block, stray, repeating)', 'build_report(image, results, None, local_block, curve_block)')]),
+    ('stray: pairs without the block', [(PR, '        return build_report(\n            image, results, None, local_block, curve_block, stray, repeating, block_grid\n        )', '        return build_report(\n            image, results, None, local_block, curve_block, \n        )')]),
     # repeating waves
     ('waves: the tiles get no share of the false rate', [(PE, 'WHOLE_SHARE = 0.5\n', 'WHOLE_SHARE = 1.0\n')]),
     ('waves: floor bins one apart, not three', [(PE, 'SPACING = 3\n', 'SPACING = 1\n')]),
@@ -853,6 +854,36 @@ BREAKS = [
     ('waves: the reading is not in the results', [(R, '        periodic_reading(waves, image),\n', '')]),
     ("waves: the reading's version stays after its numbers move", [(RD, '    "periodic_peaks": Reading(\n        1,\n', '    "periodic_peaks": Reading(\n        2,\n')]),
     ('waves: the verdict words along an axis swapped', [(PE, '    where = {"x": " along the horizontal axis", "y": " along the vertical axis"}', '    where = {"y": " along the horizontal axis", "x": " along the vertical axis"}')]),
+    # block grid
+    ('grid: periods only up to 16', [(BG, 'MIN_PERIOD, MAX_PERIOD = 2, 32\n', 'MIN_PERIOD, MAX_PERIOD = 2, 16\n')]),
+    ('grid: real edges not left out', [(BG, 'JUMP_LEVELS = 30.0\n', 'JUMP_LEVELS = 300.0\n')]),
+    ('grid: groups of one border allowed', [(BG, 'MIN_GROUP = 8\n', 'MIN_GROUP = 1\n')]),
+    ('grid: no allowance for neighbouring borders being alike', [(BG, 'BAR_MARGIN = 0.3\n', 'BAR_MARGIN = 0.0\n')]),
+    ('grid: ten times the false grids allowed', [(BG, 'FALSE_RATE = 0.01\n', 'FALSE_RATE = 0.1\n')]),
+    ('grid: the share of jumps left out not checked', [(BG, 'worst is not None and worst <= MAX_CUT', 'worst is not None')]),
+    ('grid: the bar not corrected for the periods tried', [(BG, '    tried = sum(periods)\n', '    tried = 1\n')]),
+    ('grid: jumps compared, not their ranks', [(BG, '    ranks = _mid_ranks(series[ok])\n', '    ranks = series[ok]\n')]),
+    ('grid: the lowest group taken for the tallest', [(BG, '        k = int(np.argmax(rank_means))\n', '        k = int(np.argmin(rank_means))\n')]),
+    ('grid: columns cut counted from the wrong end', [(BG, '(p - 1 - k) % p', 'k % p')]),
+    ('grid: multiples of a period not set aside', [(BG, 'if by_period[p][2] >= bar and _is_not_a_repeat(p, lifts, valid_borders, bar)', 'if by_period[p][2] >= bar')]),
+    ('grid: the shortest real period wins', [(BG, 'chosen = max(real, key=lambda f: f[0]) if real', 'chosen = min(real, key=lambda f: f[0]) if real')]),
+    ('grid: strength not less 1', [(BG, '        strength = float(means[k]) / max(reference, floor) - 1\n', '        strength = float(means[k]) / max(reference, floor)\n')]),
+    ('grid: columns and rows swapped', [(BG, 'for name, axis in (("columns", 1), ("rows", 0)):', 'for name, axis in (("columns", 0), ("rows", 1)):')]),
+    ('grid: no correction for drawing without replacement', [(BG, '    return variance / n * (1.0 - n / borders)\n', '    return variance / n\n')]),
+    ('grid: the median of the rest as scattered as one group', [(BG, '    return 1.0 if count <= 1 else math.pi / (2 * count)\n', '    return 1.0\n')]),
+    ('grid: two directions never named both', [(BG, '    direction = "both" if len(same) == 2 else lead.name\n', '    direction = lead.name\n')]),
+    ('grid: a picture with no grid has no strength', [(BG, '        return BlockGrid(rows, cols, columns, rows_axis, None, None, 0.0, None, None, None, "")', '        return BlockGrid(rows, cols, columns, rows_axis, None, None, None, None, None, None, "")')]),
+    ('grid: disagreeing directions not noted', [(BG, '    if len(sig) == 2 and len(same) == 1:\n', '    if False:\n')]),
+    ('grid: a flat picture still has a value', [(BG, '    quiet = not typical or max(typical) < floor\n', '    quiet = not typical\n')]),
+    ('grid: a reading with a grid carries no spread', [(BG, '    spread = grid.spread if grid.period is not None else None\n', '    spread = None\n')]),
+    ('grid: the tile of a JPEG is not 8', [(BG, 'JPEG_TILE = 8\n', 'JPEG_TILE = 16\n')]),
+    ('grid: the line shows no columns cut', [(C, '            cuts.append(f"{grid.cut_left} columns cut from the left")\n', '            pass\n')]),
+    ('grid: the line says none found for a grid', [(C, '    if grid.period is None:\n        head = (\n            "block grid: none found', '    if grid.period is not None:\n        head = (\n            "block grid: none found')]),
+    ('grid: report without the grid block', [(R, '    if block_grid is not None:\n        report["block_grid"] = block_grid\n', '')]),
+    ("grid: a pair's report without the grid block", [(PR, '        image, results, block, local_block, curve_block, stray, repeating, block_grid\n', '        image, results, block, local_block, curve_block, stray, repeating\n')]),
+    ("grid: the command's report without the grid block", [(C, '                    grid_block(grid, image),\n', '')]),
+    ('grid: the reading is not in the results', [(R, '        grid_reading(grid, image),\n', '')]),
+    ("grid: the reading's version stays after its numbers move", [(RD, '    "block_grid": Reading(\n        1,\n', '    "block_grid": Reading(\n        2,\n')]),
     # waves that are their own mirror image
     ('waves: the self-mirror row dropped from the search', [(PE, '    inside &= ~(own[None, :] & (v_all[:, None] < 0) & (v_all[:, None] >= -((rows - 1) // 2)))\n', '    inside &= ~(own[None, :] & (v_all[:, None] < 0))\n')]),
     ('waves: no fit of a real wave near the mirror image', [(PE, '    if near.any():\n        fx, fy, amplitude, spread, exact = _refit_near(', '    if False:\n        fx, fy, amplitude, spread, exact = _refit_near(')]),

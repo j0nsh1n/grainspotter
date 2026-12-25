@@ -7,6 +7,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from noise_analyzer.blockgrid import BlockGrid, analyze_grid, grid_reading
 from noise_analyzer.brightness import NoiseCurve, brightness_readings, read_curve
 from noise_analyzer.image import PIXEL_HASH_COVERS, WorkingImage, pixel_sha256
 from noise_analyzer.localmap import LocalNoise, analyze_local, noise_unevenness
@@ -85,16 +86,17 @@ class Analysis(NamedTuple):
     curve: NoiseCurve | None
     stray: StrayPixels
     waves: Waves
+    grid: BlockGrid
 
 
 def analyze_all(image: WorkingImage) -> Analysis:
     """The step-1 readings, the noise unevenness, the noise gain, the read noise, the stray
-    pixels and the repeating patterns.
+    pixels, the repeating patterns and the block grid.
 
-    The local noise map and the noise curve behind three of them, the pixels flagged and the
-    patterns found come with them. The command and `analyze_pairs` use this one, so their
-    reports agree. The map and the curve are None only for a picture that is not even one
-    2 x 2 block.
+    The local noise map and the noise curve behind three of them, the pixels flagged, the
+    patterns found and the block grid come with them. The command and `analyze_pairs` use this
+    one, so their reports agree. The map and the curve are None only for a picture that is not
+    even one 2 x 2 block.
     """
     local = analyze_local(image)
     curve = read_curve(image, local)
@@ -102,6 +104,7 @@ def analyze_all(image: WorkingImage) -> Analysis:
     step_one = analyze(image)
     found = analyze_strays(image, step_one[0], local)
     waves = analyze_waves(image)
+    grid = analyze_grid(image)
     results = [
         *step_one,
         noise_unevenness(local, image),
@@ -109,8 +112,9 @@ def analyze_all(image: WorkingImage) -> Analysis:
         read,
         stray_reading(found, image),
         periodic_reading(waves, image),
+        grid_reading(grid, image),
     ]
-    return Analysis(results, local, curve, found, waves)
+    return Analysis(results, local, curve, found, waves, grid)
 
 
 def build_report(
@@ -121,11 +125,13 @@ def build_report(
     noise_vs_brightness: dict[str, Any] | None = None,
     stray_pixels: dict[str, Any] | None = None,
     repeating_patterns: dict[str, Any] | None = None,
+    block_grid: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The report. A `comparison` block is added only when a reference was given, a
     `local_noise_map` block only when the local noise map of the picture is passed, a
     `noise_vs_brightness` block only when its curve is, a `stray_pixels` block only when the
-    flagged pixels are and a `repeating_patterns` block only when the patterns are."""
+    flagged pixels are, a `repeating_patterns` block only when the patterns are and a
+    `block_grid` block only when the grid is."""
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "source": image.source,
@@ -157,6 +163,8 @@ def build_report(
         report["stray_pixels"] = stray_pixels
     if repeating_patterns is not None:
         report["repeating_patterns"] = repeating_patterns
+    if block_grid is not None:
+        report["block_grid"] = block_grid
     return report
 
 
