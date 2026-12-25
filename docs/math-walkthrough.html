@@ -424,11 +424,38 @@
   <figcaption><b>What to look for.</b> At the starting settings the stripe is ten times weaker than the noise and cannot be seen in the image. In the spectrum it is the one ringed dot, with its mirror image opposite. Lower the amplitude until the predicted height falls under the bar and the peak is lost: that is the detection limit, and the formula predicts it. Then set the amplitude to 0 and switch to the scene with shapes. Bins along the horizontal and vertical axes pass the bar with no stripe present. Those are the scene's own straight edges.</figcaption>
 </figure>
 
+<h3>From a peak to a period and a strength</h3>
+<p>A peak in the spectrum has to be turned back into a stripe: how wide, in which direction, and how strong. Three things are in the way. The window weakens the peak, the stripe seldom fits a whole number of times, and the very finest stripes are a special case.</p>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><mrow><mo>|</mo><mi>Y</mi><mo>|</mo></mrow><mo>=</mo><mfrac><mrow><mi>A</mi></mrow><mrow><mn>2</mn></mrow></mfrac><msub><mi>S</mi><mn>1</mn></msub><mspace width="0.8em"/><mo>⇒</mo><mspace width="0.8em"/><mi>A</mi><mo>=</mo><mfrac><mrow><mrow><mn>2</mn><mrow><mo>|</mo><mi>Y</mi><mo>|</mo></mrow></mrow></mrow><mrow><msub><mi>S</mi><mn>1</mn></msub></mrow></mfrac></mrow></math></div>
+<p>Without a window all <var>M</var><var>N</var> pixels add in step. With one, each counts by its window value, so <var>M</var><var>N</var> becomes <var>S</var><sub>1</sub>, the sum of all window values. Solve for the amplitude.</p></li>
+<li><div class="m"><math display="block"><mrow><mrow><mi>L</mi><mrow><mo>(</mo><mi>δ</mi><mo>)</mo></mrow></mrow><mo>=</mo><mfrac><mrow><mrow><mi>sin</mi><mrow><mo>(</mo><mrow><mi>π</mi><mi>δ</mi></mrow><mo>)</mo></mrow></mrow></mrow><mrow><mrow><mi>π</mi><mi>δ</mi><mrow><mo>(</mo><mrow><mn>1</mn><mo>−</mo><msup><mi>δ</mi><mrow><mn>2</mn></mrow></msup></mrow><mo>)</mo></mrow></mrow></mrow></mfrac><mspace width="0.8em"/><mrow><mi>L</mi><mrow><mo>(</mo><mn>0.5</mn><mo>)</mo></mrow></mrow><mo>=</mo><mn>0.849</mn></mrow></math></div>
+<p>A stripe that fits 40.5 times falls between bins 40 and 41, and both show less than the full height. For the Hann window the share that a bin <var>δ</var> away still shows is <var>L</var>(<var>δ</var>). In the worst case, half a bin off, it is 85%. Off in both directions the two shares multiply, 0.849² = 0.72. The analyzer divides this loss out.</p></li>
+<li><div class="m"><math display="block"><mrow><mi>α</mi><mo>=</mo><mfrac><mrow><mtext>higher neighbour</mtext></mrow><mrow><mtext>peak</mtext></mrow></mfrac><mo>=</mo><mfrac><mrow><mrow><mn>1</mn><mo>+</mo><mi>δ</mi></mrow></mrow><mrow><mrow><mn>2</mn><mo>−</mo><mi>δ</mi></mrow></mrow></mfrac><mspace width="0.8em"/><mo>⇒</mo><mspace width="0.8em"/><mi>δ</mi><mo>=</mo><mfrac><mrow><mrow><mn>2</mn><mi>α</mi><mo>−</mo><mn>1</mn></mrow></mrow><mrow><mrow><mi>α</mi><mo>+</mo><mn>1</mn></mrow></mrow></mfrac></mrow></math></div>
+<p>How far off it is can be read from the neighbours. The neighbour on the stripe's side is 1 − <var>δ</var> away. Put both distances into step 2 and divide: the sines are equal and most of the rest cancels. Solve for <var>δ</var>.</p></li>
+<li class="result"><div class="m"><math display="block"><mrow><mi>cos</mi><mrow><mo>(</mo><mrow><mi>π</mi><mi>j</mi></mrow><mo>)</mo></mrow><mo>=</mo><msup><mrow><mrow><mo>(</mo><mrow><mo>−</mo><mn>1</mn></mrow><mo>)</mo></mrow></mrow><mrow><mi>j</mi></mrow></msup><mspace width="0.8em"/><mo>⇒</mo><mspace width="0.8em"/><mrow><mo>|</mo><mi>Y</mi><mo>|</mo></mrow><mo>=</mo><mi>A</mi><msub><mi>S</mi><mn>1</mn></msub></mrow></math></div>
+<p>The special case. A stripe of period 2 goes +, −, +, −. Its two half waves turn by half a circle per pixel, one forward and one backward, and end at the same place. They fall into one bin and add up, so there is no 2 to divide by. Checkerboards and lines on every second column are such patterns, and upscalers are known for leaving them.</p></li>
+</ol>
+<p>An example. In a picture 512 pixels wide the peak at bin 40 has size |<var>Y</var>| = 100 and the bin on its right 70. Then <var>α</var> = 0.7 and <var>δ</var> = 0.4 ÷ 1.7 = 0.235. The stripe fits 40.235 times, so its period is 512 ÷ 40.235 = 12.73 pixels and not 512 ÷ 40 = 12.80. The peak shows <var>L</var>(0.235) = 96% of the full height.</p>
+<p>That stripe is upright. For a tilted one the peak sits <var>u</var> bins across and <var>v</var> bins down from the centre, with the offsets added. Its period is 1 ÷ √((<var>u</var>/<var>M</var>)² + (<var>v</var>/<var>N</var>)²), and the brightness changes along the direction (<var>u</var>/<var>M</var>, <var>v</var>/<var>N</var>).</p>
+<p>Try one: a peak has two neighbours, both half its size |<var>Y</var>|. Where is the stripe?</p>
+<details class="data"><summary>Answer</summary><p><var>α</var> = 0.5, so <var>δ</var> = 0 ÷ 1.5 = 0. The stripe sits exactly on the bin. Its neighbours are not empty even then, because the window spreads even a wave that sits exactly on a bin over three bins.</p></details>
+
+<h3>Peaks that are not patterns</h3>
+<p>Scenes make peaks too, and most of the work goes into turning those away. A candidate has to pass three questions.</p>
+<ul>
+<li><b>Is it a peak at all?</b> It must be higher than every bin within two steps. The slope of the big hump that every scene has in the middle of the spectrum is high, but it keeps rising towards the centre.</li>
+<li><b>Does it stand out along the line to the centre?</b> A straight edge puts a streak along such a line. A bin on the streak is far above the floor, but no higher than the bins before and behind it.</li>
+<li><b>Does it stand out from the bins around it?</b> A broad hump does not.</li>
+</ul>
+<p>What is left is counted, and the strongest 50 are listed. A real stripe that lies on an edge's streak can be turned away too. For each pattern the analyzer adds whether it may belong to the scene. It measures the stripe again in the four quarters of the picture. A pattern from a machine usually has the same strength everywhere and stays in step. Bricks on a floor seen at an angle get smaller with distance and do not. A fence seen straight on does stay in step, so the mark "may belong to the scene", or its absence, is a hint and not a proof.</p>
+
 <h3>What it assumes, and how it fails</h3>
 <table>
 <tr><th>It assumes</th><th>False when</th><th>Then</th></tr>
 <tr><td>A pattern runs across the whole image at one frequency.</td><td>The pattern drifts, or covers only part of the frame.</td><td>The peak spreads over several bins and drops. Transforming tiles separately recovers local patterns.</td></tr>
-<tr><td>The floor is the same all round a ring.</td><td>Strong straight edges, which put streaks through the centre of the spectrum.</td><td>False peaks along those streaks. The analyzer needs a floor that follows direction as well as distance.</td></tr>
+<tr><td>The floor is the same all round a ring.</td><td>Strong straight edges, which put streaks through the centre of the spectrum.</td><td>False peaks along those streaks. The question about the line to the centre turns most of them away.</td></tr>
+<tr><td>The stripe repeats at least 6 times across the image.</td><td>Very broad stripes, slow waves of brightness.</td><td>Not searched for. Every scene is strong at such slow changes, so a stripe there cannot be told from the scene.</td></tr>
 <tr><td>A peak means an artifact.</td><td>Fences, bricks, fabric, window blinds, printed halftone dots.</td><td>The scene's own repetition is reported. The method says "periodic", never "fault". Machine-made patterns tend to be exact, axis-aligned and present across the whole frame.</td></tr>
 </table>
 </section>
@@ -450,7 +477,7 @@
 <li><div class="m"><math display="block"><mrow><msub><mi>B</mi><mn>7</mn></msub><mo>&gt;</mo><mtext>the other seven</mtext><mspace width="0.5em"/><mtext>with tiles starting at column 0</mtext></mrow></math></div>
 <p>Tile borders lie between columns 7 and 8, 15 and 16, and so on. Those pairs all have <var>k</var> = 7, and each carries an extra step.</p></li>
 <li class="result"><div class="m"><math display="block"><mrow><mtext>grid strength</mtext><mo>=</mo><mfrac><msub><mi>B</mi><mtext>max</mtext></msub><mrow><mi>median</mi><mtext>&#160;of the other seven</mtext></mrow></mfrac><mo>−</mo><mn>1</mn></mrow></math></div>
-<p>How far the tallest of the eight stands above the rest. The same is done for rows. If the tallest is at <var>k</var> instead of 7, then 7 − <var>k</var> columns, or that many plus a multiple of 8, were cut from the left after compression.</p></li>
+<p>How far the tallest of the eight stands above the rest. In a very smooth picture the other seven can be almost 0, and dividing by them says little. The analyzer then divides by a small fixed floor and says that the strength is at least that much. The same is done for rows. If the tallest is at <var>k</var> instead of 7, then 7 − <var>k</var> columns, or that many plus a multiple of 8, were cut from the left after compression.</p></li>
 </ol>
 <p>This is section 6 again in another form: a list of eight averages with one that stands out is a signal that repeats every 8 pixels. Its Fourier transform has peaks at 1/8, 2/8, 3/8 and 4/8 cycles per pixel, which is how Wang, Bovik and Evans (2000) measured blocking.</p>
 <p>One refinement keeps the measure honest. A single long straight edge in the scene sits at one column, so it loads one of the eight groups and passes for a grid. A tile step is small and a real edge is large, so jumps above 30 gray levels are left out of the averages.</p>
@@ -460,10 +487,34 @@
   <figcaption><b>What to look for.</b> At quality 30 the bars at position 7 tower over the rest and the enlarged crop shows the tiles. Raise the quality toward 95 and the tall bars sink back into line. Crop three columns and the tall blue bar moves from 7 to 4. Tick "Skip compression" for the baseline every reading should be compared with: eight level bars.</figcaption>
 </figure>
 
+<h3>Is the tallest bar more than chance?</h3>
+<p>One of the eight bars is always the tallest. The question is how tall it gets without a grid. The jumps themselves are a poor basis for that, because a few real edges can be many times larger than the rest, even with the largest left out. Their ranks are not. Number the <var>J</var> column borders from the smallest mean jump to the largest, and use the numbers.</p>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><mtext>mean of all ranks</mtext><mo>=</mo><mfrac><mrow><mrow><mi>J</mi><mo>+</mo><mn>1</mn></mrow></mrow><mrow><mn>2</mn></mrow></mfrac><mspace width="0.8em"/><mtext>variance</mtext><mo>=</mo><mfrac><mrow><mrow><msup><mi>J</mi><mrow><mn>2</mn></mrow></msup><mo>−</mo><mn>1</mn></mrow></mrow><mrow><mn>12</mn></mrow></mfrac></mrow></math></div>
+<p>The ranks are the whole numbers from 1 to <var>J</var>, each used once. Their mean and variance do not depend on the picture at all.</p></li>
+<li><div class="m"><math display="block"><mrow><mtext>Var of a group's mean rank</mtext><mo>=</mo><mfrac><mrow><mrow><msup><mi>J</mi><mrow><mn>2</mn></mrow></msup><mo>−</mo><mn>1</mn></mrow></mrow><mrow><mrow><mn>12</mn><mi>n</mi></mrow></mrow></mfrac><mo>×</mo><mfrac><mrow><mrow><mi>J</mi><mo>−</mo><mi>n</mi></mrow></mrow><mrow><mrow><mi>J</mi><mo>−</mo><mn>1</mn></mrow></mrow></mfrac><mo>=</mo><mfrac><mrow><mrow><mrow><mo>(</mo><mrow><mi>J</mi><mo>+</mo><mn>1</mn></mrow><mo>)</mo></mrow><mrow><mo>(</mo><mrow><mi>J</mi><mo>−</mo><mi>n</mi></mrow><mo>)</mo></mrow></mrow></mrow><mrow><mrow><mn>12</mn><mi>n</mi></mrow></mrow></mfrac></mrow></math></div>
+<p>Without a grid a group is <var>n</var> ranks drawn at random. A mean of <var>n</var> values has 1/<var>n</var> of the variance. The second fraction is there because no rank is drawn twice: a group of all <var>J</var> borders would always have the same mean.</p></li>
+<li class="result"><div class="m"><math display="block"><mrow><mi>z</mi><mo>=</mo><mfrac><mrow><mrow><mtext>mean rank of the tallest group</mtext><mo>−</mo><mtext>middle of the others</mtext></mrow></mrow><mrow><mtext>its scatter</mtext></mrow></mfrac></mrow></math></div>
+<p>How many scatters the tallest group stands out. The scatter also counts that the middle of the other groups is itself uncertain.</p></li>
+</ol>
+<p>A picture 960 pixels wide has 959 borders, and a group for period 8 has about 120 of them. The scatter of its mean rank is √(960 × 839 ÷ 1,440) = 23.7, around a mean of 480. A group whose mean rank is 800 stands 320 ÷ 23.7 = 13.5 of its own scatters above that mean. Step 3 measures from the middle of the others, about 434 here, with a slightly larger scatter, and gives nearly the same.</p>
+<p>The analyzer tries every period from 2 to 32 and every position in it, for columns and for rows. That is 1,054 tries, and with so many some stand out by chance. To keep one false grid in a hundred pictures, a single try may be wrong once in 105,400 times, and a bell curve reaches that at 4.28 scatters. A little is added as a safety margin, because real borders are not a perfectly random draw.</p>
+<p>With a grid of 8 the periods 2, 4, 16, 24 and 32 stand out as well, because each of them shares borders with it. The analyzer takes the longest period that is not just a repeat of a shorter one.</p>
+<table>
+<tr><th>The Blender render, saved as</th><th class="num">Period found</th><th class="num">Strength</th></tr>
+<tr><td>PNG, no compression</td><td class="num">none</td><td class="num"></td></tr>
+<tr><td>JPEG, quality 30</td><td class="num">8</td><td class="num">0.49</td></tr>
+<tr><td>JPEG, quality 60</td><td class="num">8</td><td class="num">0.31</td></tr>
+<tr><td>JPEG, quality 90</td><td class="num">none</td><td class="num"></td></tr>
+<tr><td>JPEG, quality 60, then enlarged 1.5 times</td><td class="num">12</td><td class="num">0.54</td></tr>
+</table>
+<p>At quality 90 the steps between tiles are smaller than the noise and the detail of this picture, and none is found. That does not mean that the picture was never a JPEG.</p>
+<p>The other direction is not certain either. Enlarging alone can leave a grid, often of period 3 at 1.5 times, so a grid by itself does not prove a JPEG. Strengths before and after enlarging do not compare, because enlarging also shrinks the jumps inside a tile.</p>
+
 <h3>What it assumes, and how it fails</h3>
 <table>
 <tr><th>It assumes</th><th>False when</th><th>Then</th></tr>
-<tr><td>Tiles are 8 pixels and stay 8 pixels.</td><td>The image was resized after compression, or came from a video codec that uses tiles of several sizes and smooths their borders.</td><td>Little or nothing at period 8. The fix is to search over periods, which is section 6 applied to the jumps.</td></tr>
+<tr><td>Tiles are 8 pixels and stay 8 pixels.</td><td>The image was resized after compression, or came from a video codec that uses tiles of several sizes and smooths their borders.</td><td>Little or nothing at period 8. The search over periods above finds it after enlarging by some factors, such as 1.5. After most others the grid is smeared and missed.</td></tr>
 <tr><td>Steps are small and edges are large.</td><td>Very low quality on a smooth sky, where a tile step can exceed the cut-off.</td><td>The strongest steps are thrown out and the grid reads weaker than it is.</td></tr>
 <tr><td>The scene has no 8-pixel rhythm of its own.</td><td>Screenshots of interfaces laid out on an 8-pixel grid, pixel art.</td><td>A grid is reported that compression did not cause.</td></tr>
 </table>
