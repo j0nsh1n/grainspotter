@@ -25,6 +25,7 @@ SRC = ROOT / "src" / "noise_analyzer"
 M, IM, R, C = "measure.py", "image.py", "report.py", "cli.py"
 CMP = "compare.py"
 DET = "detail.py"
+PNG = "png16.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -198,13 +199,13 @@ BREAKS = [
     ("whole pixel step from the whitened peaks only", [(CMP, "    for z in (unit, spectra.cross):\n", "    for z in (unit,):\n")]),
     ("whole pixel step from the plain peaks only", [(CMP, "    for z in (unit, spectra.cross):\n", "    for z in (spectra.cross,):\n")]),
     ("whole pixel step never tries no shift", [(CMP, "    candidates = {(0, 0)}\n", "    candidates = set()\n")]),
-    ("whole pixel step judged on y - x, not on the residual after a gain", [(CMP, "        found.append((math.sqrt(max(float(b.var()) - cov**2 / var_x, 0.0)), whole))\n", "        found.append((float((b - a).std()), whole))\n")]),
+    ("whole pixel step judged on y - x, not on the residual after a gain", [(CMP, "        found.append((math.sqrt(left / left_0), whole))\n", "        found.append((float((b - a).std()), whole))\n")]),
     ("whole pixel step candidates one pixel apart", [(CMP, "PEAK_CLEARANCE = 2\n", "PEAK_CLEARANCE = 0\n")]),
-    ("whole pixel step with a tiny shared crop kept", [(CMP, "        if min(xc.shape) < MIN_SIDE or int(np.count_nonzero(mc)) < MIN_PIXELS:\n            continue\n        a, b", "        a, b")]),
+    ("whole pixel step with a tiny shared crop kept", [(CMP, "        if min(xc.shape) < MIN_SIDE or int(np.count_nonzero(mc)) < MIN_PIXELS:\n            continue\n", "")]),
     ("whole pixel step judged on a few pixels", [(CMP, "CANDIDATE_PIXELS = 1_000_000\n", "CANDIDATE_PIXELS = 100\n")]),
     ("noise level taken over the pixels at a limit too", [(CMP, "    kept = _crop(pair.fit, whole, True) & _crop(pair.fit, whole, False)\n", "    kept = mc\n")]),
     ("quarters that cannot be read stop the strain", [(CMP, "                if quarter[near] is not None and quarter[far] is not None\n", "                if all(q is not None for q in quarter.values())\n")]),
-    ("crop mask taken from the test picture only", [(CMP, "        _crop(pair.usable, whole, True) & _crop(pair.usable, whole, False),\n", "        _crop(pair.usable, whole, True),\n")]),
+    ("crop mask taken from the test picture only", [(CMP, "\n        _crop(pair.usable, whole, True) & _crop(pair.usable, whole, False),\n", "\n        _crop(pair.usable, whole, True),\n")]),
     ("bins with fx = 0 dropped from the plane fit", [(CMP, "    inside = (radius > 0) & (radius <= BAND) & ((spectra.fx > 0) | (spectra.fy > 0))\n", "    inside = (radius > 0) & (radius <= BAND) & (spectra.fx > 0)\n")]),
     ("both signs of fy at fx = 0 kept in the gain", [(CMP, "    band = (radius > 0) & (radius <= GAIN_BAND) & ((sp.fx > 0) | (sp.fy > 0))\n", "    band = (radius > 0) & (radius <= GAIN_BAND)\n")]),
     ("step of a grid that is not a multiple used", [(CMP, "    return fine if abs(ratio - round(ratio)) <= 1e-3 * ratio else None\n", "    return fine\n")]),
@@ -296,6 +297,52 @@ BREAKS = [
     ("holes check left out of the detail readings", [(CMP, "    checks.append(_holes_check(pair))\n    sp = alignment.spectra\n    g, g_spread", "    sp = alignment.spectra\n    g, g_spread")]),
     ("moved windows never shared", [(CMP, "SAME_FRACTION = 1e-6\n", "SAME_FRACTION = -1.0\n")]),
     ("moved windows shared whatever the fraction", [(CMP, "SAME_FRACTION = 1e-6\n", "SAME_FRACTION = 1.0\n")]),
+    ("steps judged without the no shift comparison", [(CMP, "        if left_0 <= 0 or (left_0 / max(left, 1e-300) - 1) * min(n_eff, a.size) < STEP_CHANCE:\n", "        if False:\n")]),
+    ("a step needs no margin over no shift", [(CMP, "STEP_CHANCE = 20.0\n", "STEP_CHANCE = 0.0\n")]),
+    ("a step needs an impossible margin over no shift", [(CMP, "STEP_CHANCE = 20.0\n", "STEP_CHANCE = 1e12\n")]),
+    ("step score is the residual, not the ratio to no shift", [(CMP, "        found.append((math.sqrt(left / left_0), whole))\n", "        found.append((math.sqrt(left), whole))\n")]),
+    ("no shift scores zero", [(CMP, "            found.append((1.0, whole))\n", "            found.append((0.0, whole))\n")]),
+    ("step margin counts every pixel as independent", [(CMP, "* min(n_eff, a.size) < STEP_CHANCE", "* a.size < STEP_CHANCE")]),
+    ("unknown axis keeps its whole step", [(CMP, "    final = (whole[0] if out[1][0] is not None else 0, whole[1] if out[0][0] is not None else 0)\n", "    final = whole\n")]),
+    ("unknown axis step zeroed on the wrong axis", [(CMP, "    final = (whole[0] if out[1][0] is not None else 0, whole[1] if out[0][0] is not None else 0)\n", "    final = (whole[0] if out[0][0] is not None else 0, whole[1] if out[1][0] is not None else 0)\n")]),
+    ('png signature not checked', [(PNG, '    if data[:8] != SIGNATURE:\n', '    if False:\n')]),
+    ('png chunk checksums not checked', [(PNG, '        if zlib.crc32(tag + body) != crc:\n', '        if False:\n')]),
+    ('png checksum over the data only', [(PNG, 'zlib.crc32(tag + body) != crc', 'zlib.crc32(body) != crc')]),
+    ('png chunk running past the file not refused', [(PNG, '        if length > 2**31 - 1 or end + 4 > len(data):\n', '        if False:\n')]),
+    ('png size limit not applied', [(PNG, '    if expected > MAX_INFLATED:\n', '    if False:\n')]),
+    ('png size limit too small', [(PNG, 'MAX_INFLATED = 2**30\n', 'MAX_INFLATED = 2**20\n')]),
+    ('png size limit too large', [(PNG, 'MAX_INFLATED = 2**30\n', 'MAX_INFLATED = 2**40\n')]),
+    ('png inflated without a cap', [(PNG, 'stream.decompress(deflated, expected + 1)', 'stream.decompress(deflated)')]),
+    ('png bytes after the stream allowed', [(PNG, ' or stream.unconsumed_tail or stream.unused_data:\n', ':\n')]),
+    ('png stream with no end allowed', [(PNG, '    if len(raw) < expected or not stream.eof:\n', '    if len(raw) < expected:\n')]),
+    ('png short data allowed', [(PNG, '    if len(raw) < expected or not stream.eof:\n', '    if False:\n')]),
+    ('png filter type 5 allowed', [(PNG, '    if present - {0, 1, 2, 3, 4}:\n', '    if False:\n')]),
+    ('png interlace allowed', [(PNG, '    if interlace != 0:\n', '    if False:\n')]),
+    ('png other depths allowed', [(PNG, '    if depth != 16 or colour not in _CHANNELS:\n', '    if False:\n')]),
+    ('png zero size allowed', [(PNG, '    if not (0 < width < 2**31 and 0 < height < 2**31):\n', '    if False:\n')]),
+    ('png only the first IDAT used', [(PNG, 'deflated = b"".join(body for tag, body in chunks if tag == b"IDAT")', 'deflated = next(body for tag, body in chunks if tag == b"IDAT")')]),
+    ('png pixels read little endian', [(PNG, '.view(">u2")', '.view("<u2")')]),
+    ('png sub filter reads the row above', [(PNG, 'guess = np.where(kind == 1, left, guess)', 'guess = np.where(kind == 1, up, guess)')]),
+    ('png up filter reads the left', [(PNG, 'guess = np.where(kind == 2, up, guess)', 'guess = np.where(kind == 2, left, guess)')]),
+    ('png average rounds up', [(PNG, 'mean = (left.astype(np.uint16) + up) >> 1', 'mean = (left.astype(np.uint16) + up + 1) >> 1')]),
+    ('png average wraps at 8 bits', [(PNG, 'mean = (left.astype(np.uint16) + up) >> 1', 'mean = (left + up) >> 1')]),
+    ('png average of left and corner', [(PNG, 'mean = (left.astype(np.uint16) + up) >> 1', 'mean = (left.astype(np.uint16) + corner) >> 1')]),
+    ('png paeth ties go to the corner before up', [(PNG, 'np.where(near_b <= near_c, up, corner)', 'np.where(near_b < near_c, up, corner)')]),
+    ('png paeth left ignores the corner distance', [(PNG, 'take_a = (near_a <= near_b) & (near_a <= near_c)', 'take_a = near_a <= near_b')]),
+    ('png paeth distances wrap at 8 bits', [(PNG, 'a, b, c = left.astype(np.int16), up.astype(np.int16), corner.astype(np.int16)', 'a, b, c = left, up, corner')]),
+    ('png upper left read one pixel too far left', [(PNG, 'corner = as_strided(padded[here - row_step - bpp :], *diag)', 'corner = as_strided(padded[here - row_step :], *diag)')]),
+    ('png filters undone only for none and sub rows', [(PNG, '        if 4 in present:\n', '        if False:\n')]),
+    ('png animated file not noticed', [(PNG, '        if tag == b"acTL" and len(body) >= 4:\n', '        if False:\n')]),
+    ('png transparency chunk of the wrong size allowed', [(PNG, '            if len(body) != 6:\n', '            if False:\n')]),
+    ('png 16-bit grey sent to the colour reader', [(PNG, 'head[25] in _CHANNELS', 'True')]),
+    ('png colour reader not used', [(IM, '    if is_colour_16(head):\n', '    if False:\n')]),
+    ('png transparent colour makes the others clear', [(IM, 'np.where(clear, 0, 65535)', 'np.where(clear, 65535, 0)')]),
+    ('png transparent colour needs one channel only', [(IM, 'clear = np.all(data == np.array(png.key, dtype=np.uint16), axis=2)', 'clear = np.any(data == np.array(png.key, dtype=np.uint16), axis=2)')]),
+    ('png animated note left out', [(IM, '    if png.frames > 1:\n', '    if False:\n')]),
+    ('png exif rotation not named', [(IM, '    if orientation not in (None, 1):\n        notes.append(f"EXIF orientation {orientation} was not applied")\n    data = png.pixels', '    data = png.pixels')]),
+    ('png exif block that cannot be read stops the load', [(IM, '    except (SyntaxError, ValueError, OSError, KeyError, struct.error):\n        return None\n', '    except KeyError:\n        return None\n')]),
+    ('shift blind spot about aliased pictures left out', [(CMP, '"on an enlarged or aliased picture the stated scatter is too small, because aliased detail "', '"on a picture the stated scatter is too small, because aliased detail "')]),
+    ('unrelated blind spot about the window weight left out', [(CMP, '5.31 levels, the window weighted one 8.29 ', '5.3 levels, the window weighted one 8.3 ')]),
 ]  # fmt: skip
 
 
@@ -315,6 +362,7 @@ def run_break(label: str, edits: list[tuple[str, str, str]]) -> bool:
             (SRC / name).write_text(text, newline="\n")
         launcher = os.environ.get("BREAK_LAUNCHER", "uv run").split()
         command = [*launcher, "pytest", "-q", "--no-header", "-p", "no:cacheprovider"]
+        command += os.environ.get("BREAK_TESTS", "").split()
         run = subprocess.run(command, capture_output=True, text=True, cwd=ROOT)
     finally:
         for name, text in originals.items():
