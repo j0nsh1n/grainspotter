@@ -487,6 +487,12 @@ BREAKS = [
     ("rounding: a rounding tile keeps its unrelated part", [(DM, "        unrelated_ss = np.where(\n            rounding,\n            0.0,\n", "        unrelated_ss = np.where(\n            False,\n            0.0,\n")]),
     ("rounding: a rounding brightness part is kept", [(DM, "brightness_ss = np.where(has & (level_ss > ROUNDING * uncentred), level_ss, 0.0)", "brightness_ss = np.where(has, level_ss, 0.0)")]),
     ("rounding: a rounding tile is fitted as detail", [(DM, "        fitted = readable & ~rounding\n", "        fitted = readable\n")]),
+    ("cli: a failed map write is not caught", [(C, "            except OSError as exc:\n                print(f\"--map:", "            except KeyError as exc:\n                print(f\"--map:")]),
+    ("cli: a failed report write is not caught", [(C, "        except OSError as exc:\n            print(f\"--out:", "        except KeyError as exc:\n            print(f\"--out:")]),
+    ("cli: a failed map write exits 0", [(C, "                print(f\"--map: the map was not written: {exc}\", file=sys.stderr)\n                status = 1", "                print(f\"--map: the map was not written: {exc}\", file=sys.stderr)")]),
+    ("cli: a failed report write exits 0", [(C, "            print(f\"--out: the report was not written: {exc}\", file=sys.stderr)\n            status = 1", "            print(f\"--out: the report was not written: {exc}\", file=sys.stderr)")]),
+    ("cli: the report overwrites a map spelled another way", [(C, "if map_path is not None and out.exists() and out.samefile(map_path):", "if False:")]),
+    ("cli: a failed map write stops the report", [(C, "                status = 1\n            else:\n                print(f\"map written", "                return 1\n            else:\n                print(f\"map written")]),
 ]  # fmt: skip
 
 

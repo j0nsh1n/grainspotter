@@ -147,9 +147,20 @@ def main(argv: list[str] | None = None) -> int:
             status = 1
         else:
             grey = grey_picture(image.luma, image.white, image.transfer)
-            render_map(grey, found, factor, Path(args.image).name).save(map_path, format="PNG")
-            print(f"map written to {map_path}")
+            picture = render_map(grey, found, factor, Path(args.image).name)
+            try:
+                picture.save(map_path, format="PNG")
+            except OSError as exc:
+                print(f"--map: the map was not written: {exc}", file=sys.stderr)
+                status = 1
+            else:
+                print(f"map written to {map_path}")
     if out is not None:
+        # The map's own path can only be compared by file once the map exists, which catches
+        # a second spelling of the same name that the check before the work cannot see.
+        if map_path is not None and out.exists() and out.samefile(map_path):
+            print("--out: not written, it is the same file as the map", file=sys.stderr)
+            return 1
         block = (
             None
             if reference is None or comparison is None
@@ -160,8 +171,13 @@ def main(argv: list[str] | None = None) -> int:
                 None if found is None else map_block(found, compared.pair),
             )
         )
-        write_report(out, build_report(image, results, block))
-        print(f"report written to {out}")
+        try:
+            write_report(out, build_report(image, results, block))
+        except OSError as exc:
+            print(f"--out: the report was not written: {exc}", file=sys.stderr)
+            status = 1
+        else:
+            print(f"report written to {out}")
     return status
 
 

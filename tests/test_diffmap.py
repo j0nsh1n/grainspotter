@@ -9,9 +9,12 @@ bands with a known slope for one band must read that slope, and a plain blur, wh
 of detail and nothing else, must leave almost nothing as unrelated.
 """
 
+import contextlib
 import json
 import math
 import re
+import stat
+import sys
 
 import numpy as np
 import pytest
@@ -579,6 +582,7 @@ def diffmap_colours():
 
 def test_the_map_needs_a_reference_and_never_overwrites_an_input(tmp_path, capsys):
     test, ref = _files(tmp_path)
+    inputs = (test.read_bytes(), ref.read_bytes())
     for argv in (
         [str(test), "--map", str(tmp_path / "m.png")],
         [str(test), "--reference", str(ref), "--map", str(test)],
@@ -600,8 +604,7 @@ def test_the_map_needs_a_reference_and_never_overwrites_an_input(tmp_path, capsy
             main(argv)
         assert stop.value.code == 2, argv
     assert not (tmp_path / "m.png").exists() and not (tmp_path / "x.png").exists()
-    before = test.read_bytes()
-    assert test.read_bytes() == before
+    assert test.read_bytes() == inputs[0] and ref.read_bytes() == inputs[1]
 
 
 def test_the_report_carries_the_map_when_a_reference_is_given(tmp_path):
@@ -1216,3 +1219,67 @@ def test_a_brightness_part_that_is_rounding_is_zero_and_a_real_one_is_kept():
     assert off.part_ss("brightness") > 0
     rounding = split_tiles(x, x * (1 + 1e-15) + 1e-17, usable)
     assert rounding.part_ss("brightness") == 0 and rounding.total_ss == 0
+
+
+@contextlib.contextmanager
+def _read_only(path):
+    path.write_bytes(b"old")
+    path.chmod(stat.S_IREAD)
+    try:
+        yield path
+    finally:
+        path.chmod(stat.S_IWRITE | stat.S_IREAD)
+
+
+def test_a_map_that_cannot_be_written_is_said_in_words_and_the_report_is_still_written(
+    tmp_path, capsys
+):
+    test, ref = _files(tmp_path)
+    report = tmp_path / "r.json"
+    with _read_only(tmp_path / "map.png") as held:
+        status = main(
+            [str(test), "--reference", str(ref), "--map", str(held), "--out", str(report)]
+        )
+        assert held.read_bytes() == b"old"
+    assert status == 1
+    seen = capsys.readouterr()
+    assert "--map: the map was not written" in seen.err and "Traceback" not in seen.err
+    assert "map written" not in seen.out and "report written" in seen.out
+    assert json.loads(report.read_text())["comparison"]["difference_map"]["top_tiles"]
+
+
+def test_a_report_that_cannot_be_written_is_said_in_words_and_the_map_is_still_written(
+    tmp_path, capsys
+):
+    test, ref = _files(tmp_path)
+    with _read_only(tmp_path / "r.json") as held:
+        status = main(
+            [
+                str(test),
+                "--reference",
+                str(ref),
+                "--map",
+                str(tmp_path / "map.png"),
+                "--out",
+                str(held),
+            ]
+        )
+        assert held.read_bytes() == b"old"
+    assert status == 1
+    seen = capsys.readouterr()
+    assert "--out: the report was not written" in seen.err and "Traceback" not in seen.err
+    assert "map written" in seen.out and "report written" not in seen.out
+    with Image.open(tmp_path / "map.png") as im:
+        assert im.size[0] > 4 * 192
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the \\\\?\\ spelling is a Windows one")
+def test_a_second_spelling_of_the_map_file_is_not_overwritten_by_the_report(tmp_path, capsys):
+    test, ref = _files(tmp_path)
+    map_path = tmp_path / "map.png"
+    spelled = "\\\\?\\" + str(map_path.resolve())
+    status = main([str(test), "--reference", str(ref), "--map", str(map_path), "--out", spelled])
+    assert status == 1
+    assert "--out: not written, it is the same file as the map" in capsys.readouterr().err
+    with Image.open(map_path) as im:
+        assert im.size[0] > 4 * 192
