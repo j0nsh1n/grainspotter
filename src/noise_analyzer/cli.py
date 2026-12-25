@@ -154,7 +154,8 @@ def stray_line(found: StrayPixels, result: Result) -> str:
     head = (
         f"stray pixels: {found.flagged} of {found.tested} pixels tested flagged "
         f"({found.bright} bright, {found.dark} dark), honest noise alone gives about "
-        f"{found.expected:.2g}; {found.touching} touch another flagged pixel"
+        f"{found.expected:.2g}; {found.touching} touch another flagged pixel; {found.page_only} "
+        "more pass only the page's test and are not counted"
     )
     return f"{head}; a check failed ({', '.join(failed)})" if failed else head
 
@@ -337,10 +338,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--stray-map",
-        help="write the stray pixels of the test picture to this PNG file: the picture in grey "
-        "with a ring round each pixel that does not fit among its neighbours, round and orange "
-        "for a bright one, square and blue for a dark one. The picture is never changed. It "
-        "describes the test picture alone, also with --reference",
+        help="write the stray pixels to this PNG file: the picture in grey with a ring round each "
+        "pixel that does not fit among its neighbours, round and orange for a bright one, square "
+        "and blue for a dark one. The picture is never changed. Without --reference the pixels "
+        "are those of the test picture; with it they are the pixels added in its difference to "
+        "the reference, and the title says so",
     )
     parser.add_argument(
         "--spectrum",
@@ -508,6 +510,9 @@ def main(argv: list[str] | None = None) -> int:
             "no picture was written; the picture has no 2 x 2 block",
         )
     if stray_path is not None:
+        drawn = (
+            strays if reference is None else (None if found is None else found.strays_in_picture())
+        )
         status |= _write_picture(
             "--stray-map",
             "stray map",
@@ -515,13 +520,16 @@ def main(argv: list[str] | None = None) -> int:
             stray_path,
             written,
             None
-            if strays.tested == 0
+            if drawn is None or drawn.tested == 0
             else lambda: render_stray_map(
                 grey_picture(image.luma, image.white, image.transfer),
-                strays,
+                drawn,
                 Path(args.image).name,
+                reference is not None,
             ),
-            "no map was written; no pixel has a full 3 x 3 window of valid values",
+            "no map was written; no pixel has a full 3 x 3 window of valid values"
+            if reference is None
+            else "no map was written; the pictures share too few pixels",
         )
     if spectrum_path is not None:
         status |= _write_picture(

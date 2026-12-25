@@ -35,6 +35,13 @@ from noise_analyzer.measure import (
 )
 from noise_analyzer.report import cross_checks
 from noise_analyzer.result import Check, Result
+from noise_analyzer.stray import (
+    ADDED_BLIND_SPOTS,
+    added_block,
+    added_reading,
+    added_strays,
+    fine_detail_check,
+)
 
 # Fewer usable pixels than this and a fit has too little to stand on.
 MIN_PIXELS = 64
@@ -1783,8 +1790,34 @@ def _aligned_map_inputs(
     )
 
 
+def _credible_step(image: WorkingImage) -> float | None:
+    """The stored step of a picture, in file units, or what a whole-number picture falls back to
+    (1) when the step was read from fewer than four distinct values, as a flat picture with a
+    few spikes gives: two values lie on any grid."""
+    if image.step is None or image.bit_depth is None or image.step <= 1.0:
+        return image.step
+    sample = image.luma[~image.invalid][:1_000_000]
+    return image.step if np.unique(sample).size >= 4 else 1.0
+
+
+def _difference_step(pair: Pair, g: float) -> float | None:
+    """The stored step of y - g x_s - b on the scale of full scale 1: the larger of the two
+    pictures' steps (the reference's times |g|), None when neither picture has one."""
+    steps = []
+    test, reference = _credible_step(pair.test), _credible_step(pair.reference)
+    if test is not None:
+        steps.append(test / pair.test.white)
+    if reference is not None:
+        steps.append(abs(g) * reference / pair.reference.white)
+    return max(steps, default=None)
+
+
 def difference_map(
-    pair: Pair, alignment: Alignment, gain: Result, offset: Result
+    pair: Pair,
+    alignment: Alignment,
+    gain: Result,
+    offset: Result,
+    curve: list[dict[str, Any]] | None = None,
 ) -> tuple[list[Result], diffmap.DifferenceMap | None]:
     """Splits the aligned difference y - g x_s - b into brightness, detail and unrelated parts.
 
@@ -1803,6 +1836,7 @@ def difference_map(
     inputs = _aligned_map_inputs(pair, alignment)
     n = 0
     split = None
+    added = None
     origin = (0, 0)
     resampled = (False, False)
     margin = 0
@@ -1813,6 +1847,7 @@ def difference_map(
             split = diffmap.split_tiles(
                 x_s, y, usable, g, b, gain_spread=(gain.spread or 0.0) if gain_known else 0.0
             )
+            added = added_strays(y - g * x_s - b, usable, _difference_step(pair, g))
     # The kernel's margin is a known crop, stated in the details; only the pixels inside the area
     # it can fill count as left out, together with the part the whole pixel step takes.
     left_out = 1 - (n + margin) / pair.test.luma.size if inputs is not None else 1.0
@@ -1842,10 +1877,11 @@ def difference_map(
             "1 and 0 are used instead",
         ),
     )
-    if split is None:
+    if split is None or added is None:
+        empty = {"reason": "too few pixels"}
         return [
-            Result(name, None, unit, None, checks, {"reason": "too few pixels"}, MAP_BLIND_SPOTS)
-            for name in names
+            Result("stray_pixels_added", None, "fraction", None, checks, empty, ADDED_BLIND_SPOTS),
+            *(Result(name, None, unit, None, checks, empty, MAP_BLIND_SPOTS) for name in names),
         ], None
     total_ss = split.total_ss
     total_ms = total_ss / n
@@ -1904,7 +1940,16 @@ def difference_map(
                 MAP_BLIND_SPOTS,
             )
         )
-    return results, diffmap.DifferenceMap(split, origin[0], origin[1], resampled, gain_known)
+    results.insert(
+        0,
+        added_reading(
+            added,
+            (*checks, fine_detail_check(curve)),
+            None if _scale_unknown(pair) else 255.0,
+            margin,
+        ),
+    )
+    return results, diffmap.DifferenceMap(split, origin[0], origin[1], resampled, gain_known, added)
 
 
 def map_block(found: diffmap.DifferenceMap, pair: Pair) -> dict[str, Any]:
@@ -1936,6 +1981,11 @@ def map_block(found: diffmap.DifferenceMap, pair: Pair) -> dict[str, Any]:
         "scatter, from the inverse of the 3 x 3 matrix of band products, is above "
         f"{diffmap.MAX_SLOPE_SPREAD:g} of the gain, or fewer than three directions were fitted",
         "top_tiles": found.top(),
+        "stray_pixels_added": None
+        if found.strays is None
+        else added_block(
+            found.strays, None if _scale_unknown(pair) else 255.0, found.row0, found.column0
+        ),
     }
 
 
@@ -1967,7 +2017,7 @@ def compare_all(test: WorkingImage, reference: WorkingImage) -> Comparison:
     noise = added_noise(pair, gain, alignment)
     kept, unrelated, curve = detail_readings(pair, alignment, gain)
     noise = _with_agreement(noise, unrelated)
-    parts, found = difference_map(pair, alignment, gain, offset)
+    parts, found = difference_map(pair, alignment, gain, offset, curve)
     results = [mean, rms, shift_x, shift_y, gain, offset, noise, kept, unrelated, *parts]
     return Comparison(results, curve, found, pair)
 

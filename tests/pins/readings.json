@@ -86,7 +86,11 @@
       "version": 1
     },
     "blurred_and_moved/stray_pixels": {
-      "value": 0.0005039052658100278,
+      "value": 6.298815822625347e-05,
+      "version": 2
+    },
+    "blurred_and_moved/stray_pixels_added": {
+      "value": 0.0,
       "version": 1
     },
     "blurred_and_moved/unrelated_noise": {
@@ -174,7 +178,11 @@
       "version": 1
     },
     "noisy_copy/stray_pixels": {
-      "value": 0.00012597631645250694,
+      "value": 0.0,
+      "version": 2
+    },
+    "noisy_copy/stray_pixels_added": {
+      "value": 0.0,
       "version": 1
     },
     "noisy_copy/unrelated_noise": {
@@ -219,7 +227,7 @@
     },
     "poisson_linear/stray_pixels": {
       "value": 0.0,
-      "version": 1
+      "version": 2
     },
     "poisson_linear/whiteness_ratio": {
       "value": 1.0592226586306082,
@@ -302,7 +310,11 @@
       "version": 1
     },
     "unrelated/stray_pixels": {
-      "value": 6.298815822625347e-05,
+      "value": 0.0,
+      "version": 2
+    },
+    "unrelated/stray_pixels_added": {
+      "value": 0.0,
       "version": 1
     },
     "unrelated/unrelated_noise": {

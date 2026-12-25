@@ -37,9 +37,11 @@ The functions take arrays only; compare.py builds the arrays from the pictures.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
+
+from noise_analyzer.stray import StrayPixels
 
 # Tiles are this many pixels on a side, give or take what it takes to cover the picture.
 TILE = 32
@@ -567,9 +569,16 @@ class DifferenceMap:
     column0: int
     resampled: tuple[bool, bool]
     gain_known: bool
+    strays: StrayPixels | None = None
 
     def tiles_in_picture(self, tile: dict[str, float | int | str]) -> dict[str, float | int | str]:
         return {**tile, "x": int(tile["x"]) + self.column0, "y": int(tile["y"]) + self.row0}
+
+    def strays_in_picture(self) -> StrayPixels | None:
+        """The pixels that stand out of the aligned difference, in test-picture places."""
+        if self.strays is None:
+            return None
+        return replace(self.strays, ys=self.strays.ys + self.row0, xs=self.strays.xs + self.column0)
 
     def top(self, count: int = 5) -> list[dict[str, float | int | str]]:
         """The `count` tiles that hold most of the squared difference, in test-picture pixels."""
