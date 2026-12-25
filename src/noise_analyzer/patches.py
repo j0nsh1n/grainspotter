@@ -83,6 +83,16 @@ WHITE_FLOOR = 0.03
 AGREEMENT_SCATTERS = 3.0
 AGREEMENT_SHARE = 0.10
 _PLASTIC = 1.32471795724474602596
+# The bell check: the root mean square of the tail projections over their median rule is 1 for
+# normal values, and its scatter is the one of a ratio of two estimates of one scale from N values:
+# sqrt(1.166^2 - 0.707^2) / sqrt(N) = 0.93 / sqrt(N) for independent values, N = patches x kept
+# directions. Measured on white noise (64 x 64 to 700 x 700) it stayed between 0.6 and 1.33 of
+# that, so the scatter is taken as BELL_SCATTER / sqrt(N). Rounding of whole-step data moves the
+# ratio by under 0.002 (8 bit, noise 1 to 5 levels, 16 levels apart; below half a level it
+# falls under 1, which this one-sided check does not mind), so BELL_ALLOWANCE covers it.
+BELL_SCATTER = 1.2
+BELL_SCATTERS = 3.0
+BELL_ALLOWANCE = 0.002
 
 # What a user can do about two readings that disagree, chosen by the failed check of the second
 # reading, in the same words in the printed line, the note of the check and the blind spots.
@@ -91,6 +101,10 @@ WHY_TEXTURE = (
     "noise, and the median rule is the better reading"
 )
 WHY_SMOOTHED = "smoothed noise lowers both readings, by different amounts"
+WHY_MARKS = (
+    "marks, edges, uneven noise or wild pixels: the patches are not all alike, so the tail is "
+    "not noise alone and the median rule, which reads the typical patch, is the better reading"
+)
 WHY_UNEVEN = (
     "uneven noise or a few wild pixels lift the patches, which take a mean of squares where the "
     "median rule ignores them"
@@ -124,8 +138,17 @@ PATCHES_BLIND_SPOTS = (
     f"{WHY_SMOOTHED} (Gaussian smoothing of 0.3 to 0.5 pixel already does it)",
     "noise that is uneven over the picture, or a few wild pixels (1% of the pixels at the "
     "ends of the range tripled the reading), is blended in as a mean of squares and lifts the "
-    "reading, where the median rule ignores them; when the patches read higher and neither "
-    f"check of theirs failed, {WHY_UNEVEN}",
+    "reading, where the median rule ignores them; the check tail_follows_a_bell_curve fails "
+    f"for them, and when the patches read higher and it failed, {WHY_MARKS}",
+    "small random marks (text, a code, speckle) fill all 25 directions alike, so the flat tail "
+    "looks long and white and the other checks pass while the reading is 1.13 to 25 times too "
+    "high; they sit in some patches and not in others, noise is in all, so the tail "
+    "projections have a long tail and the check tail_follows_a_bell_curve fails (the ratio of "
+    "their root mean square to their median rule was 1.05 at noise 25 and 10.8 at noise 1 on "
+    "marks, against 1.000 to 1.003 on noise alone); marks that fill every patch alike do not "
+    "show in it: fine random grain read up to 6.6 times too high with a ratio of 1.002 to 1.005, "
+    "about the limit, and only the flat tail check marks it; and edges, which also lift the "
+    "tail, fail it even where the reading is right to within 10% (shapes at noise 5)",
     ROUNDING_BLIND_SPOT,
     f"a picture of fewer than {MIN_VALUE_PATCHES} usable patches gives no value, and one of "
     f"fewer than {MIN_PATCHES} a value with a failed check: the eigenvalues scatter widely",
@@ -136,13 +159,16 @@ PATCHES_BLIND_SPOTS = (
 def why_they_differ(larger: str, failed: tuple[str, ...] | list[str]) -> str:
     """The reason to give for the larger reading, from the checks of the second reading that
     failed. When the patches are the larger: texture when the flat tail was too short, smoothed
-    noise when only its tail is not white (both read low), uneven noise or wild pixels when
-    neither check failed. When the median rule is the larger: smoothed noise when the tail is
+    noise when only its tail is not white (both read low), marks, edges, uneven noise or wild
+    pixels when the tail does not follow a bell curve, and the same without a check to show it
+    when none failed. When the median rule is the larger: smoothed noise when the tail is
     not white, else fine texture lifts it."""
     if larger == "patches":
         if "flat_tail_long_enough" in failed:
             return WHY_TEXTURE
-        return WHY_SMOOTHED if "tail_is_white" in failed else WHY_UNEVEN
+        if "tail_is_white" in failed:
+            return WHY_SMOOTHED
+        return WHY_MARKS if "tail_follows_a_bell_curve" in failed else WHY_UNEVEN
     return WHY_SMOOTHED if "tail_is_white" in failed else WHY_MEDIAN_HIGH
 
 
@@ -161,6 +187,8 @@ class Patches:
     flat: int
     low_deviation: float | None
     allowed: float | None
+    tail_ratio: float | None = None
+    tail_limit: float | None = None
 
 
 def _blocked(bad: np.ndarray) -> np.ndarray:
@@ -216,6 +244,18 @@ def patch_covariance(patches: np.ndarray) -> np.ndarray:
     return centred.T @ centred / max(patches.shape[0] - 1, 1)
 
 
+def _tail_ratio(chosen: np.ndarray, tail_vectors: np.ndarray) -> float:
+    """Root mean square of the patches projected on the kept tail directions over their median
+    rule, median(|t|) / 0.6745. For noise the projections are normal and the two agree; marks
+    that sit in some patches and not in others give long tails and a larger root mean square."""
+    t = (chosen - chosen.mean(axis=0)) @ tail_vectors
+    rms = math.sqrt(float(np.mean(t * t)))
+    rule = float(np.median(np.abs(t))) / 0.6744897501960817
+    if rule > 0:
+        return rms / rule
+    return 1.0 if rms == 0 else math.inf
+
+
 def analyze_patches(image: WorkingImage) -> Patches:
     rows, cols = image.luma.shape
     ph, pw = rows - PATCH + 1, cols - PATCH + 1
@@ -234,9 +274,11 @@ def analyze_patches(image: WorkingImage) -> Patches:
         lin = _spread_over(valid, ph, pw)
     windows = sliding_window_view(image.luma, (PATCH, PATCH))
     chosen = windows[lin // pw, lin % pw].reshape(lin.size, DIM).astype(np.float64)
-    eigenvalues = np.linalg.eigvalsh(patch_covariance(chosen))[::-1]
-    eigenvalues = np.maximum(eigenvalues, 0.0)
+    values, vectors = np.linalg.eigh(patch_covariance(chosen))
+    eigenvalues = np.maximum(values[::-1], 0.0)
     variance, kept = chen_rule(eigenvalues)
+    tail_ratio = _tail_ratio(chosen, vectors[:, :kept])
+    tail_limit = 1 + BELL_ALLOWANCE + BELL_SCATTERS * BELL_SCATTER / math.sqrt(lin.size * kept)
     n = int(lin.size)
     raw = math.sqrt(variance)
     density = n / n_valid
@@ -260,6 +302,8 @@ def analyze_patches(image: WorkingImage) -> Patches:
         flat,
         low,
         allowed,
+        tail_ratio,
+        tail_limit,
     )
 
 
@@ -319,6 +363,23 @@ def patches_reading(found: Patches, image: WorkingImage) -> Result:
             found.low_deviation / found.allowed,
         ),
     )
+    if found.tail_ratio is not None and found.tail_limit is not None:
+        details["tail_rms_over_median_rule"] = found.tail_ratio
+        checks += (
+            Check(
+                "tail_follows_a_bell_curve",
+                found.tail_ratio <= found.tail_limit,
+                "the patches projected on the kept tail directions should be normal when only "
+                "noise is left there, so their root mean square and their median rule "
+                "(median of the absolute values over 0.6745) agree; the ratio "
+                f"{found.tail_ratio:.4f} may be {found.tail_limit:.4f} at most (1, the rounding of "
+                f"whole-step data, and {BELL_SCATTERS:g} scatters measured on white noise for "
+                f"{found.patches_used} patches); marks that sit in some patches and not in "
+                "others, uneven noise and wild pixels make the tail long, and then the reading "
+                "is a blend",
+                found.tail_ratio,
+            ),
+        )
     return Result(
         "noise_level_second_opinion",
         found.sigma,

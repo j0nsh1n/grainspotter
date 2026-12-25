@@ -1057,6 +1057,17 @@ BREAKS = [
     ('second opinion: the reason for no value is left out', [(PA, '        details["reason"] = (\n', '        details["reason_"] = (\n')]),
     ('second opinion: the line for no value shows no reason', [(C, '        why = str(second.details.get("reason") or f"a check failed ({\', \'.join(failed)})")\n', '        why = f"a check failed ({\', \'.join(failed)})"\n')]),
     ('second opinion: the patches larger with a tail that is not white are called uneven noise', [(PA, '        return WHY_SMOOTHED if "tail_is_white" in failed else WHY_UNEVEN\n', '        return WHY_UNEVEN\n')]),
+    ('patches bell: the check never fails', [(PA, '                found.tail_ratio <= found.tail_limit,\n', '                True,\n')]),
+    ('patches bell: one scatter in the limit', [(PA, 'BELL_SCATTERS = 3.0\n', 'BELL_SCATTERS = 1.0\n')]),
+    ('patches bell: the scatter far too wide', [(PA, 'BELL_SCATTER = 1.2\n', 'BELL_SCATTER = 6.0\n')]),
+    ('patches bell: the scatter far too narrow', [(PA, 'BELL_SCATTER = 1.2\n', 'BELL_SCATTER = 0.3\n')]),
+    ('patches bell: the limit without the number of directions kept', [(PA, 'math.sqrt(lin.size * kept)', 'math.sqrt(lin.size)')]),
+    ('patches bell: mean of absolute values instead of the root mean square', [(PA, '    rms = math.sqrt(float(np.mean(t * t)))\n', '    rms = 1.2533141373155 * float(np.mean(np.abs(t)))\n')]),
+    ('patches bell: median rule without the 0.6745', [(PA, '    rule = float(np.median(np.abs(t))) / 0.6744897501960817\n', '    rule = float(np.median(np.abs(t)))\n')]),
+    ('patches bell: the largest directions projected, not the tail', [(PA, '_tail_ratio(chosen, vectors[:, :kept])', '_tail_ratio(chosen, vectors[:, -kept:])')]),
+    ('patches bell: patches not centred before the projection', [(PA, '    t = (chosen - chosen.mean(axis=0)) @ tail_vectors\n', '    t = chosen @ tail_vectors\n')]),
+    ('patches bell: a median of zero with spread counted as 1', [(PA, '    return 1.0 if rms == 0 else math.inf\n', '    return 1.0\n')]),
+    ('patches bell: the failed check not named as the reason', [(PA, '        return WHY_MARKS if "tail_follows_a_bell_curve" in failed else WHY_UNEVEN\n', '        return WHY_UNEVEN\n')]),
 ]  # fmt: skip
 
 
