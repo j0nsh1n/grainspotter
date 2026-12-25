@@ -28,6 +28,7 @@ DET = "detail.py"
 PNG = "png16.py"
 DM = "diffmap.py"
 MI = "mapimage.py"
+RS, RD = "result.py", "readings.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -441,6 +442,13 @@ BREAKS = [
     ('map picture panels as wide as the picture', [(MI, 'MAX_PANEL_WIDTH = 1600\n', 'MAX_PANEL_WIDTH = 3200\n')]),
     ('map picture tiles not scaled with the picture', [(MI, 'np.rint((found.column0 + s.columns) * shrink)', 'np.rint((found.column0 + s.columns))')]),
     ('map picture third panel not called fine detail', [(MI, '"fine detail kept, slope over gain t1 / g",', '"detail kept, slope over gain t1 / g",')]),
+    ("readings: version left out of the report", [(RS, '            "version": self.version,\n', "")]),
+    ("readings: version looked up under another name", [(RS, "entry = READINGS.get(self.name)", 'entry = READINGS.get("gain")')]),
+    ("readings: a version raised without new pins", [(RD, '"noise_level": Reading(1),', '"noise_level": Reading(2),')]),
+    ("readings: difference_rms moves by 1e-4 of its size", [(CMP, "    rms = math.sqrt(float(np.mean(d * d)))\n", "    rms = math.sqrt(float(np.mean(d * d))) * 1.0001\n")]),
+    ("readings: noise_level moves by 1e-4 of its size", [(M, '"noise_level", sigma, "file units"', '"noise_level", sigma * 1.0001, "file units"')]),
+    ("readings: gain moves by 1e-4 of its size", [(CMP, 'Result("gain", gain, gain_unit,', 'Result("gain", gain * 1.0001, gain_unit,')]),
+    ("readings: difference_unrelated moves by 1e-4 of its size", [(CMP, "        value = math.sqrt(split.mean_square(part))\n", "        value = math.sqrt(split.mean_square(part)) * (1.0001 if part == 'unrelated' else 1)\n")]),
 ]  # fmt: skip
 
 

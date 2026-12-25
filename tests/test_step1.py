@@ -1171,6 +1171,7 @@ def test_report_is_valid_json_with_every_field(tmp_path):
     for r in report["results"]:
         assert set(r) == {
             "name",
+            "version",
             "value",
             "unit",
             "spread",

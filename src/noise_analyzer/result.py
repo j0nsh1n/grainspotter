@@ -4,6 +4,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from noise_analyzer.readings import READINGS
+
 
 @dataclass(frozen=True)
 class Check:
@@ -38,6 +40,12 @@ class Result:
     blind_spots: tuple[str, ...] = ()
 
     @property
+    def version(self) -> int | None:
+        """The reading's version in the table of readings (None for a name not in it)."""
+        entry = READINGS.get(self.name)
+        return None if entry is None else entry.version
+
+    @property
     def checks_passed(self) -> bool:
         """True when there is a reading and no check failed."""
         return self.value is not None and all(c.passed for c in self.checks)
@@ -45,6 +53,7 @@ class Result:
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
+            "version": self.version,
             "value": self.value,
             "unit": self.unit,
             "spread": self.spread,
