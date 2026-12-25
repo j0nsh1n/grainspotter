@@ -22,9 +22,20 @@ from test_compare import (
     smooth_field,
 )
 
+import noise_analyzer.compare as compare_module
 from noise_analyzer import analyze, build_report, from_array, write_report
 from noise_analyzer.cli import main
-from noise_analyzer.compare import _agrees_with, compare_with_curve, comparison_block
+from noise_analyzer.compare import (
+    _agrees_with,
+    _moved_spectrum,
+    _near_holes,
+    _noise_window,
+    _with_agreement,
+    align,
+    compare_with_curve,
+    comparison_block,
+    pair_images,
+)
 from noise_analyzer.detail import (
     RING_WIDTH,
     Ring,
@@ -197,7 +208,8 @@ def test_an_upscale_with_no_noise_reads_almost_none_while_added_noise_reads_a_lo
     assert "agrees_with_unrelated_noise" in failed(r["added_noise"])
     assert "unrelated_is_white" in failed(r["unrelated_noise"])
     check = next(c for c in r["added_noise"].checks if c.name == "agrees_with_unrelated_noise")
-    assert "lost fine detail is one reason" in check.note
+    for reason in ("lost fine detail", "uneven over the picture", "outliers"):
+        assert reason in check.note
 
 
 @pytest.mark.parametrize("level", [2, 8])
@@ -351,8 +363,9 @@ def test_a_picture_moved_by_whole_pixels_reads_the_same_curve():
 # ---------- the arithmetic on its own ----------
 
 
-def _ring(index, f, transfer, spread=0.01, variance=1.0, dof=1000, bins=500):
-    return Ring(index, f, bins, transfer, spread if transfer is not None else None, variance, dof)
+def _ring(index, f, transfer, spread=0.01, variance=1.0, dof=1000.0, bins=500, power=0.0):
+    spread = spread if transfer is not None else None
+    return Ring(index, f, bins, transfer, spread, variance, dof, power)
 
 
 def test_independent_bins_count_each_conjugate_pair_once():
@@ -397,6 +410,9 @@ def test_the_plateau_stops_where_a_lower_ring_disagrees_and_takes_all_when_they_
     assert [r.index for r in chosen] == [4, 5, 6, 7, 8, 9]
     assert pooled == pytest.approx(1.0)
     assert noise_plateau([_ring(0, 0.1, 1.0, dof=10)], 1.0) is None
+    # A ring is tested when its degrees of freedom divided by the bandwidth reach 40.
+    assert noise_plateau([_ring(0, 0.1, 1.0, dof=100.0)], 3.0) is None
+    assert noise_plateau([_ring(0, 0.1, 1.0, dof=130.0)], 3.0) is not None
 
 
 def test_the_half_point_reads_the_first_fall_and_gives_a_reason_when_there_is_none():
@@ -404,7 +420,14 @@ def test_the_half_point_reads_the_first_fall_and_gives_a_reason_when_there_is_no
     point, spread, reason = half_point(rows)
     assert reason is None and point == pytest.approx(0.05 * 3.5 + 0.0, abs=0.01)
     assert spread is not None and 0 < spread < 0.02
-    assert half_point([(0, 0.1, 0.9, 0.01), (1, 0.2, 0.8, 0.01)])[2].startswith("the curve stays")
+    # A curve that stays above one half is a finding only when it was read to the finest detail.
+    short = half_point([(0, 0.1, 0.9, 0.01), (1, 0.2, 0.8, 0.01)])[2]
+    assert short == (
+        "at least half is kept up to 0.200 cycles per pixel; finer detail could not be read, "
+        "so what happened to it is not known"
+    )
+    full = half_point([(0, 0.1, 0.9, 0.01), (1, 0.46, 0.8, 0.01)])[2]
+    assert full.startswith("the curve stays at or above one half up to 0.460")
     assert "already below" in half_point([(0, 0.1, 0.3, 0.01), (1, 0.2, 0.2, 0.01)])[2]
     gap = [(0, 0.1, 0.9, 0.01), (1, 0.2, None, None), (2, 0.3, 0.2, 0.01)]
     assert "cannot be read between" in half_point(gap)[2]
@@ -434,12 +457,10 @@ def test_noise_on_top_of_a_blur_is_read_in_the_rings_where_the_blur_still_leaves
         # No detail was lost. That is a finding and not a failed check.
         assert kept.value is None and not failed(kept)
         assert "stays at or above one half" in kept.details["reason"]
-    elif level < 15:
-        assert kept.value == pytest.approx(half_of_blur(s), abs=3 * kept.spread + 0.001)
     else:
-        # The rings next to the half point hold less power than the noise: the point is not read.
-        assert kept.value is None and "cannot be read between" in kept.details["reason"]
-        assert "half_point_known" in failed(kept)
+        # A ring is read when its transfer is known to 0.1, so the rings next to the half point
+        # are read even under 15 levels of noise; the gain's bias is in the stated spread.
+        assert kept.value == pytest.approx(half_of_blur(s), abs=3 * kept.spread + 0.001)
 
 
 def test_no_new_reading_or_check_calls_itself_reliable_or_correct():
@@ -469,8 +490,20 @@ def test_the_agreement_check_allows_three_scatters_and_a_tenth_of_the_larger():
     exact = _reading("unrelated_noise", 0.91, None)
     assert _agrees_with(_reading("added_noise", 1.0, None), exact).passed
     assert not _agrees_with(_reading("added_noise", 1.0, None), _reading("u", 0.85, None)).passed
-    assert not _agrees_with(noise, _reading("unrelated_noise", None, None)).passed
-    assert not _agrees_with(_reading("added_noise", None, None), exact).passed
+    # The tenth is of the larger of the two, whichever it is.
+    low = _reading("added_noise", 0.905, None)
+    assert _agrees_with(low, _reading("unrelated_noise", 1.0, None)).passed
+    assert not _agrees_with(low, _reading("unrelated_noise", 1.01, None)).passed
+    # With no second reading there is nothing to compare: no check, and the details say so.
+    nothing = _reading("unrelated_noise", None, None)
+    assert _agrees_with(noise, nothing) is None
+    assert _agrees_with(_reading("added_noise", None, None), exact) is None
+    left_out = _with_agreement(noise, nothing)
+    assert "agrees_with_unrelated_noise" not in {c.name for c in left_out.checks}
+    assert left_out.details["agrees_with_unrelated_noise"].startswith("not checked")
+    # The details say which reading is larger.
+    assert _with_agreement(noise, exact).details["larger_of_added_and_unrelated"] == "added_noise"
+    assert _with_agreement(low, exact).details["larger_of_added_and_unrelated"] == "unrelated_noise"
 
 
 def test_a_rotated_picture_fails_the_planarity_check_for_the_rings_too():
@@ -489,14 +522,18 @@ def test_pixels_at_a_limit_in_one_picture_only_fail_limits_match_for_the_rings_t
         assert "limits_match" in failed(r[name]), name
 
 
-def test_stripes_with_no_shift_to_read_across_them_give_no_rings():
-    # The shift across the stripes is unknown, and without it the phase of the rings is not.
+def test_stripes_with_no_shift_to_read_across_them_read_no_transfer_but_the_quiet_rings():
+    # The shift across the stripes is unknown, so no transfer can be read. The reference has
+    # no power in its finest rings, where the shift does not enter, so the noise is read there.
     x = scene((N, N), seed=3, only_x=True)
     r, curve = compared(noisy(x, 3, 1), x)
-    for name in ("detail_kept_half", "unrelated_noise"):
-        assert r[name].value is None, name
-        assert "shift_known" in failed(r[name]), name
-    assert curve == []
+    assert r["detail_kept_half"].value is None
+    assert "shift_known" in failed(r["detail_kept_half"])
+    assert all(row["transfer_over_gain"] is None for row in curve)
+    unrelated = r["unrelated_noise"]
+    assert "shift_known" not in {c.name for c in unrelated.checks}
+    assert next(c for c in unrelated.checks if c.name == "shift_not_needed").passed
+    assert abs(unrelated.value - 3 * LEVEL) <= 3 * unrelated.spread + 0.01 * LEVEL
 
 
 def test_a_small_picture_moved_by_half_a_pixel_reads_one_through_the_window_that_moved_with_it():
@@ -510,7 +547,7 @@ def test_a_small_picture_moved_by_half_a_pixel_reads_one_through_the_window_that
     assert r["unrelated_noise"].value < 0.2 * LEVEL
 
 
-def _direct_rings(z, x, fx, fy, columns, energy, bandwidth):
+def _direct_rings(z, x, fx, fy, columns, energy, bandwidth, gain):
     """Ring by ring, by hand: the same formulas as detail.py, written with plain masks."""
     keep = (fx > 0) | ((fx == 0) & (fy > 0))
     if columns % 2 == 0:
@@ -525,17 +562,20 @@ def _direct_rings(z, x, fx, fy, columns, energy, bandwidth):
         zz, xx = z[inside], x[inside]
         power = float((np.abs(xx) ** 2).sum())
         t = float((zz * np.conj(xx)).real.sum()) / power
-        variance = 2 * float((np.abs(zz - t * xx) ** 2).sum()) / (energy * (2 * m - 1))
-        mean_power = power / m
+        dof = 2 * m - bandwidth
+        if dof < 2:
+            continue
+        variance = 2 * float((np.abs(zz - t * xx) ** 2).sum()) / (energy * dof)
         centre = float((np.abs(xx) ** 2 * radius[inside]).sum() / power)
         spread = math.sqrt(bandwidth * variance * energy / (2 * power))
-        readable_ring = mean_power >= 4 * variance * energy
+        readable_ring = spread <= 0.1 * gain
         out[k] = (
             m,
             centre,
             t if readable_ring else None,
             spread if readable_ring else None,
             variance,
+            power / m,
         )
     return out
 
@@ -552,16 +592,17 @@ def test_ring_table_matches_a_ring_by_ring_reading_done_with_plain_masks(size):
         0.05 + np.hypot(fx, fy)
     ) ** 2
     z = 0.6 * x + 3.0 * (rng.standard_normal(shape) + 1j * rng.standard_normal(shape))
-    got = {r.index: r for r in ring_table(z, x, fx, fy, cols, 3.0, 2.5)}
-    want = _direct_rings(z, x, fx, fy, cols, 3.0, 2.5)
+    got = {r.index: r for r in ring_table(z, x, fx, fy, cols, 3.0, 2.5, 1.5)}
+    want = _direct_rings(z, x, fx, fy, cols, 3.0, 2.5, 1.5)
     assert set(got) == set(want)
     assert any(v[2] is None for v in want.values()) and any(v[2] is not None for v in want.values())
     assert min(v[0] for v in want.values()) >= 8 and len(want) < 29
-    for k, (m, centre, t, spread, variance) in want.items():
+    for k, (m, centre, t, spread, variance, mean_power) in want.items():
         ring = got[k]
-        assert (ring.bins, ring.dof) == (m, 2 * m - 1)
+        assert (ring.bins, ring.dof) == (m, 2 * m - 2.5)
         assert ring.f == pytest.approx(centre, rel=1e-12)
         assert ring.variance == pytest.approx(variance, rel=1e-12)
+        assert ring.power == pytest.approx(mean_power, rel=1e-12)
         assert (ring.transfer is None) == (t is None)
         if t is not None:
             assert ring.transfer == pytest.approx(t, rel=1e-12)
@@ -616,3 +657,279 @@ def test_the_half_point_spread_is_what_the_rings_scatters_make_of_it():
     step, drop = 0.05, 0.60
     want = step * math.hypot((0.5 - 0.20) * 0.010, (0.80 - 0.5) * 0.020) / drop**2
     assert half_point(two)[1] == pytest.approx(want, rel=1e-5)
+
+
+# ---------- the second round: curve reach, unknown shift, pinned areas, holes ----------
+
+
+def _pinned_8bit(values):
+    return np.clip(np.rint(values * 255), 0, 255).astype(np.uint8)
+
+
+def test_rings_are_read_where_the_transfer_is_known_to_a_tenth_and_not_only_where_power_is_high():
+    # 2x bicubic and 10 levels of noise: the rings beyond 0.14 cycles per pixel hold less power
+    # than the noise but still give T to 0.01, and the half point of the upscale is found.
+    x = scene((N, N), seed=4)
+    clean, _ = compared(_up(x, 2, Image.BICUBIC), x)
+    r, curve = compared(noisy(_up(x, 2, Image.BICUBIC), 10, 3), x)
+    kept = r["detail_kept_half"]
+    assert kept.value is not None and kept.checks_passed, kept.details["reason"]
+    assert kept.value > 0.14
+    assert abs(kept.value - clean["detail_kept_half"].value) <= 3 * kept.spread + 0.002
+    assert max(row["spread"] for row in readable(curve)) <= 0.1 + 0.02
+
+
+def test_transfer_in_the_rings_added_by_the_spread_limit_is_unbiased():
+    x = scene((N, N), seed=4)
+    y = _up(x, 2, Image.BICUBIC)
+    _, base = compared(y, x)
+    truth = {round(row["f"], 6): row["transfer_over_gain"] for row in readable(base)}
+    z = {}
+    for seed in range(12):
+        _, curve = compared(noisy(y, 10, seed), x)
+        for row in readable(curve):
+            key = round(row["f"], 6)
+            if key in truth and row["f"] > 0.2:
+                z.setdefault(key, []).append(
+                    (row["transfer_over_gain"] - truth[key]) / row["spread"]
+                )
+    assert len(z) >= 5
+    # Each ring's mean z over 12 draws scatters by 0.29; the mean over rings by about 0.1.
+    assert abs(np.mean([np.mean(v) for v in z.values()])) < 0.35
+    assert 0.7 < np.std(np.concatenate(list(z.values()))) < 1.3
+
+
+def test_a_curve_that_ends_before_the_finest_detail_does_not_say_what_became_of_it():
+    # A reference with no detail beyond 0.26 cycles per pixel: the rings above hold no power to
+    # read T from, and the curve up to there says nothing of what lies beyond.
+    x = smooth_field((N, N), 2.0, 2)
+    r, curve = compared(noisy(x, 3, 3), x)
+    kept = r["detail_kept_half"]
+    top = max(row["f"] for row in readable(curve))
+    assert top < 0.3
+    assert kept.value is None
+    assert "half_point_known" in failed(kept)
+    assert kept.details["reason"] == (
+        f"at least half is kept up to {top:.3f} cycles per pixel; finer detail could not be "
+        "read, so what happened to it is not known"
+    )
+
+
+def test_a_curve_read_to_the_finest_detail_that_stays_above_one_half_is_known():
+    x = scene((N, N), seed=4)
+    r, curve = compared(noisy(x, 3, 1), x)
+    assert max(row["f"] for row in readable(curve)) >= 0.45
+    assert r["detail_kept_half"].value is None and not failed(r["detail_kept_half"])
+
+
+@pytest.mark.parametrize("shape", ["gradient", "soft blob"])
+def test_plain_noise_over_a_scene_with_no_fine_detail_is_read_without_a_shift(shape):
+    cols = np.arange(N)[None, :] / N
+    rows = np.arange(N)[:, None] / N
+    x = (
+        0.2 + 0.6 * cols + 0 * rows
+        if shape == "gradient"
+        else 0.3 + 0.4 * np.exp(-(((cols - 0.5) ** 2 + (rows - 0.5) ** 2) * 20))
+    )
+    r, _ = compared(noisy(x, 5, 1), x)
+    unrelated = r["unrelated_noise"]
+    assert abs(unrelated.value - 5 * LEVEL) <= 3 * unrelated.spread + 0.01 * LEVEL
+    assert unrelated.checks_passed, failed(unrelated)
+    assert next(c for c in unrelated.checks if c.name == "shift_not_needed").passed
+    # With a second reading the agreement check is there, and passes on plain noise.
+    check = next(c for c in r["added_noise"].checks if c.name == "agrees_with_unrelated_noise")
+    assert check.passed
+    assert "shift_known" in failed(r["detail_kept_half"])
+
+
+def test_with_no_unrelated_reading_the_agreement_check_is_left_out_and_the_details_say_so():
+    # Texture in every ring and nothing to read it by: white noise against another picture.
+    x = np.random.default_rng(3).random((N, N))
+    y = np.random.default_rng(4).random((N, N))
+    r, _ = compared(y, x)
+    assert r["unrelated_noise"].value is None
+    assert "agrees_with_unrelated_noise" not in {c.name for c in r["added_noise"].checks}
+    assert r["added_noise"].details["agrees_with_unrelated_noise"].startswith("not checked")
+
+
+@pytest.mark.parametrize("kind", ["half black", "white disc"])
+def test_areas_with_no_noise_do_not_pull_unrelated_noise_down(kind):
+    x = scene((N, N), seed=4)
+    rows, cols = np.mgrid[:N, :N]
+    if kind == "half black":
+        pinned, value = rows < N // 2, 0.0
+    else:
+        pinned, value = np.hypot(rows - N / 2, cols - N / 2) < 38, 1.0  # 7% of the picture
+    y = np.where(pinned, value, noisy(x, 8, 5))
+    r, _ = compared(_pinned_8bit(y), _pinned_8bit(np.where(pinned, value, x)))
+    unrelated = r["unrelated_noise"]
+    assert abs(unrelated.value - 8 * LEVEL) <= 3 * unrelated.spread + 0.03 * LEVEL, (
+        unrelated.value * 255,
+        unrelated.spread * 255,
+    )
+    assert unrelated.spread < 0.1 * LEVEL * 3
+
+
+def test_the_energy_of_the_window_counts_only_the_pixels_that_carry_noise():
+    x = scene((N, N), seed=4)
+    pinned = np.arange(N)[:, None] < N // 2
+    y = _pinned_8bit(np.where(pinned, 0.0, noisy(x, 8, 5)))
+    ref = _pinned_8bit(np.where(pinned, 0.0, x))
+    pair = pair_images(from_array(y, transfer="srgb"), from_array(ref, transfer="srgb"))
+    alignment = align(pair)
+    energy, bandwidth = _noise_window(pair, alignment)
+    hann = 0.5 - 0.5 * np.cos(2 * np.pi * (np.arange(N) + 0.5) / N)
+    window = np.outer(hann, hann)
+    free = np.broadcast_to(~pinned, (N, N))
+    assert energy == pytest.approx(float((window[free] ** 2).sum()), rel=1e-9)
+    assert bandwidth == pytest.approx(N * N * float((window[free] ** 4).sum()) / energy**2)
+    assert bandwidth > 1.5 * alignment.spectra.bandwidth
+
+
+def test_uneven_noise_and_outliers_name_which_reading_is_larger_and_fail_the_agreement_check():
+    x = scene((N, N), seed=4)
+    rng = np.random.default_rng(2)
+    # 0.2% of the pixels hit by large spikes: the median ignores them, the mean square counts.
+    y = noisy(x, 5, 1)
+    spikes = rng.random((N, N)) < 0.004
+    y[spikes] = 0.95
+    r, _ = compared(y, x)
+    added = r["added_noise"]
+    assert "agrees_with_unrelated_noise" in failed(added)
+    assert added.details["larger_of_added_and_unrelated"] == "unrelated_noise"
+    note = next(c for c in added.checks if c.name == "agrees_with_unrelated_noise").note
+    for reason in ("lost fine detail", "uneven over the picture", "outliers"):
+        assert reason in note
+
+
+def _holes(share, seed=1):
+    return np.random.default_rng(seed).random((N, N)) < share
+
+
+def _with_alpha(values, holes):
+    alpha = np.where(holes, 0.0, 1.0)
+    return np.dstack([values, alpha])
+
+
+def test_scattered_missing_pixels_fail_few_holes_for_the_curve_the_half_point_and_the_noise():
+    x = smooth_field((N, N), 2.0, 2) * 0 + scene((N, N), seed=4)
+    holes = _holes(0.05)
+    y = noisy(blurred(x, 1.0), 3, 2)
+    r, _ = compared(_with_alpha(y, holes), _with_alpha(x, holes))
+    for name in ("detail_kept_half", "unrelated_noise"):
+        assert "few_holes" in failed(r[name]), name
+        check = next(c for c in r[name].checks if c.name == "few_holes")
+        assert check.value > 0.5
+
+
+def test_a_few_missing_pixels_and_a_border_strip_pass_few_holes():
+    x = scene((N, N), seed=4)
+    y = noisy(blurred(x, 1.0), 3, 2)
+    strip = np.zeros((N, N), bool)
+    strip[:6] = strip[-6:] = True  # at the border the window all but ignores them
+    r, _ = compared(_with_alpha(y, strip), _with_alpha(x, strip))
+    assert "few_holes" not in failed(r["unrelated_noise"])
+    few = np.zeros((N, N), bool)
+    few[N // 4, N // 4] = True  # one pixel, a quarter in, where the window is 0.25 of its peak
+    r, _ = compared(_with_alpha(y, few), _with_alpha(x, few))
+    assert "few_holes" not in failed(r["unrelated_noise"])
+
+
+def test_the_share_near_holes_is_the_window_weighted_share_within_reach():
+    rng = np.random.default_rng(6)
+    usable = rng.random((20, 24)) > 0.04
+    rows, cols = usable.shape
+    wy = (0.5 - 0.5 * np.cos(2 * np.pi * (np.arange(rows) + 0.5) / rows)) ** 2
+    wx = (0.5 - 0.5 * np.cos(2 * np.pi * (np.arange(cols) + 0.5) / cols)) ** 2
+    weight = np.outer(wy, wx)
+    near = np.zeros_like(usable)
+    for i in range(rows):
+        for j in range(cols):
+            box = ~usable[max(i - 2, 0) : i + 3, max(j - 2, 0) : j + 3]
+            near[i, j] = usable[i, j] and bool(box.any())
+    want = float((weight * near).sum() / (weight * usable).sum())
+    assert near.any() and not near.all()
+    assert _near_holes(usable) == pytest.approx(want, rel=1e-5)
+    assert _near_holes(np.ones((9, 9), bool)) == 0.0
+
+
+def test_windows_moved_by_nearly_the_same_fraction_are_shared_and_others_are_not():
+    x = scene((N, N), seed=4)
+    pair = pair_images(from_array(noisy(x, 3, 1), transfer="srgb"), from_array(x, transfer="srgb"))
+    sp = align(pair).spectra
+    first = _moved_spectrum(sp, 0.25, -0.125)
+    assert _moved_spectrum(sp, 0.25 + 3e-9, -0.125 - 3e-9) is first
+    assert _moved_spectrum(sp, 0.25 + 1e-3, -0.125) is not first
+
+
+def test_a_curve_with_a_gap_that_falls_below_one_half_is_not_called_known():
+    cols = np.arange(N)[None, :]
+    rows = np.arange(N)[:, None]
+
+    def waves(strong):
+        a = np.cos(2 * np.pi * (0.0625 * cols + 0.03 * rows) + 1)
+        b = np.cos(2 * np.pi * (0.04 * cols - 0.02 * rows))
+        c = np.cos(2 * np.pi * (0.21 * cols + 0.17 * rows))
+        d = np.cos(2 * np.pi * (0.34 * cols + 0.31 * rows) + 2)
+        return 0.5 + 0.1 * a + 0.08 * b + strong * c + 0.1 * d
+
+    # The middle wave keeps 0.3; the finest one, at 0.46, keeps all, so the curve is read up to
+    # the finest detail and still has a gap where it fell below one half.
+    r, curve = compared(noisy(waves(0.03), 1, 2), waves(0.1))
+    assert max(row["f"] for row in readable(curve)) >= 0.45
+    kept = r["detail_kept_half"]
+    assert kept.value is None
+    assert kept.details["reason"].startswith("the curve cannot be read between")
+    assert "half_point_known" in failed(kept)
+
+
+def test_with_the_shift_unknown_the_reason_says_so_and_no_ring_keeps_a_transfer(monkeypatch):
+    x = scene((N, N), seed=3, only_x=True)
+    r, _ = compared(noisy(x, 3, 1), x)
+    assert r["detail_kept_half"].details["reason"] == "the shift is unknown, so T could not be read"
+    pair = pair_images(from_array(noisy(x, 3, 1), transfer="srgb"), from_array(x, transfer="srgb"))
+    alignment = align(pair)
+    assert alignment.x is None or alignment.y is None
+    # The rings as the table gives them: one that the reference does not reach, and one that it
+    # does. For a big picture the quiet one can have a transfer known to 0.03, with a phase
+    # that is wrong; it must not keep it.
+    energy = compare_module._noise_window(pair, alignment)[0]
+    quiet = Ring(30, 0.4, 20000, 0.9, 0.03, 4.0, 39990.0, 0.001 * 4.0 * energy)
+    loud = Ring(31, 0.45, 20000, 0.9, 0.003, 4.0, 39990.0, 10 * 4.0 * energy)
+    monkeypatch.setattr(compare_module, "ring_table", lambda *a, **k: [quiet, loud])
+    found = compare_module._detail_rings(pair, alignment, 1.0)
+    assert [ring.index for ring in found.rings] == [30]
+    assert found.rings[0].transfer is None and found.rings[0].transfer_spread is None
+    assert not found.shift_read
+
+
+def test_a_flat_reference_needs_no_shift_for_the_rings():
+    x = np.full((N, N), 0.5)
+    r, _ = compared(noisy(x, 3, 1), x)
+    assert "shift_known" not in failed(r["detail_kept_half"])
+    assert "shift_known" in {c.name for c in r["unrelated_noise"].checks}
+    assert abs(r["unrelated_noise"].value - 3 * LEVEL) <= 3 * r["unrelated_noise"].spread
+
+
+def test_pixels_at_a_limit_in_the_reference_only_still_carry_the_test_picture_noise():
+    x = scene((N, N), seed=4)
+    ref = np.where(np.arange(N)[:, None] < 20, 1.0, x)  # clipped highlights in the reference
+    y = noisy(x, 5, 1)  # the test picture keeps the scene and its noise there
+    pair = pair_images(
+        from_array(_pinned_8bit(y), transfer="srgb"), from_array(_pinned_8bit(ref), transfer="srgb")
+    )
+    assert bool(pair.noisy[:20].all())
+    assert not bool(pair.fit[:20].any())
+
+
+@pytest.mark.parametrize(("centre", "radius", "fails"), [(N // 8, 5, False), (N // 2, 30, True)])
+def test_a_disc_of_missing_pixels_fails_few_holes_when_the_window_weight_near_it_is_large(
+    centre, radius, fails
+):
+    x = scene((N, N), seed=4)
+    y = noisy(blurred(x, 1.0), 3, 2)
+    rows, cols = np.mgrid[:N, :N]
+    disc = np.hypot(rows - centre, cols - centre) < radius
+    r, _ = compared(_with_alpha(y, disc), _with_alpha(x, disc))
+    check = next(c for c in r["unrelated_noise"].checks if c.name == "few_holes")
+    assert check.passed != fails, check.value
