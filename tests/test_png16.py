@@ -290,18 +290,94 @@ def test_other_kinds_of_png_are_not_this_readers(tmp_path):
         read_png16(path)
 
 
+def _chunks_of(data):
+    found, at = [], 8
+    while at < len(data):
+        (length,) = struct.unpack(">I", data[at : at + 4])
+        found.append((data[at + 4 : at + 8], data[at + 8 : at + 8 + length]))
+        at += 12 + length
+    return found
+
+
+def _damaged(rng, pixels, kinds):
+    """A file whose damage sits under correct checksums, so the code after them is reached."""
+    exif = Image.Exif()
+    exif[274] = 6
+    extra = [(b"acTL", struct.pack(">II", 2, 0)), (b"tRNS", bytes(6)), (b"eXIf", exif.tobytes())]
+    lines = bytearray(filtered(pixels, kinds))
+    height, width, channels = pixels.shape
+    head = bytearray(struct.pack(">IIBBBBB", width, height, 16, 2 if channels == 3 else 6, 0, 0, 0))
+    where = int(rng.integers(0, 5))
+    for _ in range(int(rng.integers(1, 4))):
+        if where == 0:  # filter bytes and pixel bytes, then compressed again
+            row_size = 1 + width * channels * 2
+            at = int(rng.integers(0, len(lines)))
+            if rng.random() < 0.5:
+                at -= at % row_size
+            lines[at] = int(rng.integers(0, 8))
+        elif where == 1:  # the header fields
+            head[int(rng.integers(0, 13))] = int(rng.integers(0, 256))
+        elif where == 2:  # the bodies of the transparency, animation and EXIF chunks
+            k = int(rng.integers(0, len(extra)))
+            body = bytearray(extra[k][1])
+            body[int(rng.integers(0, len(body)))] = int(rng.integers(0, 256))
+            extra[k] = (extra[k][0], bytes(body))
+    deflated = bytearray(zlib.compress(bytes(lines)))
+    if where == 3:  # the compressed stream itself
+        deflated[int(rng.integers(2, len(deflated)))] = int(rng.integers(0, 256))
+    if where == 4:  # a length that no longer fits the chunk
+        extra[int(rng.integers(0, len(extra)))] = (b"tRNS", bytes(int(rng.integers(0, 12))))
+    return (
+        SIGNATURE
+        + chunk(b"IHDR", bytes(head))
+        + b"".join(chunk(tag, body) for tag, body in extra)
+        + chunk(b"IDAT", bytes(deflated))
+        + chunk(b"IEND", b"")
+    )
+
+
 def test_hostile_files_never_crash_with_anything_but_a_value_error(tmp_path):
-    base = bytearray(good(tmp_path))
+    # Every file here has valid checksums, so the damage is met by the inflating, the filter
+    # rules, the transparency and animation chunks and the EXIF reading, not by the checksums.
     rng = np.random.default_rng(0)
-    for _ in range(60):
-        data = bytearray(base)
-        for _ in range(int(rng.integers(1, 4))):
-            data[int(rng.integers(0, len(data)))] = int(rng.integers(0, 256))
-        path = raw_file(tmp_path, bytes(data))
+    pixels = picture(6, 5, 3, 1)
+    outcomes = {}
+    for _ in range(400):
+        path = raw_file(tmp_path, _damaged(rng, pixels, (PAETH, SUB, UP, AVERAGE, NONE)))
         try:
             read_png16(path)
-        except ValueError:
-            pass
+            load_image(path)  # the EXIF and transparency handling of the loader
+            seen = "read"
+        except ValueError as err:
+            text = str(err)
+            seen = next(
+                (
+                    word
+                    for word in (
+                        "checksum",
+                        "inflated",
+                        "more pixel data",
+                        "pixel data ends early",
+                        "filter type",
+                        "transparency",
+                        "header",
+                        "size of",
+                        "not a 16-bit",
+                        "unknown PNG",
+                        "interlaced",
+                        "too long",
+                        "more than the reader",
+                        "ends early",
+                    )
+                    if word in text
+                ),
+                "other",
+            )
+        outcomes[seen] = outcomes.get(seen, 0) + 1
+    assert "checksum" not in outcomes, outcomes
+    for stage in ("read", "filter type", "inflated", "transparency"):
+        assert outcomes.get(stage, 0) >= 5, outcomes
+    assert sum(outcomes.values()) == 400
 
 
 def test_pixel_data_split_over_several_idat_chunks_is_joined(tmp_path):
@@ -350,3 +426,16 @@ def test_the_size_limit_lies_between_8k_square_and_16k_square(tmp_path):
     huge = raw_file(tmp_path, png_bytes(16384, 16384, 6, bytes(100)))
     with pytest.raises(ValueError, match="more than the reader takes"):
         read_png16(huge)
+
+
+def test_a_very_long_and_thin_file_is_refused_before_its_diagonals_are_walked(tmp_path):
+    # The time grows with width plus height, not with the size of the file: 4 KB of Paeth rows
+    # 400,000 long took seconds. The limit sits at 200,000 for the sum.
+    for width, height in ((1, 200_001), (200_001, 1), (100_000, 100_001)):
+        path = raw_file(tmp_path, png_bytes(width, height, 2, bytes(100)))
+        with pytest.raises(ValueError, match="too long and thin"):
+            read_png16(path)
+    # Exactly at the limit it is not this rule that refuses it (the short data is).
+    at_limit = raw_file(tmp_path, png_bytes(1, 199_999, 2, bytes(100)))
+    with pytest.raises(ValueError, match="ends early"):
+        read_png16(at_limit)

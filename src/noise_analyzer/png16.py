@@ -6,6 +6,11 @@ a pixel can be undone as soon as those three are. Pixels on one anti-diagonal
 (row plus column the same) do not need each other, so each diagonal is undone
 in one numpy step. The file is checked as it is read: signature, every chunk's
 length and checksum, the sizes in the header and the size of the inflated data.
+
+A picture's orientation is noticed only when it is in an `eXIf` chunk. An orientation kept in
+XMP or in a "Raw profile type exif" text chunk is not noticed for 16-bit files (Pillow's
+reader for 8-bit files finds both), so such a file is read as stored, without the note that
+the loader adds for an `eXIf` orientation. No reader for those two was added.
 """
 
 import struct
@@ -21,6 +26,11 @@ _RGB, _RGBA = 2, 6
 _CHANNELS = {_RGB: 3, _RGBA: 4}
 # The most inflated bytes taken from one file: a 16-bit RGBA picture of 134 million pixels.
 MAX_INFLATED = 2**30
+# The unfiltering takes one numpy step per anti-diagonal, so its time grows with width plus
+# height whatever the size of the file: a 1 x 400,000 file of 4 KB took 7 s with Paeth rows
+# (32 s on a slower machine). A square picture at this limit is 100,000 x 100,000, far past
+# MAX_INFLATED, so only very long and thin files are met by it.
+MAX_SIDE_SUM = 200_000
 
 
 @dataclass(frozen=True)
@@ -60,6 +70,11 @@ def read_png16(path: str | Path) -> Png16:
         raise ValueError(f"{p}: unknown PNG compression or filter method")
     if not (0 < width < 2**31 and 0 < height < 2**31):
         raise ValueError(f"{p}: the PNG header gives a size of {width} x {height}")
+    if width + height > MAX_SIDE_SUM:
+        raise ValueError(
+            f"{p}: {width} x {height} is too long and thin for the reader "
+            f"(width plus height may be at most {MAX_SIDE_SUM:,})"
+        )
     channels = _CHANNELS[colour]
     stride = width * channels * 2
     expected = height * (1 + stride)
