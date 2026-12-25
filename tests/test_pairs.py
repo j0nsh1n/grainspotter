@@ -11,6 +11,8 @@ from test_compare import noisy, scene
 
 from noise_analyzer import PairReport, analyze_pairs, from_array
 from noise_analyzer.cli import main
+from noise_analyzer.localmap import local_noise_block
+from noise_analyzer.report import analyze_all
 
 
 def _pair(seed, shape=(128, 128), sigma=3):
@@ -49,7 +51,7 @@ def test_the_reports_come_in_order_and_equal_the_ones_the_command_writes(tmp_pat
 
 
 def test_the_values_equal_those_of_the_single_calls_exactly_for_arrays_and_loaded_pictures():
-    from noise_analyzer import analyze, build_report
+    from noise_analyzer import build_report
     from noise_analyzer.compare import compare_all, comparison_block, map_block
 
     test, reference = _pair(4)
@@ -61,23 +63,25 @@ def test_the_values_equal_those_of_the_single_calls_exactly_for_arrays_and_loade
         compared.curve,
         map_block(compared.difference_map, compared.pair),
     )
-    single = build_report(image, analyze(image), block)
+    results, local = analyze_all(image)
+    single = build_report(image, results, block, local_noise_block(local, image))
     for pair in ((test, reference), (image, other)):
         (got,) = analyze_pairs([pair])
         assert got.report["results"] == single["results"]
+        assert got.report["local_noise_map"] == single["local_noise_map"]
         assert got.report["comparison"]["results"] == single["comparison"]["results"]
         assert got.report["comparison"]["difference_map"] == single["comparison"]["difference_map"]
         assert got.report["comparison"]["detail_curve"] == single["comparison"]["detail_curve"]
 
 
 def test_transfer_and_white_apply_to_arrays_as_the_options_do_to_files():
-    from noise_analyzer import analyze, build_report
+    from noise_analyzer import build_report
 
     data = np.random.default_rng(2).integers(0, 4096, (96, 96)).astype(np.uint16)
     (a,) = analyze_pairs([(data, None)], white=4095.0, transfer="linear")
     image = from_array(data, white=4095.0, transfer="linear")
     assert a.report["image"]["white"] == 4095.0 and a.report["image"]["transfer"] == "linear"
-    assert a.report["results"] == build_report(image, analyze(image))["results"]
+    assert a.report["results"] == build_report(image, analyze_all(image)[0])["results"]
     (default,) = analyze_pairs([(data, None)])
     assert default.report["image"]["white"] == 65535.0
 

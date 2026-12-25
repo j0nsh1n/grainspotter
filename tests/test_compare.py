@@ -21,7 +21,9 @@ import noise_analyzer.compare as compare_module
 from noise_analyzer import analyze, build_report, from_array, load_image, write_report
 from noise_analyzer.cli import main
 from noise_analyzer.compare import compare, compare_with_curve, comparison_block
+from noise_analyzer.localmap import local_noise_block
 from noise_analyzer.measure import compute_bands, noise_level
+from noise_analyzer.report import analyze_all
 
 LUMA_GAIN = math.sqrt(0.2126**2 + 0.7152**2 + 0.0722**2)  # 0.7496
 SCATTER = 1.1664  # derived on the page; not read from the code under test
@@ -675,6 +677,7 @@ def test_the_command_prints_the_picture_report_and_then_the_comparison(tmp_path,
         "noise_level",
         "clipped_fraction",
         "whiteness_ratio",
+        "noise_unevenness",
     ]
     block = report["comparison"]
     assert block["reference"]["width"] == 128 and block["reference"]["source"] == str(ref)
@@ -688,8 +691,9 @@ def test_without_a_reference_the_command_and_the_report_are_unchanged(tmp_path, 
     out = capsys.readouterr().out
     assert "compared with" not in out and "difference" not in out
     image = load_image(test)
+    results, local = analyze_all(image)
     assert json.loads((tmp_path / "r.json").read_text()) == json.loads(
-        json.dumps(build_report(image, analyze(image)))
+        json.dumps(build_report(image, results, None, local_noise_block(local, image)))
     )
     assert "comparison" not in json.loads((tmp_path / "r.json").read_text())
 

@@ -25,9 +25,10 @@ from pathlib import Path
 
 import numpy as np
 
-from noise_analyzer import analyze, from_array
+from noise_analyzer import from_array
 from noise_analyzer.compare import compare_all
 from noise_analyzer.readings import READINGS
+from noise_analyzer.report import analyze_all
 
 PIN_FILE = Path(__file__).parent / "pins" / "readings.json"
 ABSOLUTE, RELATIVE = 1e-9, 1e-6
@@ -88,7 +89,7 @@ def current() -> dict:
     for pair, both in pics.items():
         test = from_array(both["test"], transfer="srgb")
         reference = from_array(both["reference"], transfer="srgb")
-        for r in [*analyze(test), *compare_all(test, reference).results]:
+        for r in [*analyze_all(test)[0], *compare_all(test, reference).results]:
             readings[f"{pair}/{r.name}"] = {"version": r.version, "value": r.value}
     return {"pictures": picture_hashes(pics), "readings": readings}
 

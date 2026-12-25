@@ -67,6 +67,13 @@ READINGS: dict[str, Reading] = {
     "unrelated_noise": Reading(
         1, "judge", "which rings count switches, and smoothing everything lowers it"
     ),
+    "noise_unevenness": Reading(
+        1,
+        "judge",
+        "a spread of medians over the windows that pass a rule which drops windows, so it "
+        "changes in jumps, and a picture whose noise is smoothed or whose windows are mostly "
+        "scene scores near 0 or nothing at all",
+    ),
     "difference_brightness": Reading(2, "steer", _PART),
     "difference_detail": Reading(2, "steer", _PART),
     "difference_unrelated": Reading(2, "steer", _PART),

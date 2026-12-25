@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from noise_analyzer.image import PIXEL_HASH_COVERS, WorkingImage, pixel_sha256
+from noise_analyzer.localmap import LocalNoise, analyze_local, noise_unevenness
 from noise_analyzer.measure import clipped_fraction, compute_bands, noise_level, whiteness_ratio
 from noise_analyzer.result import Check, Result
 
@@ -72,10 +73,24 @@ def analyze(image: WorkingImage) -> list[Result]:
     return [level, clipped, white]
 
 
+def analyze_all(image: WorkingImage) -> tuple[list[Result], LocalNoise | None]:
+    """The step-1 readings and the noise unevenness, with the local noise map behind the latter.
+
+    The command and `analyze_pairs` use this one, so their reports agree. The map is None only
+    for a picture that is not even one 2 x 2 block.
+    """
+    local = analyze_local(image)
+    return [*analyze(image), noise_unevenness(local, image)], local
+
+
 def build_report(
-    image: WorkingImage, results: list[Result], comparison: dict[str, Any] | None = None
+    image: WorkingImage,
+    results: list[Result],
+    comparison: dict[str, Any] | None = None,
+    local_noise_map: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The report. A `comparison` block is added only when a reference was given."""
+    """The report. A `comparison` block is added only when a reference was given, and a
+    `local_noise_map` block only when the local noise map of the picture is passed."""
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "source": image.source,
@@ -99,6 +114,8 @@ def build_report(
     }
     if comparison is not None:
         report["comparison"] = comparison
+    if local_noise_map is not None:
+        report["local_noise_map"] = local_noise_map
     return report
 
 

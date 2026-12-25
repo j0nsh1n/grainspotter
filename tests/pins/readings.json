@@ -48,6 +48,10 @@
       "value": 2.9069260479190024,
       "version": 1
     },
+    "blurred_and_moved/noise_unevenness": {
+      "value": null,
+      "version": 1
+    },
     "blurred_and_moved/offset": {
       "value": 0.02037670001586367,
       "version": 1
@@ -108,6 +112,10 @@
       "value": 11.311705815264963,
       "version": 1
     },
+    "noisy_copy/noise_unevenness": {
+      "value": 0.03434530262726398,
+      "version": 1
+    },
     "noisy_copy/offset": {
       "value": -0.0025702287120725753,
       "version": 1
@@ -166,6 +174,10 @@
     },
     "unrelated/noise_level": {
       "value": 12.549168778065273,
+      "version": 1
+    },
+    "unrelated/noise_unevenness": {
+      "value": 0.0,
       "version": 1
     },
     "unrelated/offset": {

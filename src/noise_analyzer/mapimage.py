@@ -18,6 +18,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from noise_analyzer.diffmap import DifferenceMap
+from noise_analyzer.localmap import LocalNoise
 
 # Blue, white and orange: the ends and the centre of the diverging scale.
 LOW = np.array([33, 102, 172], dtype=np.float64)
@@ -184,6 +185,20 @@ def render_map(
             lambda p: _sequential((p + 1) / 2),
         ),
     ]
+    return _assemble(test_grey, panels, name, shrink, (out_h, out_w))
+
+
+def _assemble(
+    test_grey: np.ndarray,
+    panels: list,
+    name: str,
+    shrink: float,
+    shape: tuple[int, int],
+) -> Image.Image:
+    """The canvas: the grey test picture and the panels in a row, each under its three lines of
+    text and above its colour bar."""
+    out_h, out_w = shape
+    height, width = test_grey.shape
     size = int(min(max(out_w / 38, 13), 36))
     font = _font(size)
     gap = max(size // 2, 6)
@@ -201,7 +216,7 @@ def render_map(
     # A column is as wide as its longest line of text, so a narrow picture does not make titles
     # run into the next one; the panel and its colour bar keep the picture's width.
     column = max(out_w, int(np.ceil(longest)) + 4)
-    total_w = 4 * column + 3 * gap
+    total_w = (len(panels) + 1) * column + len(panels) * gap
     canvas = Image.new("RGB", (total_w, header + out_h), (255, 255, 255))
     draw = ImageDraw.Draw(canvas)
     grey = Image.fromarray(np.repeat(test_grey[:, :, None], 3, axis=2), "RGB")
@@ -222,6 +237,48 @@ def render_map(
         strip = np.repeat(strip[None, :, :], bar, axis=0)
         canvas.paste(Image.fromarray(strip, "RGB"), (left, header - bar - 2))
     return canvas
+
+
+def render_noise_map(
+    test_grey: np.ndarray, local: LocalNoise, factor: float | None, name: str = ""
+) -> Image.Image:
+    """The picture of the local noise map: `test_grey` and the noise level of every window.
+
+    The level is in one hue from 0 to its 98th percentile over the windows kept; a window marked
+    as scene detail is hatched, as it holds picture and not only noise; a window that could not be
+    read, and the part of the picture outside the windows, is plain grey. `factor` turns file
+    units into 8-bit levels, or is None when levels mean nothing.
+    """
+    height, width = test_grey.shape
+    shrink = min(1.0, MAX_PANEL_WIDTH / width)
+    out_h, out_w = max(round(height * shrink), 1), max(round(width * shrink), 1)
+    edges = (
+        np.clip(np.rint(local.rows * shrink), 0, out_h).astype(np.int64),
+        np.clip(np.rint(local.columns * shrink), 0, out_w).astype(np.int64),
+    )
+    level = factor is not None
+    scale = factor or 1.0
+    kept = local.sigma[local.kept]
+    floor = MIN_UNRELATED_LEVELS / scale if level else 1e-6
+    top, largest = _top(kept, floor)
+    unit = "levels" if level else "file units"
+    shown = [
+        (
+            f"noise level per window, {unit}",
+            f"0 to {_number(top, scale)} {unit}; hatched: scene detail, not noise",
+            f"{SCALE_PERCENTILE}th percentile of the windows kept; "
+            f"largest: {_number(largest, scale)}",
+            _panel(
+                (out_h, out_w),
+                edges,
+                _sequential(np.nan_to_num(local.sigma) / top),
+                local.marked,
+                ~local.read,
+            ),
+            lambda p: _sequential((p + 1) / 2),
+        )
+    ]
+    return _assemble(test_grey, shown, name, shrink, (out_h, out_w))
 
 
 def grey_picture(luma: np.ndarray, white: float, transfer: str) -> np.ndarray:
