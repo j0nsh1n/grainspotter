@@ -48,6 +48,15 @@ each of 601 values of v from 3 to 9, the pair part being at chance squared, abou
 left out. A grid of stored steps and a window's own sigma move the number as they move the
 page's, so the share multiplies the page's chance at the bar used.
 
+Where a stray cannot show. A stray pixel on its own side stands above the window's median m by
+at least h = max(k 0.9715 sigma, (t - m) + 3 sigma, 3 (s - m)): the page's test, the gap to the
+nearest neighbour t and the lean towards the second one s, which is v - s > 2 (s - m). Put the
+stray in place of the pixel and m is the fifth smallest of its eight neighbours on the bright
+side (the pixel is above all of them, so it is the top of the nine and the median is the fifth
+of the others) and the fourth on the dark side. Where h is over BLIND_AT sigma a stray of that
+many times the noise would be missed. The share of such (pixel, side) pairs is the blind share,
+and the check strays_would_show fails above BLIND_MAX.
+
 Which pixels are tested: those with a full 3 x 3 window of valid values. The first and last row
 and column have no such window and are not tested; a pixel with an invalid pixel (not a number,
 transparent) in its window is not tested either, as the invalid pixel's stored 0 is no value.
@@ -83,6 +92,10 @@ LEAN = 2.0
 # The share of the pixels that pass the page's test in honest noise that are isolated as well,
 # measured at k = 5 (the module text).
 ISOLATED_SHARE = 0.665
+# A stray of this many sigmas that would be missed marks a pixel and side as blind, and the check
+# strays_would_show fails when more than this share of them are.
+BLIND_AT = 10.0
+BLIND_MAX = 0.05
 # Pixels listed in the report, strongest first; the full count stands beside them.
 MAX_LISTED = 1000
 # The bell curve check looks at the share of pixels beyond this many residual spreads.
@@ -96,6 +109,11 @@ _CHUNK_ROWS = 256
 _NETWORK = (
     (1, 2), (4, 5), (7, 8), (0, 1), (3, 4), (6, 7), (1, 2), (4, 5), (7, 8), (0, 3),
     (5, 8), (4, 7), (3, 6), (1, 4), (2, 5), (4, 7), (4, 2), (6, 4), (4, 2),
+)  # fmt: skip
+# A sorting network of 19 steps for eight values (Knuth), used for the eight neighbours.
+_SORT8 = (
+    (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7), (0, 1), (2, 3),
+    (4, 5), (6, 7), (2, 4), (3, 5), (1, 4), (3, 6), (1, 2), (3, 4), (5, 6),
 )  # fmt: skip
 _NORMAL = NormalDist()
 # The eight neighbours as offsets into a 3 x 3 window.
@@ -120,6 +138,13 @@ STRAY_BLIND_SPOTS = (
     "a part keeps the bar of the whole picture, so a stray under about 4.9 times the picture's "
     "noise level is missed there",
     "the first and last row and column and the pixels beside an invalid pixel are not tested",
+    "in fine texture a stray pixel cannot be told from the scene: where it would have to stand "
+    f"more than {BLIND_AT:g} sigma above its window's median to pass the rule, a stray of that "
+    "many times the noise is missed, and a picture with none flagged there is not clear of "
+    "them; the share of such (pixel, side) pairs is in the details and the check "
+    f"strays_would_show fails above {BLIND_MAX:.0%}, which says where a stray cannot show and "
+    "not that there is one; the sigma is the tool's own, so a noise level read too high by "
+    "fine texture makes 10 sigma a stray of more than 10 times the real noise",
     "a picture on a coarse grid of stored steps has a residual on the same grid, and the chance "
     "number is the one for a smooth density",
     "the check strays_outnumber_other_marks compares counts only: a scene with corners, thin "
@@ -167,6 +192,52 @@ def residuals(luma: np.ndarray) -> np.ndarray:
         ]
         out[top:bottom] = part[1:-1, 1:-1] - _median_of_nine(planes)
     return out
+
+
+def _sorted_around(planes: list[np.ndarray]) -> list[np.ndarray]:
+    """Eight equal-shaped arrays put in order, element by element, the least first."""
+    p = list(planes)
+    for i, j in _SORT8:
+        low = np.minimum(p[i], p[j])
+        p[j] = np.maximum(p[i], p[j])
+        p[i] = low
+    return p
+
+
+def blind_sides(luma: np.ndarray, ok: np.ndarray, sigma: np.ndarray | float, k: float = K) -> int:
+    """How many (pixel, side) pairs among the pixels tested need a stray to stand more than
+    BLIND_AT sigma above the window's median, as the module text says.
+
+    `ok` marks the pixels with a full window of valid values (two rows and columns fewer than
+    `luma`, as `residuals` gives) and `sigma` the sigma at each (or one for all). On the bright
+    side the eight neighbours sorted up are n1 .. n8 and m = n5, s = n7, t = n8; on the dark side
+    m = n4, s = n2, t = n1, with the distances taken the other way.
+    """
+    height, width = luma.shape
+    if height < 3 or width < 3:
+        return 0
+    wide = np.broadcast_to(np.asarray(sigma, dtype=np.float64), (height - 2, width - 2))
+    page = k * RESIDUAL_SPREAD
+    total = 0
+    for top in range(0, height - 2, _CHUNK_ROWS):
+        bottom = min(top + _CHUNK_ROWS, height - 2)
+        part = luma[top : bottom + 2]
+        n = [
+            part[dy : dy + bottom - top, dx : dx + width - 2].astype(np.float64)
+            for dy, dx in _AROUND
+        ]
+        n = _sorted_around(n)
+        sig = wide[top:bottom]
+        valid = ok[top:bottom]
+        reach = BLIND_AT * sig
+        bright = np.maximum.reduce(
+            [page * sig, n[7] - n[4] + GAP * sig, (1 + LEAN) * (n[6] - n[4])]
+        )
+        dark = np.maximum.reduce([page * sig, n[3] - n[0] + GAP * sig, (1 + LEAN) * (n[3] - n[1])])
+        total += int(np.count_nonzero(valid & (bright > reach))) + int(
+            np.count_nonzero(valid & (dark > reach))
+        )
+    return total
 
 
 def chance_rate(k: float = K) -> float:
@@ -313,6 +384,7 @@ class StrayPixels:
     page_only: int = 0
     isolated: bool = True
     page_expected_at_bar: float = 0.0
+    blind: int | None = None
 
     @property
     def flagged(self) -> int:
@@ -335,6 +407,14 @@ class StrayPixels:
     def isolated_share(self) -> float:
         """The share of honest pixels past the page's test that the isolation test keeps."""
         return ISOLATED_SHARE if self.isolated else 1.0
+
+    @property
+    def blind_share(self) -> float | None:
+        """The share of (pixel, side) pairs where a stray of BLIND_AT sigma would be missed, or
+        None when it was not worked out (no isolation asked, or nothing tested)."""
+        if self.blind is None or self.tested == 0:
+            return None
+        return self.blind / (2 * self.tested)
 
     @property
     def page_flagged(self) -> int:
@@ -433,6 +513,7 @@ def find_strays(
         judged = judged_windows[iy[:, None], ix[None, :]] & ok
         bell_beyond = int(np.count_nonzero(judged & (np.abs(r) > edge[iy[:, None], ix[None, :]])))
 
+    blind = blind_sides(luma, ok, sigma, k) if isolate else None
     mark = np.zeros((height, width), dtype=bool)
     mark[ys + 1, xs + 1] = True
     neighbours = np.zeros((height, width), dtype=np.int64)
@@ -444,7 +525,7 @@ def find_strays(
     return StrayPixels(
         height, width, k, ys + 1, xs + 1, r[ys, xs], np.asarray(used, dtype=np.float64),
         tested, border, int(np.count_nonzero(near_invalid)), touching, floor, picture_sigma,
-        expected_at_bar, bell_tested, bell_beyond, page_only, isolate, page_expected,
+        expected_at_bar, bell_tested, bell_beyond, page_only, isolate, page_expected, blind,
     )  # fmt: skip
 
 
@@ -588,6 +669,12 @@ def _reading(
         "rule": rule,
         **(more or {}),
     }
+    if found.blind_share is not None:
+        details |= {
+            "blind_share_at_the_stray_height": found.blind_share,
+            "blind_stray_height_in_sigmas": BLIND_AT,
+            "blind_pixel_sides": found.blind,
+        }
     if found.isolated:
         details |= {
             "pixels_passing_only_the_page_test": found.page_only,
@@ -640,9 +727,10 @@ def stray_reading(found: StrayPixels, image: WorkingImage) -> Result:
     )
     if found.tested == 0:
         return result
-    return replace(
-        result, checks=(*result.checks, _bell_check(found, found.flagged / found.tested))
-    )
+    extra = [_bell_check(found, found.flagged / found.tested)]
+    if found.blind_share is not None:
+        extra.append(_blind_check(found))
+    return replace(result, checks=(*result.checks, *extra))
 
 
 ADDED_BLIND_SPOTS = (
@@ -759,6 +847,22 @@ def _bell_check(found: StrayPixels, stray_share: float) -> Check:
     )
 
 
+def _blind_check(found: StrayPixels) -> Check:
+    """Whether a stray pixel of BLIND_AT sigma would show: it fails when more than BLIND_MAX of
+    the (pixel, side) pairs need a stray to stand higher than that to be flagged."""
+    share = found.blind_share
+    assert share is not None
+    return Check(
+        "strays_would_show",
+        share <= BLIND_MAX,
+        f"a stray of {BLIND_AT:g} times the noise would be missed at {share:.2%} of the "
+        f"(pixel, side) pairs, where the pixel has to stand more than {BLIND_AT:g} sigma above "
+        f"its window's median (the pixel's own value out of it) to pass the rule; "
+        f"{BLIND_MAX:.0%} is allowed. It says where a stray cannot show, not that one is there",
+        share,
+    )
+
+
 def _listed(found: StrayPixels, factor: float | None, row0: int, column0: int) -> dict[str, Any]:
     """The strongest flagged pixels, `MAX_LISTED` at most, with the counts that go beside them.
 
@@ -805,6 +909,8 @@ def stray_block(found: StrayPixels, image: WorkingImage) -> dict[str, Any]:
     return {
         **_listed(found, _in_levels(image), 0, 0),
         "pixels_passing_only_the_page_test": found.page_only,
+        "blind_share_at_the_stray_height": found.blind_share,
+        "blind_stray_height_in_sigmas": BLIND_AT,
         "isolation": _RULE.format(k=found.k, spread=RESIDUAL_SPREAD),
         "note": "the picture is never changed; a stray pixel here is a pixel that does not fit "
         "among its neighbours and has no neighbour that agrees with it, which a star, a glint or "

@@ -1699,3 +1699,199 @@ def test_three_in_a_row_with_rising_values_are_a_chain_and_all_flagged():
     # is the 19's second neighbour and not its top.
     found = read_by_hand(hand(size=(7, 9), p33=5, p34=19, p35=20))
     assert spots(found) == {(3, 3), (3, 4), (3, 5)}
+
+
+# ---------- where a stray cannot show: the blind share and strays_would_show ----------
+
+
+def window_of(neighbours, value=None):
+    """A 3 x 3 picture with the eight `neighbours` round its middle pixel `value` (all left
+    in the order of np.nditer over the ring, which does not matter to the rule)."""
+    ring = list(neighbours)
+    pic = np.zeros((3, 3))
+    for (dy, dx), v in zip(stray_module._AROUND, ring, strict=True):
+        pic[dy, dx] = v
+    pic[1, 1] = 0.0 if value is None else value
+    return pic
+
+
+def blind_of(neighbours, sigma=1.0):
+    pic = window_of(neighbours)
+    return stray_module.blind_sides(pic, np.ones((1, 1), bool), sigma)
+
+
+@pytest.mark.parametrize(
+    "neighbours, sigma, blind_sides_expected",
+    [
+        # flat: h = max(4.8575, 0 + 3, 0) = 4.86 sigma on both sides, far under 10
+        ([0, 0, 0, 0, 0, 0, 0, 0], 1.0, 0),
+        # one neighbour 9 up: bright t - m + 3 = 12 > 10; dark side is flat, h = 4.86
+        ([0, 0, 0, 0, 0, 0, 0, 9], 1.0, 1),
+        # the same neighbour 7 up: t - m + 3 = 10, which is not over 10
+        ([0, 0, 0, 0, 0, 0, 0, 7], 1.0, 0),
+        ([0, 0, 0, 0, 0, 0, 0, 7.01], 1.0, 1),
+        # three neighbours 3.5 up: s = n7 = 3.5, m = n5 = 0, 3 (s - m) = 10.5 > 10 bright only
+        ([0, 0, 0, 0, 0, 3.5, 3.5, 3.5], 1.0, 1),
+        # a mirror of it on the dark side: m = n4 = 3.5, s = n2 = 0, 3 (m - s) = 10.5
+        ([0, 0, 0, 3.5, 3.5, 3.5, 3.5, 3.5], 1.0, 1),
+        # a ramp 1 .. 8: both sides need 6 sigma; blind when sigma is 0.5 (6 > 5), not at 1
+        ([1, 2, 3, 4, 5, 6, 7, 8], 1.0, 0),
+        ([1, 2, 3, 4, 5, 6, 7, 8], 0.5, 2),
+        # a ramp of step 1.5: both sides need max(4.5 + 3, 3 x 3) = 9 sigma, which is not blind;
+        # taking m one place off on either side would give 13.5
+        ([1.5, 3, 4.5, 6, 7.5, 9, 10.5, 12], 1.0, 0),
+        # the gap is 3 sigma, not 3: t - m = 14.01 at sigma 2 gives 14.01 + 6 = 20.01 > 20
+        ([0, 0, 0, 0, 0, 0, 0, 14.01], 2.0, 1),
+        ([0, 0, 0, 0, 0, 0, 0, 13.99], 2.0, 0),
+    ],
+)
+def test_a_stray_has_to_stand_h_above_the_median_and_h_over_10_sigma_is_blind(
+    neighbours, sigma, blind_sides_expected
+):
+    assert blind_of(neighbours, sigma) == blind_sides_expected
+
+
+@pytest.mark.parametrize(
+    "neighbours",
+    [
+        [0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 9],
+        [0, 0, 0, 0, 0, 3.5, 3.5, 3.5],
+        [1, 2, 3, 4, 5, 6, 7, 8],
+        [-4, -2, 0, 1, 2, 3, 5, 7],
+    ],
+)
+@pytest.mark.parametrize("side", [1.0, -1.0])
+def test_a_stray_just_over_m_plus_h_is_flagged_and_just_under_it_is_not(neighbours, side):
+    """h from the module text, worked out here by hand from the neighbours sorted on the side:
+    the pixel itself is on top, so m is the fifth smallest of the eight."""
+    sigma = 1.0
+    turned = sorted(side * v for v in neighbours)
+    m, s, t = turned[4], turned[6], turned[7]
+    h = max(5 * RESIDUAL_SPREAD * sigma, t - m + 3 * sigma, 3 * (s - m))
+    flagged = []
+    for value in (m + h + 0.02, m + h - 0.02):
+        pic = window_of(neighbours, value=side * value)
+        found = find_strays(pic, np.zeros((3, 3), bool), sigma, None, 1e-9, 1.0)
+        flagged.append(found.flagged)
+    assert flagged == [1, 0]
+
+
+def test_the_sorting_network_puts_eight_values_in_order():
+    rg = np.random.default_rng(3)
+    bits = np.array([[(n >> i) & 1 for i in range(8)] for n in range(256)], float)
+    for table in (bits, rg.standard_normal((500, 8))):
+        out = stray_module._sorted_around([table[:, i] for i in range(8)])
+        assert np.array_equal(np.stack(out, axis=1), np.sort(table, axis=1))
+
+
+def test_white_noise_has_a_blind_share_near_the_maths_and_passes_the_check():
+    # in pure noise a stray of 10 sigma is blind only where the neighbours spread over 7 sigma
+    # (t - m > 7 sigma) or lean (s - m > 3.33 sigma): of the order of 1e-5 of the pixels, a
+    # thousandth of the allowed 5%
+    rg = np.random.default_rng(7)
+    y = eight_bit(120 + 6 * rg.standard_normal((400, 500)))
+    _, found, result = analysed(y)
+    assert found.blind_share is not None and found.blind_share < 5e-4
+    assert check(result, "strays_would_show").passed
+    assert result.details["blind_share_at_the_stray_height"] == found.blind_share
+    assert result.details["blind_stray_height_in_sigmas"] == stray_module.BLIND_AT
+
+
+def text_like_marks(n, gap=18, seed=3):
+    """Rows of small random 7 x 5 marks, dark on a flat grey, as text or a code is."""
+    rg = np.random.default_rng(seed)
+    out = np.full((n, n), 120.0)
+    for top in range(20, n - 30, gap):
+        left = 20
+        while left < n - 30:
+            bits = rg.random((7, 5)) < 0.5
+            out[top : top + 7, left : left + 5] = np.where(bits, 40.0, 120.0)
+            left += int(rg.choice([6, 6, 6, 7, 12]))
+    return out
+
+
+@pytest.mark.parametrize("gap, least", [(12, 0.15), (18, 0.1), (30, 0.06)])
+def test_text_like_marks_blind_the_places_round_them_and_fail_the_check(gap, least):
+    # the sparser the rows, the smaller the share of the picture whose neighbours spread by 80
+    # levels over a noise of 1 to 2: 19%, 13% and 8% measured
+    noise = np.random.default_rng(1).standard_normal((320, 320))
+    _, found, result = analysed(eight_bit(text_like_marks(320, gap) + 2 * noise))
+    assert found.blind_share > least
+    failed = check(result, "strays_would_show")
+    assert not failed.passed and failed.value == found.blind_share
+    assert "5%" in failed.note and "10 times the noise" in failed.note
+
+
+@pytest.mark.parametrize("blind, passes", [(1000, True), (1001, False)])
+def test_the_check_allows_a_blind_share_of_5_percent_and_no_more(blind, passes):
+    # 102 x 102 picture: 100 x 100 pixels tested, 20000 (pixel, side) pairs, 5% is 1000
+    found = find_strays(np.zeros((102, 102)), np.zeros((102, 102), bool), 1.0, None, None, 1.0)
+    assert found.tested == 10000
+    found = replace(found, blind=blind)
+    assert found.blind_share == blind / 20000
+    assert stray_module._blind_check(found).passed == passes
+
+
+def test_a_pixel_that_is_not_tested_is_not_counted_blind():
+    pic = window_of([0, 0, 0, 0, 0, 0, 0, 9])
+    assert stray_module.blind_sides(pic, np.ones((1, 1), bool), 1.0) == 1
+    assert stray_module.blind_sides(pic, np.zeros((1, 1), bool), 1.0) == 0
+    dark = window_of([-9, 0, 0, 0, 0, 0, 0, 0])
+    assert stray_module.blind_sides(dark, np.ones((1, 1), bool), 1.0) == 1
+    assert stray_module.blind_sides(dark, np.zeros((1, 1), bool), 1.0) == 0
+
+
+def test_no_blind_share_without_isolation_and_none_in_the_difference_reading():
+    y = eight_bit(smooth_scene((60, 60)))
+    image = from_array(y, transfer="srgb")
+    off = find_strays(image.luma, image.invalid, 1.0, isolate=False)
+    assert off.blind is None and off.blind_share is None
+    added = stray_module.added_strays(
+        np.random.default_rng(1).standard_normal((60, 60)) * 0.01, np.ones((60, 60), bool)
+    )
+    assert "strays_would_show" not in [
+        c.name for c in stray_module.added_reading(added, (), None).checks
+    ]
+
+
+def test_the_blind_share_is_in_the_block_and_the_blind_spot_says_where_a_stray_cannot_show():
+    rg = np.random.default_rng(9)
+    y = eight_bit(120 + 6 * rg.standard_normal((200, 200)))
+    image, found, _ = analysed(y)
+    block = stray_block(found, image)
+    assert block["blind_share_at_the_stray_height"] == found.blind_share
+    assert block["blind_stray_height_in_sigmas"] == 10.0
+    spots = " ".join(STRAY_BLIND_SPOTS)
+    assert "strays_would_show" in spots and "fine texture" in spots
+    assert "where a stray cannot show" in spots
+
+
+def test_a_stray_planted_11_sigma_above_its_windows_median_is_found_where_the_blind_share_says():
+    # The scene has 50 level edges every 24 and 18 pixels and a wave on a noise of 2, so a few
+    # percent of the (pixel, side) pairs are blind at 10 sigma. A pixel set 11 sigma above the
+    # fifth smallest of its eight neighbours (what its window's median is with it on top) is
+    # found unless h is over 11 sigma, which is a little fewer than over 10: the share found is
+    # 1 - blind within the share of pairs between the two heights.
+    rg = np.random.default_rng(11)
+    n = 360
+    yy, xx = np.mgrid[:n, :n]
+    scene = 100 + 50 * ((xx // 24 + yy // 18) % 2) + 20 * np.sin(xx / 5.0) * np.cos(yy / 7.0)
+    y = eight_bit(scene + 2 * rg.standard_normal(scene.shape))
+    _, found, _ = analysed(y)
+    sigma = found.picture_sigma
+    # one place in every 12 x 12 cell, at random in the cell, so no lattice meets the scene's own
+    places_ = [
+        (r + int(rg.integers(0, 10)), c + int(rg.integers(0, 10)))
+        for r in range(20, n - 32, 12)
+        for c in range(20, n - 32, 12)
+    ]
+    z = y.astype(float)
+    for r, c in places_:
+        ring = np.sort([y[r + dy - 1, c + dx - 1] for dy, dx in stray_module._AROUND])
+        z[r, c] = ring[4] + 11 * sigma
+    _, after, _ = analysed(np.clip(np.rint(z), 0, 255).astype(np.uint8))
+    seen = set(zip(after.ys.tolist(), after.xs.tolist(), strict=True))
+    share_found = sum(p in seen for p in places_) / len(places_)
+    assert found.blind_share > 0.02
+    assert share_found == pytest.approx(1 - found.blind_share, abs=0.04)
