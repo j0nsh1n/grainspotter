@@ -142,14 +142,18 @@ def test_16bit_png_is_not_rescaled(tmp_path):
     assert bool(image.at_high[1, 1]) and bool(image.at_low[0, 0])
 
 
-def test_16bit_colour_png_is_refused_rather_than_read_as_8bit(tmp_path):
-    path = tmp_path / "deep.png"
+def test_16bit_colour_png_is_read_with_every_bit(tmp_path):
     row = b"\x00" + struct.pack(">6H", 40000, 20000, 10000, 300, 200, 100)
-    write_png(path, 2, 2, 16, 2, row * 2)
-    with Image.open(path) as im:
+    write_png(tmp_path / "deep.png", 2, 2, 16, 2, row * 2)
+    with Image.open(tmp_path / "deep.png") as im:
         assert im.size == (2, 2)  # a real PNG, which Pillow would hand back as 8-bit
-    with pytest.raises(ValueError, match="cut to 8 bits"):
-        load_image(path)
+    image = load_image(tmp_path / "deep.png")
+    first, second = (
+        np.array(v) @ np.array([0.2126, 0.7152, 0.0722])
+        for v in ((40000, 20000, 10000), (300, 200, 100))
+    )
+    assert np.allclose(image.luma, [[first, second]] * 2, rtol=1e-6)
+    assert (image.white, image.bit_depth) == (65535.0, 16)
 
 
 def test_other_16bit_colour_files_are_refused_too(tmp_path):

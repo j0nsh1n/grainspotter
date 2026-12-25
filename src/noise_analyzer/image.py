@@ -1,12 +1,16 @@
 """Turns a file or an array into the working image every measurement reads."""
 
 import math
+import struct
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
 from PIL import Image
+
+from noise_analyzer.png16 import is_colour_16, read_png16
 
 Transfer = Literal["linear", "srgb"]
 
@@ -284,6 +288,38 @@ def _file_bits(im: Image.Image, path: Path) -> int:
     return 8
 
 
+def _exif_orientation(block: bytes | None) -> int | None:
+    """The orientation tag in an EXIF block, or None when there is none or it cannot be read."""
+    if block is None:
+        return None
+    exif = Image.Exif()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            exif.load(block)
+        value = exif.get(_EXIF_ORIENTATION)
+    except (SyntaxError, ValueError, OSError, KeyError, struct.error):
+        return None
+    return value if isinstance(value, int) else None
+
+
+def _load_png16(p: Path, transfer: Transfer | None, white: float | None) -> WorkingImage:
+    """A 16-bit colour PNG, which Pillow would hand back cut to 8 bits."""
+    png = read_png16(p)
+    notes: list[str] = []
+    if png.frames > 1:
+        notes.append(f"file has {png.frames} frames; only the first was read")
+    orientation = _exif_orientation(png.exif)
+    if orientation not in (None, 1):
+        notes.append(f"EXIF orientation {orientation} was not applied")
+    data = png.pixels
+    if png.key is not None:
+        # A transparent colour becomes an alpha channel, as it does for 8-bit files.
+        clear = np.all(data == np.array(png.key, dtype=np.uint16), axis=2)
+        data = np.dstack([data, np.where(clear, 0, 65535).astype(np.uint16)])
+    return from_array(data, transfer=transfer, white=white, source=str(p), notes=tuple(notes))
+
+
 def load_image(
     path: str | Path, *, transfer: Transfer | None = None, white: float | None = None
 ) -> WorkingImage:
@@ -298,6 +334,10 @@ def load_image(
     if p.suffix.lower() == ".npy":
         data = np.load(p, allow_pickle=False)
         return from_array(data, transfer=transfer, white=white, source=str(p))
+    with p.open("rb") as f:
+        head = f.read(26)
+    if is_colour_16(head):
+        return _load_png16(p, transfer, white)
     notes: list[str] = []
     with Image.open(p) as im:
         bits = _file_bits(im, p)
