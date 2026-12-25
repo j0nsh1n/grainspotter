@@ -443,12 +443,20 @@ BREAKS = [
     ('map picture tiles not scaled with the picture', [(MI, 'np.rint((found.column0 + s.columns) * shrink)', 'np.rint((found.column0 + s.columns))')]),
     ('map picture third panel not called fine detail', [(MI, '"fine detail kept, slope over gain t1 / g",', '"detail kept, slope over gain t1 / g",')]),
     ("readings: version left out of the report", [(RS, '            "version": self.version,\n', "")]),
-    ("readings: version looked up under another name", [(RS, "entry = READINGS.get(self.name)", 'entry = READINGS.get("gain")')]),
-    ("readings: a version raised without new pins", [(RD, '"noise_level": Reading(1),', '"noise_level": Reading(2),')]),
+    ("readings: version looked up under another name", [(RS, 'not in it)."""\n        entry = READINGS.get(self.name)', 'not in it)."""\n        entry = READINGS.get("gain")')]),
+    ("readings: a version raised without new pins", [(RD, '    "clipped_fraction": Reading(1, "judge"', '    "clipped_fraction": Reading(2, "judge"')]),
     ("readings: difference_rms moves by 1e-4 of its size", [(CMP, "    rms = math.sqrt(float(np.mean(d * d)))\n", "    rms = math.sqrt(float(np.mean(d * d))) * 1.0001\n")]),
     ("readings: noise_level moves by 1e-4 of its size", [(M, '"noise_level", sigma, "file units"', '"noise_level", sigma * 1.0001, "file units"')]),
     ("readings: gain moves by 1e-4 of its size", [(CMP, 'Result("gain", gain, gain_unit,', 'Result("gain", gain * 1.0001, gain_unit,')]),
     ("readings: difference_unrelated moves by 1e-4 of its size", [(CMP, "        value = math.sqrt(split.mean_square(part))\n", "        value = math.sqrt(split.mean_square(part)) * (1.0001 if part == 'unrelated' else 1)\n")]),
+    ("readings: noise_level may steer", [(RD, '        1, "judge", f"a median of block values', '        1, "steer", f"a median of block values')]),
+    ("readings: difference_mean may steer", [(RD, '        1, "judge", "it is smooth, but a wrong picture', '        1, "steer", "it is smooth, but a wrong picture')]),
+    ("readings: difference_rms only judges", [(RD, '        1,\n        "steer",\n        "a smooth sum of squares of the pixel differences', '        1,\n        "judge",\n        "a smooth sum of squares of the pixel differences')]),
+    ("readings: difference_unrelated only judges", [(RD, '"difference_unrelated": Reading(1, "steer", _PART)', '"difference_unrelated": Reading(1, "judge", _PART)')]),
+    ("readings: use left out of the report", [(RS, '            "use": self.use,\n', "")]),
+    ("readings: reason left out of the report", [(RS, '            "use_reason": self.use_reason,\n', "")]),
+    ("readings: use taken from the reason", [(RS, "        return None if entry is None else entry.use\n", "        return None if entry is None else entry.reason\n")]),
+    ("readings: the module text loses the training sentence", [(RD, "can no longer judge", "can still judge")]),
 ]  # fmt: skip
 
 

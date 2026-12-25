@@ -132,6 +132,8 @@ that turns the test red, and a picture.
 | 6 | Fourier peaks with a floor that follows direction; grid search over period and offset | A stripe at one tenth of sigma found in a megapixel image; no peaks on straight-edged scenes |
 | 7 | Patch eigenvalues as a second opinion | Within 6% on a regular texture where the median rule reads double |
 
+Every reading has a version (a whole number that goes up when the same picture could give another value) and a use, "steer" or "judge", with one sentence of reason, in one table in `src/noise_analyzer/readings.py`; all three are in the JSON, none on the printed lines. `tests/test_pins.py` stores every reading's value on three fixed pairs and fails when one moves while its version stayed. Only the four sums of squares (`difference_rms` and the three parts of the difference map) can steer a model, and the three parts only together; the rest are medians, counts, searches or crossing points. A score used to train a model can no longer judge that model fairly: keep other pictures, and other readings, apart for judging. The package has no training code.
+
 Step 1 also has a deliberate-break runner, `tools/break_checks.py`; step 2a added its own breaks to it. Step 1's
 miss rate on pictures with known truth is still to be measured (decision 5).
 

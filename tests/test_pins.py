@@ -162,7 +162,7 @@ def test_a_reading_carries_the_version_of_its_own_name_in_the_table(monkeypatch)
     from noise_analyzer import Result
     from noise_analyzer.readings import Reading
 
-    monkeypatch.setitem(READINGS, "gain", Reading(7))
+    monkeypatch.setitem(READINGS, "gain", Reading(7, "judge", "a test entry only"))
     assert Result("gain", 1.0, "ratio").version == 7
     assert Result("gain", 1.0, "ratio").to_dict()["version"] == 7
     assert Result("offset", 0.0, "levels").version == 1

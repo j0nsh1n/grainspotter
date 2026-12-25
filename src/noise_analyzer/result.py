@@ -46,6 +46,18 @@ class Result:
         return None if entry is None else entry.version
 
     @property
+    def use(self) -> str | None:
+        """ "steer" when a model can be trained on the reading, "judge" when it only scores."""
+        entry = READINGS.get(self.name)
+        return None if entry is None else entry.use
+
+    @property
+    def use_reason(self) -> str | None:
+        """One sentence on why the reading can steer or only judge."""
+        entry = READINGS.get(self.name)
+        return None if entry is None else entry.reason
+
+    @property
     def checks_passed(self) -> bool:
         """True when there is a reading and no check failed."""
         return self.value is not None and all(c.passed for c in self.checks)
@@ -54,6 +66,8 @@ class Result:
         return {
             "name": self.name,
             "version": self.version,
+            "use": self.use,
+            "use_reason": self.use_reason,
             "value": self.value,
             "unit": self.unit,
             "spread": self.spread,

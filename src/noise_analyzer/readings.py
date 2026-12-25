@@ -8,30 +8,66 @@ number is in the report beside each reading and on `Result.version`, so a stored
 told from one that a later release would compute differently. tests/test_pins.py stores the
 values of every reading on a few fixed pictures and fails when one moves while its version here
 stayed.
+
+`use` says what a reading is good for. "steer" readings are smooth in the pixels of the test
+picture, so a model can be trained to lower them; "judge" readings can only tell how a finished
+picture scores, because a median, a count, a search or a crossing point has no usable slope, or
+because a wrong picture can still score well. `reason` says why in one sentence. A score used to
+train a model can no longer judge that model fairly: keep other pictures, and other readings,
+apart for judging. This package has no training code.
 """
 
 from dataclasses import dataclass
+from typing import Literal
 
 
 @dataclass(frozen=True)
 class Reading:
     version: int
+    use: Literal["steer", "judge"]
+    reason: str
 
+
+_SEARCHED = "it is found by a search for the best step, so it changes in jumps"
+_FITTED = "it is found by a fit that follows the shift search, so it changes in jumps"
+_MEDIAN = "only the middle blocks feel a change"
+_PART = (
+    "a smooth sum of squares of the pixels once shift, gain and offset are held fixed, but "
+    "it is one of three parts that change in jumps where a tile stops being read, so steer "
+    "with the three together"
+)
 
 READINGS: dict[str, Reading] = {
-    "noise_level": Reading(1),
-    "clipped_fraction": Reading(1),
-    "whiteness_ratio": Reading(1),
-    "difference_mean": Reading(1),
-    "difference_rms": Reading(1),
-    "shift_x": Reading(1),
-    "shift_y": Reading(1),
-    "gain": Reading(1),
-    "offset": Reading(1),
-    "added_noise": Reading(1),
-    "detail_kept_half": Reading(1),
-    "unrelated_noise": Reading(1),
-    "difference_brightness": Reading(1),
-    "difference_detail": Reading(1),
-    "difference_unrelated": Reading(1),
+    "noise_level": Reading(
+        1, "judge", f"a median of block values, so {_MEDIAN}, and a blank picture scores best"
+    ),
+    "clipped_fraction": Reading(1, "judge", "a count of pixels at a limit has no slope"),
+    "whiteness_ratio": Reading(
+        1, "judge", "a ratio of two medians, which only the middle blocks feel"
+    ),
+    "difference_mean": Reading(
+        1, "judge", "it is smooth, but a wrong picture can have a mean difference of 0"
+    ),
+    "difference_rms": Reading(
+        1,
+        "steer",
+        "a smooth sum of squares of the pixel differences, so its slope exists wherever "
+        "the pictures differ",
+    ),
+    "shift_x": Reading(1, "judge", _SEARCHED),
+    "shift_y": Reading(1, "judge", _SEARCHED),
+    "gain": Reading(1, "judge", _FITTED),
+    "offset": Reading(1, "judge", _FITTED),
+    "added_noise": Reading(
+        1, "judge", f"a median of what is left after the reference is taken out, so {_MEDIAN}"
+    ),
+    "detail_kept_half": Reading(
+        1, "judge", "the point where a curve crosses one half, which changes in jumps"
+    ),
+    "unrelated_noise": Reading(
+        1, "judge", "which rings count switches, and smoothing everything lowers it"
+    ),
+    "difference_brightness": Reading(1, "steer", _PART),
+    "difference_detail": Reading(1, "steer", _PART),
+    "difference_unrelated": Reading(1, "steer", _PART),
 }
