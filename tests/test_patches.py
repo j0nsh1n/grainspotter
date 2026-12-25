@@ -402,13 +402,26 @@ def test_a_small_picture_gives_a_value_with_a_failed_check_for_too_few_patches(s
     assert second.spread is not None and second.spread > 0.015 * second.value
 
 
-def test_a_picture_too_small_for_two_patches_has_no_value_and_noise_level_has_no_check():
-    for shape in ((4, 40), (5, 5), (30, 4)):
+def test_a_picture_with_under_100_patches_has_no_value_and_noise_level_has_no_check():
+    # 25 patches or fewer have a covariance of rank 24 at most and read 0 +- 0; no value under 100
+    for shape in ((4, 40), (5, 5), (30, 4), (9, 9), (13, 13), (5, 103), (6, 52)):
         level, second, found = both(np.random.default_rng(1).random(shape) * 100)
         assert second.value is None and second.spread is None
         assert not any(c.name == "agrees_with_second_opinion" for c in level.checks)
         assert "not checked" in str(level.details["agrees_with_second_opinion"])
-        assert found.patches_valid < 2
+        assert found.patches_valid < patches_module.MIN_VALUE_PATCHES == 100
+        assert "usable patches; under 100" in str(second.details["reason"])
+        assert failed(second)[:1] == ["enough_patches"]
+        assert "patches give no reading, " + str(second.details["reason"]) in second_opinion_line(
+            found, level, second
+        )
+
+
+def test_a_picture_with_exactly_100_patches_has_a_value_and_a_failed_enough_patches_check():
+    level, second, found = both(np.random.default_rng(1).random((14, 14)) * 100)
+    assert found.patches_valid == 100 and second.value is not None and second.value > 0
+    assert failed(second)[:1] == ["enough_patches"]
+    assert any(c.name == "agrees_with_second_opinion" for c in level.checks)
 
 
 def test_a_constant_picture_reads_zero_by_both_and_they_agree():
@@ -465,21 +478,85 @@ def test_the_agreement_check_allows_3_combined_scatters_and_a_tenth_of_the_large
     assert agrees(with_second_opinion(level(10.0, 0.0), second(9.01, 0.0)))
 
 
-def test_the_check_names_the_reasons_a_user_can_act_on():
-    note = next(
-        c.note
-        for c in with_second_opinion(
-            Result("noise_level", 9.0, "u", 0.1),
-            Result("noise_level_second_opinion", 5.0, "u", 0.1),
-        ).checks
-    )
-    for words in (
-        "fine texture lifts the median rule",
-        "uneven noise or a few wild pixels",
-        "lift the patches",
-        "smoothed noise lowers both, by different amounts",
-    ):
-        assert words in note
+def second_with(*failed_names):
+    checks = tuple(Check(name, False, "") for name in failed_names)
+    return Result("noise_level_second_opinion", 5.0, "u", 0.1, checks)
+
+
+@pytest.mark.parametrize(
+    "median, patches, failed_names, larger, reason",
+    [
+        # the patches are larger: texture fills the directions, smoothing, or neither
+        (5.0, 9.0, ("flat_tail_long_enough",), "patches", "WHY_TEXTURE"),
+        (5.0, 9.0, ("flat_tail_long_enough", "tail_is_white"), "patches", "WHY_TEXTURE"),
+        (5.0, 9.0, ("tail_is_white",), "patches", "WHY_SMOOTHED"),
+        (5.0, 9.0, (), "patches", "WHY_UNEVEN"),
+        (5.0, 9.0, ("enough_patches",), "patches", "WHY_UNEVEN"),
+        # the median rule is the larger
+        (9.0, 5.0, (), "median rule", "WHY_MEDIAN_HIGH"),
+        (9.0, 5.0, ("tail_is_white",), "median rule", "WHY_SMOOTHED"),
+        (9.0, 5.0, ("flat_tail_long_enough",), "median rule", "WHY_MEDIAN_HIGH"),
+    ],
+)
+def test_the_reason_given_for_the_larger_reading_follows_the_failed_check_of_the_second(
+    median, patches, failed_names, larger, reason
+):
+    second = second_with(*failed_names)
+    second = replace(second, value=patches)
+    out = with_second_opinion(Result("noise_level", median, "u", 0.1), second)
+    words = getattr(patches_module, reason)
+    assert out.details["larger_of_median_and_patches"] == larger
+    assert out.details["likely_reason_they_differ"] == words
+    note = next(c.note for c in out.checks if c.name == "agrees_with_second_opinion")
+    assert f"the {larger} reading is the larger" in note and words in note
+    assert patches_module.why_they_differ(larger, list(failed_names)) == words
+
+
+def test_hard_edges_at_noise_1_are_called_texture_in_the_note_the_line_and_the_blind_spots():
+    level, second, _ = both(noisy(shapes(256), 1, 0))
+    truth = math.sqrt(1 + 1 / 12)
+    assert level.value == pytest.approx(truth, rel=0.06) and second.value > 2 * truth
+    assert "flat_tail_long_enough" in failed(second)
+    words = patches_module.WHY_TEXTURE
+    assert level.details["likely_reason_they_differ"] == words
+    note = next(c.note for c in level.checks if c.name == "agrees_with_second_opinion")
+    assert words in note and "uneven noise" not in note
+    line = second_opinion_line(analyze_patches(working(noisy(shapes(256), 1, 0))), level, second)
+    assert words in line and "the patches reading is larger" in line
+    assert words in " ".join(patches_module.PATCHES_BLIND_SPOTS)
+
+
+def gaussian_smoothed(sigma_px, seed=1, n=256):
+    kernel = np.exp(-0.5 * (np.arange(-4, 5) / sigma_px) ** 2)
+    kernel /= kernel.sum()
+    padded = np.pad(np.random.default_rng(seed).standard_normal((n, n)), 4, mode="wrap")
+    rows = sum(kernel[i] * padded[i : i + n, :] for i in range(9))
+    out = sum(kernel[i] * rows[:, i : i + n] for i in range(9))
+    return 128 + 6 * out / out.std()
+
+
+def test_lightly_smoothed_noise_is_called_smoothing_when_the_patches_read_higher():
+    level, second, _ = both(np.clip(np.rint(gaussian_smoothed(0.5)), 0, 255))
+    assert second.value > level.value and not agrees(level)
+    assert failed(second) == ["tail_is_white"]
+    assert level.details["likely_reason_they_differ"] == patches_module.WHY_SMOOTHED
+    assert "smoothed" in " ".join(patches_module.PATCHES_BLIND_SPOTS)
+    # 0.4 pixel already fails the tail check although the two still agree
+    _, second, _ = both(np.clip(np.rint(gaussian_smoothed(0.4)), 0, 255))
+    assert failed(second) == ["tail_is_white"]
+
+
+def test_stray_pixels_are_called_uneven_or_wild_and_a_weave_is_called_texture_of_the_median():
+    n = 256
+    rg = np.random.default_rng(16)
+    y = ramp(n) + 5 * rg.standard_normal((n, n))
+    hit = rg.random((n, n)) < 0.01
+    y = np.where(hit, np.where(rg.random((n, n)) < 0.5, 10, 245), y)
+    level, second, _ = both(np.clip(np.rint(y), 1, 254))
+    assert not failed(second)
+    assert level.details["likely_reason_they_differ"] == patches_module.WHY_UNEVEN
+    level, second, _ = both(noisy(weave(256), 5, 1))
+    assert level.details["likely_reason_they_differ"] == patches_module.WHY_MEDIAN_HIGH
 
 
 def test_no_value_from_the_second_reading_means_no_check_and_a_detail_that_says_so():
@@ -642,3 +719,37 @@ def test_white_noise_stays_inside_the_range_the_tail_check_allows_with_room_to_s
         f = analyze_patches(working(128 + 5 * rg.standard_normal((64, 64))))
         ratio.append(f.low_deviation / f.allowed)
     assert 0.35 < max(ratio) < 0.9
+
+
+def test_noise_under_half_a_step_is_not_read_with_its_rounding_alike_and_the_blind_spot_says_so():
+    spot = patches_module.ROUNDING_BLIND_SPOT
+    assert "0.310 by the patches and 0.246 by the median rule" in spot and "0.416" in spot
+    rg = np.random.default_rng(40)
+    patches, median = [], []
+    for _ in range(10):
+        level, second, _ = both(np.rint(128 + 0.3 * rg.standard_normal((300, 300))))
+        patches.append(second.value)
+        median.append(level.value)
+    assert np.mean(patches) == pytest.approx(0.310, abs=0.02)
+    assert np.mean(median) == pytest.approx(0.246, abs=0.02)
+    assert abs(np.mean(patches) - math.sqrt(0.09 + 1 / 12)) > 0.08  # both leave rounding out
+    # at half a step and over they agree with the rounding in: within 3%
+    for sigma in (0.5, 1.0):
+        level, second, _ = both(np.rint(128 + sigma * rg.standard_normal((300, 300))))
+        assert second.value == pytest.approx(math.sqrt(sigma**2 + 1 / 12), rel=0.03)
+    assert spot in patches_module.PATCHES_BLIND_SPOTS
+    assert "at least about half a stored step" in patches_module.__doc__.replace("\n", " ")
+
+
+def test_on_a_strip_5_rows_high_the_stated_scatter_is_wider_than_the_measured_one():
+    rg = np.random.default_rng(41)
+    ratio, printed = [], []
+    for _ in range(300):
+        found = analyze_patches(working(128 + 5 * rg.standard_normal((5, 4000))))
+        ratio.append(found.sigma / 5)
+        printed.append(found.spread / 5)
+    wide = np.mean(printed) / np.std(ratio)
+    assert 1.3 < wide < 2.3  # measured 1.6 to 1.9 over draws; the blind spot says up to twice
+    assert "narrow strips (5 to 7 rows high) the stated scatter is up to twice too wide" in (
+        " ".join(patches_module.PATCHES_BLIND_SPOTS)
+    )

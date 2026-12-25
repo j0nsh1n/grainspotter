@@ -50,7 +50,7 @@ def second_opinion_line(found: Patches, level: Result, second: Result) -> str:
         return "noise two ways: no median reading, so nothing to compare"
     if second.value is None:
         failed = [c.name for c in second.checks if not c.passed]
-        why = f"a check failed ({', '.join(failed)})" if failed else "no usable patches"
+        why = str(second.details.get("reason") or f"a check failed ({', '.join(failed)})")
         return f"noise two ways: median rule {level.value:.4g}; patches give no reading, {why}"
     head = (
         f"noise two ways: median rule {level.value:.4g} (scatter {level.spread or 0.0:.2g}), "
@@ -65,10 +65,7 @@ def second_opinion_line(found: Patches, level: Result, second: Result) -> str:
     if agrees.passed:
         return f"{head}, they agree{weak}"
     larger = level.details.get("larger_of_median_and_patches")
-    cause = {
-        "median rule": "fine texture lifts the median rule, smoothed noise lowers the patches more",
-        "patches": "uneven noise or a few wild pixels lift the patches, which take a mean",
-    }.get(str(larger), "")
+    cause = level.details.get("likely_reason_they_differ", "")
     return (
         f"{head}, they disagree: the {larger} reading is larger ({cause}); the median rule stays "
         f"the main number and noise_level carries a failed check{weak}"

@@ -11,7 +11,11 @@ section 3, has the steps.
 
 The reading means what `noise_level` means. Both measure the standard deviation of the stored
 brightness about the scene, so both include the rounding of whole-step data (a variance of
-step^2 / 12 that is white): 8-bit noise of 1 level reads sqrt(1 + 1 / 12) = 1.041 by both.
+step^2 / 12 that is white): 8-bit noise of 1 level reads sqrt(1 + 1 / 12) = 1.041 by both. That
+holds while the noise is at least about half a stored step. Under that the rounding is no longer
+white noise added to the picture, since a value moves to another level only now and then, and
+the two readings leave it out in different amounts (flat grey with noise 0.3 reads 0.310 by the
+patches and 0.246 by the median rule, against 0.416 with the rounding): see ROUNDING_BLIND_SPOT.
 
 Which patches. Every patch is used, up to MAX_PATCHES. Beyond that, MAX_PATCHES of them are
 taken by a fixed rule with no seed: the points of a low-discrepancy sequence (the plastic number
@@ -49,6 +53,10 @@ MAX_PATCHES = 100_000
 # Below a few thousand patches the eigenvalues scatter widely (section 3 of the page): 3000 give
 # a reading good to under 1%.
 MIN_PATCHES = 3000
+# With n patches the covariance has rank n - 1 at most: 24 of the 25 eigenvalues of 25 patches are
+# 0, and the tail then reads 0 +- 0. A few more than 25 are no better; under this many there is
+# no value, and above it the check enough_patches asks for MIN_PATCHES.
+MIN_VALUE_PATCHES = 100
 # The flat tail is the set of eigenvalues no higher than the white-noise range above the tail
 # mean (see WHITE_RANGES); it must hold at least this many of the 25. White noise leaves 20 to
 # 25 of them (measured), a regular weave 19, and a picture whose fine content fills the
@@ -76,6 +84,28 @@ AGREEMENT_SCATTERS = 3.0
 AGREEMENT_SHARE = 0.10
 _PLASTIC = 1.32471795724474602596
 
+# What a user can do about two readings that disagree, chosen by the failed check of the second
+# reading, in the same words in the printed line, the note of the check and the blind spots.
+WHY_TEXTURE = (
+    "edges or texture fill the patch directions, so the patches read the scene as well as the "
+    "noise, and the median rule is the better reading"
+)
+WHY_SMOOTHED = "smoothed noise lowers both readings, by different amounts"
+WHY_UNEVEN = (
+    "uneven noise or a few wild pixels lift the patches, which take a mean of squares where the "
+    "median rule ignores them"
+)
+WHY_MEDIAN_HIGH = (
+    "fine texture lifts the median rule (a regular texture such as a weave doubles it) while the "
+    "patches read it"
+)
+ROUNDING_BLIND_SPOT = (
+    "noise under about half a stored step (0.5 level of 8 bits) is not read with its rounding "
+    "alike by the two: flat grey with noise 0.3 reads 0.310 by the patches and 0.246 by the "
+    "median rule, where both would read 0.416 with rounding as white noise; at 0.5 both are "
+    "within 3%"
+)
+NARROW_BLIND_SPOT = "on narrow strips (5 to 7 rows high) the stated scatter is up to twice too wide"
 PATCHES_BLIND_SPOTS = (
     "random fine texture (sand, foliage at a distance, film grain kept on purpose) fills the "
     "directions the noise is read in and lifts the reading, as the page says: the page's grain "
@@ -86,13 +116,34 @@ PATCHES_BLIND_SPOTS = (
     "a regular texture is read to within 6% (the page's weave, noise 1 to 25 on 8-bit data), "
     "which the median rule reads up to 16 times too high, but only while 10 or more of the 25 "
     "eigenvalues stay in the flat tail",
+    "hard edges fill the patch directions as texture does (noise 1 on shapes with edges: the "
+    "median rule read 1.04 and the patches 2.29): when the patches read higher and the flat tail "
+    f"check failed, {WHY_TEXTURE}",
     "noise that is not white (smoothed, resized, demosaiced) has unequal eigenvalues and the "
-    "rule averages their weak tail, so the reading is low",
+    "rule averages their weak tail, so the reading is low; when the tail check failed, "
+    f"{WHY_SMOOTHED} (Gaussian smoothing of 0.3 to 0.5 pixel already does it)",
     "noise that is uneven over the picture, or a few wild pixels (1% of the pixels at the "
     "ends of the range tripled the reading), is blended in as a mean of squares and lifts the "
-    "reading, where the median rule ignores them",
-    "pictures with fewer than a few thousand patches are unstable",
+    "reading, where the median rule ignores them; when the patches read higher and neither "
+    f"check of theirs failed, {WHY_UNEVEN}",
+    ROUNDING_BLIND_SPOT,
+    f"a picture of fewer than {MIN_VALUE_PATCHES} usable patches gives no value, and one of "
+    f"fewer than {MIN_PATCHES} a value with a failed check: the eigenvalues scatter widely",
+    NARROW_BLIND_SPOT,
 )
+
+
+def why_they_differ(larger: str, failed: tuple[str, ...] | list[str]) -> str:
+    """The reason to give for the larger reading, from the checks of the second reading that
+    failed. When the patches are the larger: texture when the flat tail was too short, smoothed
+    noise when only its tail is not white (both read low), uneven noise or wild pixels when
+    neither check failed. When the median rule is the larger: smoothed noise when the tail is
+    not white, else fine texture lifts it."""
+    if larger == "patches":
+        if "flat_tail_long_enough" in failed:
+            return WHY_TEXTURE
+        return WHY_SMOOTHED if "tail_is_white" in failed else WHY_UNEVEN
+    return WHY_SMOOTHED if "tail_is_white" in failed else WHY_MEDIAN_HIGH
 
 
 @dataclass(frozen=True)
@@ -175,7 +226,7 @@ def analyze_patches(image: WorkingImage) -> Patches:
     blocked = _blocked(bad) if bool(bad.any()) else None
     valid = None if blocked is None else (~blocked).ravel()
     n_valid = total if valid is None else int(np.count_nonzero(valid))
-    if n_valid < 2:
+    if n_valid < MIN_VALUE_PATCHES:
         return Patches(None, None, (), 0, 0, n_valid, total, None, 0, None, None)
     if n_valid <= MAX_PATCHES:
         lin = np.arange(total, dtype=np.int64) if valid is None else np.flatnonzero(valid)
@@ -234,8 +285,14 @@ def patches_reading(found: Patches, image: WorkingImage) -> Result:
         else ("a fixed spread over the picture, no seed"),
     }
     if found.sigma is None:
-        return Result("noise_level_second_opinion", None, "file units", None, checks, details,
-                      PATCHES_BLIND_SPOTS)  # fmt: skip
+        details["reason"] = (
+            f"{found.patches_valid} usable patches; under {MIN_VALUE_PATCHES} the covariance of "
+            "25 values has too little rank to read a noise level from"
+        )
+        return Result(
+            "noise_level_second_opinion", None, "file units", None, checks, details,
+            PATCHES_BLIND_SPOTS,
+        )  # fmt: skip
     assert found.low_deviation is not None and found.allowed is not None
     details["eigenvalues_kept"] = found.kept
     details["eigenvalues_dropped"] = DIM - found.kept
@@ -291,15 +348,14 @@ def with_second_opinion(level: Result, second: Result) -> Result:
         larger = "equal"
     else:
         larger = "median rule" if level.value > second.value else "patches"
+    failed = [c.name for c in second.checks if not c.passed]
+    reason = why_they_differ(larger, failed)
     note = (
         "the median rule (noise_level) and the eigenvalues of 5 x 5 patches "
         "(noise_level_second_opinion) should agree within "
         f"{AGREEMENT_SCATTERS:g} combined scatters and {AGREEMENT_SHARE:.0%} of the larger; "
-        f"the {larger} reading is the larger. Reasons a user can act on: fine texture lifts the "
-        "median rule (regular texture such as a weave doubles it; the patches read it); uneven "
-        "noise or a few wild pixels lift the patches, which take a mean of squares and the "
-        "median ignores; smoothed noise lowers both, by different amounts. The value is the "
-        "difference in units of what is allowed"
+        f"the {larger} reading is the larger, and the likely reason, from the checks of the "
+        f"patches, is that {reason}. The value is the difference in units of what is allowed"
     )
     check = Check(
         "agrees_with_second_opinion", abs(difference) <= allowed, note, difference / allowed
@@ -310,6 +366,7 @@ def with_second_opinion(level: Result, second: Result) -> Result:
         details={
             **level.details,
             "larger_of_median_and_patches": larger,
+            "likely_reason_they_differ": reason,
             "second_opinion": second.value,
         },
     )

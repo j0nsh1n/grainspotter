@@ -957,7 +957,7 @@ BREAKS = [
     ('patches: the scatter is that of independent patches at every density', [(PA, '    scatter = LOW_SCATTER + (FULL_SCATTER - LOW_SCATTER) * max(density - SCATTER_KNEE, 0.0) / (\n        1 - SCATTER_KNEE\n    )\n', '    scatter = LOW_SCATTER\n')]),
     ('patches: the density is of all positions, not the usable ones', [(PA, '    density = n / n_valid\n', '    density = n / total\n')]),
     ("patches: the reading is the root of the largest eigenvalue's tail mean without a root", [(PA, '    raw = math.sqrt(variance)\n', '    raw = variance\n')]),
-    ('patches: one patch is enough', [(PA, '    if n_valid < 2:\n', '    if n_valid < 1:\n')]),
+    ('patches: one patch is enough', [(PA, '    if n_valid < MIN_VALUE_PATCHES:\n', '    if n_valid < 1:\n')]),
     ('patches: the count of patches wanted is 300', [(PA, 'MIN_PATCHES = 3000\n', 'MIN_PATCHES = 300\n')]),
     ('patches: the flat tail needs 3 eigenvalues', [(PA, 'MIN_FLAT = 10\n', 'MIN_FLAT = 3\n')]),
     ("patches: the flat tail counts the rule's kept", [(PA, '            found.flat >= MIN_FLAT,\n', '            found.kept >= MIN_FLAT,\n')]),
@@ -1045,6 +1045,18 @@ BREAKS = [
     ('zero slope: a fit that is not finite is kept', [(BR, '    if not (np.all(np.isfinite(params)) and np.all(np.isfinite(covariance))):\n        return None\n', '    if False:\n        return None\n')]),
     ('zero slope: a fit with a negative variance is kept', [(BR, '    if covariance[0, 0] <= 0 or covariance[1, 1] <= 0:\n        return None\n', '    if False:\n        return None\n')]),
     ('zero slope: a singular covariance ends the command', [(BR, '    try:\n        covariance = np.linalg.inv(design.T @ (design * weight[:, None]))\n    except np.linalg.LinAlgError:\n        return None\n', '    covariance = np.linalg.inv(design.T @ (design * weight[:, None]))\n')]),
+    ('second opinion: a short flat tail is not called texture', [(PA, '        if "flat_tail_long_enough" in failed:\n            return WHY_TEXTURE\n', '        if False:\n            return WHY_TEXTURE\n')]),
+    ('second opinion: the patches larger with no failed check are called texture', [(PA, '        return WHY_SMOOTHED if "tail_is_white" in failed else WHY_UNEVEN\n', '        return WHY_SMOOTHED if "tail_is_white" in failed else WHY_TEXTURE\n')]),
+    ('second opinion: the median rule larger is always fine texture', [(PA, '    return WHY_SMOOTHED if "tail_is_white" in failed else WHY_MEDIAN_HIGH\n', '    return WHY_MEDIAN_HIGH\n')]),
+    ('second opinion: the reason is left out of the check', [(PA, '        f"patches, is that {reason}. The value is the difference in units of what is allowed"\n', '        "patches. The value is the difference in units of what is allowed"\n')]),
+    ('second opinion: the reason is not in the details', [(PA, '            "likely_reason_they_differ": reason,\n', '')]),
+    ('second opinion: the reason is taken from the median rule larger always', [(PA, '    reason = why_they_differ(larger, failed)\n', '    reason = why_they_differ("median rule", failed)\n')]),
+    ('second opinion: the line gives no reason', [(C, '    cause = level.details.get("likely_reason_they_differ", "")\n', '    cause = ""\n')]),
+    ('second opinion: 25 patches are enough for a value', [(PA, 'MIN_VALUE_PATCHES = 100\n', 'MIN_VALUE_PATCHES = 26\n')]),
+    ('second opinion: one patch is enough for a value', [(PA, '    if n_valid < MIN_VALUE_PATCHES:\n', '    if n_valid < 2:\n')]),
+    ('second opinion: the reason for no value is left out', [(PA, '        details["reason"] = (\n', '        details["reason_"] = (\n')]),
+    ('second opinion: the line for no value shows no reason', [(C, '        why = str(second.details.get("reason") or f"a check failed ({\', \'.join(failed)})")\n', '        why = f"a check failed ({\', \'.join(failed)})"\n')]),
+    ('second opinion: the patches larger with a tail that is not white are called uneven noise', [(PA, '        return WHY_SMOOTHED if "tail_is_white" in failed else WHY_UNEVEN\n', '        return WHY_UNEVEN\n')]),
 ]  # fmt: skip
 
 
