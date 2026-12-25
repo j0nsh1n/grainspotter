@@ -1,0 +1,40 @@
+# roadmap.md: image-noise-analyzer
+
+The build order with its pass marks, and what each step taught, is in
+`docs/plan.md`. This file holds the phases only.
+
+"Complete when" is checked locally: tests, lint and types pass, and the feature
+was run on real pictures.
+
+## Phase 1: one picture, first readings
+- Tasks: loader, noise level, clipping, whiteness, report, command.
+- Complete when: planted noise is read within 5%, and every reading names its checks and blind spots.
+- Status: [x] 2026-12-23
+
+## Phase 2: comparison with a clean reference
+- Tasks: shift, gain, offset, added noise, detail kept per scale, noise told apart from lost detail,
+  difference map, 16-bit colour PNG.
+- Complete when: Blender renders with known noise and a known shift are read right, or the limit is written down.
+- Status: [x] 2026-12-24
+
+## Phase 3: scores for testing and training
+- Tasks: version and use on every score, hashes of the inputs, one call for many pictures.
+- Complete when: values cannot move without their version moving.
+- Status: [x] 2026-12-24
+
+## Phase 4: one picture, the rest of the first wave
+- Tasks: local noise map, noise against brightness, stray pixels, repeating patterns, second noise reading.
+- Complete when: each has tests, one review, its maths on the page and a run on the renders.
+- Status: [x] 2026-12-25
+
+## Phase 5: miss rate on pictures with known truth
+- Tasks: run `tools/miss_rate.py` on the gtbench pack; set a target.
+- Complete when: the measured miss rate is in `docs/plan.md`.
+- Status: [x] 2026-12-25, 56 stills at `comparison-v1`: see `docs/plan.md`. No target set by the owner yet.
+
+## Backlog (unscheduled)
+- Second wave: noise spectrum, ringing, banding, resampling traces, jagged edges.
+- A viewer app, once the functions are settled.
+- Rust for the slow parts. GPU at some point; nothing starts until the owner asks.
+- EXR files (needs a new dependency). Gain for colour raw data (needs the channels kept).
+- A black level given by the user for raw files.
