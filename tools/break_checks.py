@@ -439,7 +439,7 @@ BREAKS = [
     ('map blind spot about the blur left as it was', [(CMP, 'so each tile fits three slopes, ', 'so each tile fits one slope, ')]),
     ('map picture third panel is the coarse band', [(MI, 'ratio = s.bands_over_gain()[0]', 'ratio = s.bands_over_gain()[2]')]),
     ('map picture scale ends at the largest', [(MI, 'SCALE_PERCENTILE = 98\n', 'SCALE_PERCENTILE = 100\n')]),
-    ('map picture scale text leaves out the largest', [(MI, 'note + f"largest {_number(largest_d, scale)}",', 'note,')]),
+    ('map picture scale text leaves out the largest', [(MI, 'note + f"largest: {_number(largest_d, scale)}",', 'note,')]),
     ('map picture panels as wide as the picture', [(MI, 'MAX_PANEL_WIDTH = 1600\n', 'MAX_PANEL_WIDTH = 3200\n')]),
     ('map picture tiles not scaled with the picture', [(MI, 'np.rint((found.column0 + s.columns) * shrink)', 'np.rint((found.column0 + s.columns))')]),
     ('map picture third panel not called fine detail', [(MI, '"fine detail kept, slope over gain t1 / g",', '"detail kept, slope over gain t1 / g",')]),
@@ -493,6 +493,13 @@ BREAKS = [
     ("cli: a failed report write exits 0", [(C, "            print(f\"--out: the report was not written: {exc}\", file=sys.stderr)\n            status = 1", "            print(f\"--out: the report was not written: {exc}\", file=sys.stderr)")]),
     ("cli: the report overwrites a map spelled another way", [(C, "if map_path is not None and out.exists() and out.samefile(map_path):", "if False:")]),
     ("cli: a failed map write stops the report", [(C, "                status = 1\n            else:\n                print(f\"map written", "                return 1\n            else:\n                print(f\"map written")]),
+    ("map picture fine detail scale follows the data", [(MI, "    half_t = (DETAIL_HIGH - DETAIL_LOW) / 2\n", "    half_t = max(float(np.nanmax(np.abs(ratio - 1))), 0.1)\n")]),
+    ("map picture fine detail scale ends at 3", [(MI, "DETAIL_LOW, DETAIL_HIGH = 0.0, 2.0", "DETAIL_LOW, DETAIL_HIGH = 0.0, 3.0")]),
+    ("map picture fine detail scale starts at minus 1", [(MI, "DETAIL_LOW, DETAIL_HIGH = 0.0, 2.0", "DETAIL_LOW, DETAIL_HIGH = -1.0, 2.0")]),
+    ("map picture fine detail smallest left out", [(MI, 'f"smallest: {read.min():.3g}, largest: {read.max():.3g}"', 'f"largest: {read.max():.3g}"')]),
+    ("map picture fine detail largest is the smallest", [(MI, "largest: {read.max():.3g}", "largest: {read.min():.3g}")]),
+    ("map picture fine detail range not on the title", [(MI, 'f"same scale on every map; {detail_range}",', '"same scale on every map",')]),
+    ("map picture largest without the colon", [(MI, 'note + f"largest: {_number(largest_u, scale)}"', 'note + f"largest {_number(largest_u, scale)}"')]),
 ]  # fmt: skip
 
 

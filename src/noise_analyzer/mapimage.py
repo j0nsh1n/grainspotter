@@ -4,11 +4,14 @@ Four panels of the test picture's size stand side by side, each under a title an
 its scale. The colours are a blue to orange diverging scale (which people with the usual kinds
 of colour blindness can tell apart) around 0 for the brightness part d and around 1 for the
 finest band's slope over the gain t1 / g ("fine detail kept", where an upscaler or a denoiser
-loses detail first), and one hue, purple, for the unrelated part u. A scale ends at the 98th
-percentile of the readable tiles; tiles beyond it take the end colour, and the largest value is
-written beside the range. A tile whose slope could not be read is hatched; a tile with no
-value, and the margin the comparison does not cover, is plain grey. A picture wider than 1600
-pixels is drawn smaller, with each tile one flat colour and sharp edges.
+loses detail first), and one hue, purple, for the unrelated part u. The brightness and unrelated
+scales end at the 98th percentile of the readable tiles; tiles beyond it take the end colour, and
+the largest value is written beside the range. The fine detail scale is the same on every map,
+0 (nothing kept) to 2 with white at 1, so two maps can be compared; a value outside it takes the
+end colour, and the smallest and largest value read are written beside the range. A tile whose
+slope could not be read is hatched; a tile with no value, and the margin the comparison does not
+cover, is plain grey. A picture wider than 1600 pixels is drawn smaller, with each tile one flat
+colour and sharp edges.
 """
 
 import numpy as np
@@ -33,7 +36,9 @@ SCALE_PERCENTILE = 98
 # No panel is wider than this many pixels; a wider picture is drawn smaller.
 MAX_PANEL_WIDTH = 1600
 # Least half-widths of the scales, so that a map with almost nothing in it does not look loud.
-MIN_BRIGHTNESS_LEVELS, MIN_SLOPE, MIN_UNRELATED_LEVELS = 0.5, 0.1, 0.5
+MIN_BRIGHTNESS_LEVELS, MIN_UNRELATED_LEVELS = 0.5, 0.5
+# The fine detail scale, fixed: nothing kept, to twice what the gain says, with white at 1.
+DETAIL_LOW, DETAIL_HIGH = 0.0, 2.0
 
 
 def _diverging(position: np.ndarray) -> np.ndarray:
@@ -124,7 +129,13 @@ def render_map(
     d = s.brightness
     half_d, largest_d = _top(d, MIN_BRIGHTNESS_LEVELS / 255 if level else 1e-3)
     ratio = s.bands_over_gain()[0]
-    half_t, largest_t = _top(ratio - 1, MIN_SLOPE)
+    read = ratio[np.isfinite(ratio)]
+    half_t = (DETAIL_HIGH - DETAIL_LOW) / 2
+    detail_range = (
+        "no tile could be read"
+        if read.size == 0
+        else f"smallest: {read.min():.3g}, largest: {read.max():.3g}"
+    )
     u = s.unrelated
     top_u, largest_u = _top(u, MIN_UNRELATED_LEVELS / 255 if level else 1e-3)
     note = f"{SCALE_PERCENTILE}th percentile of the tiles; "
@@ -136,7 +147,7 @@ def render_map(
         (
             f"brightness d, {unit}" if level else "brightness d",
             f"{_number(-half_d, scale)} to {_number(half_d, scale)} {unit}, white is 0",
-            note + f"largest {_number(largest_d, scale)}",
+            note + f"largest: {_number(largest_d, scale)}",
             _panel(
                 shape,
                 edges,
@@ -148,8 +159,8 @@ def render_map(
         ),
         (
             "fine detail kept, slope over gain t1 / g",
-            f"{1 - half_t:.3g} to {1 + half_t:.3g}, white is 1; hatched: could not be read",
-            note + f"largest distance from 1 {largest_t:.3g}",
+            f"{DETAIL_LOW:g} (nothing kept) to {DETAIL_HIGH:g}, white is 1; hatched: not read",
+            f"same scale on every map; {detail_range}",
             _panel(
                 shape,
                 edges,
@@ -162,7 +173,7 @@ def render_map(
         (
             f"unrelated part u, {unit}" if level else "unrelated part u",
             f"0 to {_number(top_u, scale)} {unit}",
-            note + f"largest {_number(largest_u, scale)}",
+            note + f"largest: {_number(largest_u, scale)}",
             _panel(
                 shape,
                 edges,

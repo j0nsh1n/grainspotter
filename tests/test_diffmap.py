@@ -1070,7 +1070,7 @@ def test_a_firefly_tile_does_not_set_the_scale_and_the_scale_says_what_it_is(mon
     assert tuple(ordinary) == tuple(int(v) for v in np.rint(HIGH))
     assert tuple(firefly) == tuple(ordinary)
     text = " ".join(drawn)
-    assert "98th percentile" in text and "largest 200" in text and "-3 to 3 levels" in text
+    assert "98th percentile" in text and "largest: 200" in text and "-3 to 3 levels" in text
 
 
 def test_a_wide_picture_is_drawn_no_wider_than_1600_pixels_a_panel_with_sharp_tile_edges():
@@ -1283,3 +1283,57 @@ def test_a_second_spelling_of_the_map_file_is_not_overwritten_by_the_report(tmp_
     assert "--out: not written, it is the same file as the map" in capsys.readouterr().err
     with Image.open(map_path) as im:
         assert im.size[0] > 4 * 192
+
+
+def _detail_map(monkeypatch, loss_a, loss_b):
+    """The fine detail panel of a picture whose tile (0, 0) and tile (2, 2) have the finest band
+    changed by `loss_a` and `loss_b` of itself (0.6 is a loss of 60%, -2 is three times as much)."""
+    from noise_analyzer.mapimage import render_map
+
+    shape = (96, 96)
+    x = texture(shape, 4)
+    usable = np.ones(shape, bool)
+    band = reference_bands(x, usable)[0]
+    y = x.copy()
+    y[:32, :32] -= loss_a * band[:32, :32]
+    y[64:, 64:] -= loss_b * band[64:, 64:]
+    drawn = _texts(monkeypatch)
+    image = np.asarray(
+        render_map(
+            np.full(shape, 100, np.uint8),
+            diffmap.DifferenceMap(split_tiles(x, y, usable), 0, 0, (False,) * 2, True),
+            255.0,
+        )
+    )
+    return _panels(image, 96, 96)[0][2], " ".join(drawn)
+
+
+def test_the_fine_detail_scale_is_fixed_from_0_to_2_with_white_at_1_on_every_map(monkeypatch):
+    from noise_analyzer.mapimage import CENTRE, HIGH, LOW
+
+    first, text_first = _detail_map(monkeypatch, 0.6, 0.0)
+    second, text_second = _detail_map(monkeypatch, 0.6, 1.0)
+    # The same loss reads the same colour whatever else is in the picture.
+    assert np.abs(first[16, 16] - second[16, 16]).max() <= 2
+    # A loss of 60% is 0.4 of the way up from nothing kept: 0.6 of the way to blue from white.
+    expected = CENTRE + (LOW - CENTRE) * 0.6
+    assert np.abs(first[16, 16] - expected).max() <= 12
+    # Nothing kept is the blue end, and untouched tiles stay white.
+    assert np.abs(second[80, 80] - LOW).max() <= 12
+    assert first[48, 48].min() >= 240 and first[80, 80].min() >= 240
+    assert (
+        "0 (nothing kept) to 2, white is 1" in text_first and "0 (nothing kept) to 2" in text_second
+    )
+
+    beyond, text_beyond = _detail_map(monkeypatch, 0.6, -2.0)  # three times the finest band
+    assert tuple(beyond[80, 80]) == tuple(int(v) for v in np.rint(HIGH))
+    smallest, largest = (
+        float(v) for v in re.search(r"smallest: (\S+), largest: (\S+)", text_beyond).groups()
+    )
+    assert 0.2 < smallest < 0.7 and 2.5 < largest < 3.5
+
+
+def test_the_other_titles_write_the_largest_value_after_a_colon(monkeypatch):
+    _, text = _detail_map(monkeypatch, 0.6, 0.0)
+    assert len(re.findall(r"largest: \S+", text)) == 3
+    assert "largest distance" not in text and not re.search(r"largest \d", text)
