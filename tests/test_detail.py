@@ -332,7 +332,7 @@ def test_the_report_carries_the_curve_as_a_list_with_nulls(tmp_path):
         "bins",
     }
     names = [r["name"] for r in loaded["comparison"]["results"]]
-    assert names[-2:] == ["detail_kept_half", "unrelated_noise"]
+    assert names[7:9] == ["detail_kept_half", "unrelated_noise"]
 
 
 def test_the_command_line_writes_the_curve(tmp_path, capsys):

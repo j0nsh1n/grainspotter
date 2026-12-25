@@ -6,8 +6,10 @@ from pathlib import Path
 
 from PIL import Image
 
-from noise_analyzer.compare import compare_with_curve, comparison_block
+from noise_analyzer.compare import compare_all, comparison_block, map_block
+from noise_analyzer.diffmap import DifferenceMap
 from noise_analyzer.image import WorkingImage, load_image
+from noise_analyzer.mapimage import grey_picture, render_map
 from noise_analyzer.report import analyze, build_report, write_report
 from noise_analyzer.result import Result
 
@@ -31,6 +33,26 @@ def _print_results(results: list[Result]) -> None:
         print(f"  {r.name}: {value}{spread} [{verdict}]")
 
 
+def where_line(found: DifferenceMap, factor: float | None) -> str:
+    """One line that says where most of the difference is, and of what kind."""
+    s = found.split
+    total = s.total_ss
+    if total <= 0:
+        return "difference map: the aligned pictures do not differ"
+    shares = {p: s.part_ss(p) / total for p in ("brightness", "detail", "unrelated")}
+    kind = max(shares, key=lambda p: shares[p])
+    tiles = found.top()
+    first = tiles[0]
+    held = sum(float(t["share"]) for t in tiles)
+    return (
+        f"difference map: mostly {kind} ({shares[kind]:.0%} of the squared difference); "
+        f"the {len(tiles)} biggest tiles hold {held:.0%}, the biggest at x {first['x']} to "
+        f"{int(first['x']) + int(first['width'])}, y {first['y']} to "
+        f"{int(first['y']) + int(first['height'])} ({float(first['share']):.0%}, mostly "
+        f"{first['largest']})"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="noise-analyzer",
@@ -46,6 +68,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--out", help="write the full report to this JSON file")
     parser.add_argument(
+        "--map",
+        help="with --reference, write the difference map to this PNG file: the test picture "
+        "in grey and, beside it, the brightness, detail and unrelated parts of the difference, "
+        "tile by tile",
+    )
+    parser.add_argument(
         "--transfer",
         choices=["linear", "srgb"],
         help="how values relate to light; assumed sRGB for integer files, linear for float. "
@@ -59,6 +87,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     out = Path(args.out) if args.out else None
+    map_path = Path(args.map) if args.map else None
+    if map_path is not None and args.reference is None:
+        parser.error("--map needs --reference: the map is the difference between two pictures")
 
     try:
         image = load_image(args.image, transfer=args.transfer, white=args.white)
@@ -79,27 +110,59 @@ def main(argv: list[str] | None = None) -> int:
     if out is not None and args.reference is not None and out.exists():
         if out.samefile(args.reference):
             parser.error("--out would overwrite the reference image")
-    comparison, curve = None, []
+    if map_path is not None:
+        if map_path.suffix.lower() != ".png":
+            parser.error("--map: the file name must end in .png")
+        if not map_path.parent.is_dir():
+            parser.error(f"--map: the folder {map_path.parent} does not exist")
+        if map_path.is_dir():
+            parser.error(f"--map: {map_path} is a folder")
+        inputs = [args.image] + ([args.reference] if args.reference is not None else [])
+        if map_path.exists() and any(map_path.samefile(i) for i in inputs):
+            parser.error("--map would overwrite one of the input pictures")
+        if out is not None and map_path.resolve() == out.resolve():
+            parser.error("--map and --out name the same file")
+    comparison, curve, found = None, [], None
     if reference is not None:
         try:
-            comparison, curve = compare_with_curve(image, reference)
+            compared = compare_all(image, reference)
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
+        comparison, curve, found = compared.results, compared.curve, compared.difference_map
     results = analyze(image)
     print(_describe(image))
     _print_results(results)
     if reference is not None and comparison is not None:
         print(f"compared with {_describe(reference)}")
         _print_results(comparison)
+        factor = compared.levels_factor
+        if found is not None:
+            print(where_line(found, factor))
+        else:
+            print("difference map: too few pixels shared to make one")
+    status = 0
+    if map_path is not None and reference is not None:
+        if found is None:
+            print("--map: no map was written; the pictures share too few pixels", file=sys.stderr)
+            status = 1
+        else:
+            grey = grey_picture(image.luma, image.white, image.transfer)
+            render_map(grey, found, factor, Path(args.image).name).save(map_path, format="PNG")
+            print(f"map written to {map_path}")
     if out is not None:
         block = (
             None
             if reference is None or comparison is None
-            else comparison_block(reference, comparison, curve)
+            else comparison_block(
+                reference,
+                comparison,
+                curve,
+                None if found is None else map_block(found, compared.pair),
+            )
         )
         write_report(out, build_report(image, results, block))
         print(f"report written to {out}")
-    return 0
+    return status
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from noise_analyzer import diffmap
 from noise_analyzer.detail import (
     FINEST_READ,
     MIN_PLATEAU_DOF,
@@ -1699,10 +1700,207 @@ def _with_agreement(noise: Result, unrelated: Result) -> Result:
     )
 
 
-def compare_with_curve(
-    test: WorkingImage, reference: WorkingImage
-) -> tuple[list[Result], list[dict[str, Any]]]:
-    """All readings of `test` against `reference`, and the rows of the detail curve.
+# ---------- the difference map ----------
+
+MAP_BLIND_SPOTS = (
+    "inside a tile a blur is not a scaled copy: it takes more from fine detail than from "
+    "coarse detail, so part of the detail it lost is left in the unrelated part",
+    "an object that moved, or a part of the picture that was redrawn, shares nothing with the "
+    "reference at the same place: what the test picture shows there counts as unrelated and the "
+    "reference's detail there as lost, in about equal measure",
+    "noise alone gives each tile's detail part about sigma^2 on average (the slope's own "
+    "scatter squared times Sxx), so with many tiles a share of the detail part is noise",
+    "the tile is the unit: a difference smaller than a tile is averaged over it, and one that "
+    "straddles two tiles is split between them",
+    "one shift, gain and offset are used for the whole picture; a shift that changes across "
+    "it (rotation, scaling, lens distortion) leaves detail in the unrelated part near the edges",
+    "the fraction of a pixel is taken out with a windowed sinc that holds waves up to 0.4 "
+    "cycles per pixel to 4e-4 of their amplitude; finer detail is attenuated and shows as lost",
+    "pixels at a limit stay in, so a limit that cut one picture shows as a difference "
+    "in brightness or detail",
+)
+
+
+def _aligned_map_inputs(
+    pair: Pair, alignment: Alignment
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[int, int], tuple[bool, bool]] | None:
+    """x brought to y's place and the mask of pixels both have, cropped to what they share."""
+    whole = alignment.whole
+    fraction_rows = 0.0 if alignment.y is None else alignment.y - whole[0]
+    fraction_columns = 0.0 if alignment.x is None else alignment.x - whole[1]
+    y = _crop(pair.y, whole, True)
+    x = _crop(pair.x, whole, False)
+    test_ok = ~_crop(pair.test.invalid, whole, True)
+    reference_ok = ~_crop(pair.reference.invalid, whole, False)
+    x_s, (margin_rows, margin_columns) = diffmap.resample(x, fraction_rows, fraction_columns)
+    if x_s.size == 0:
+        return None
+    rows, columns = y.shape
+    inside = (
+        slice(margin_rows, rows - margin_rows),
+        slice(margin_columns, columns - margin_columns),
+    )
+    clear = diffmap.kernel_reach_clear(reference_ok, fraction_rows, fraction_columns)[inside]
+    usable = test_ok[inside] & clear
+    origin = (max(whole[0], 0) + margin_rows, max(whole[1], 0) + margin_columns)
+    return (
+        x_s,
+        y[inside],
+        usable,
+        origin,
+        (diffmap.moves(fraction_rows), diffmap.moves(fraction_columns)),
+    )
+
+
+def difference_map(
+    pair: Pair, alignment: Alignment, gain: Result, offset: Result
+) -> tuple[list[Result], diffmap.DifferenceMap | None]:
+    """Splits the aligned difference y - g x_s - b into brightness, detail and unrelated parts.
+
+    x_s is the reference brought to y's place by the measured shift; g and b are the measured
+    gain and offset, or 1 and 0 when the gain is unknown, as added_noise does. The three
+    readings are the roots of the parts' mean squares, whose squares add up to the mean square
+    of the aligned difference (diffmap.py has the identity).
+    """
+    names = tuple(f"difference_{part}" for part in diffmap.PARTS)
+    unit = "fraction of full scale"
+    gain_known = gain.value is not None and offset.value is not None
+    g = float(gain.value) if gain_known and gain.value is not None else 1.0
+    b = float(offset.value) if gain_known and offset.value is not None else 0.0
+    flat = float(pair.x[pair.usable].std()) <= SIGMA_FLOOR if pair.usable.any() else True
+    shift_read = (alignment.x is not None and alignment.y is not None) or flat
+    inputs = _aligned_map_inputs(pair, alignment)
+    n = 0
+    split = None
+    origin = (0, 0)
+    resampled = (False, False)
+    if inputs is not None:
+        x_s, y, usable, origin, resampled = inputs
+        n = int(np.count_nonzero(usable))
+        if n:
+            split = diffmap.split_tiles(x_s, y, usable, g, b)
+    left_out = 1 - n / pair.test.luma.size
+    checks = (
+        _enough_pixels(n),
+        Check(
+            "few_pixels_left_out",
+            left_out <= MAX_EXCLUDED,
+            "pixels with no value in either picture, the part the whole pixel step takes from "
+            "one picture and the margin the resampling cannot fill are left out",
+            left_out,
+        ),
+        *alignment.plane,
+        Check(
+            "shift_measured",
+            shift_read,
+            "the map moves the reference by the measured shift along both axes; an axis whose "
+            "shift could not be measured is not moved, so the shift stays in the difference",
+        ),
+        _limits_check(pair),
+        _holes_check(pair),
+        Check(
+            "gain_known",
+            gain_known,
+            "the gain and offset of the fit are used; when the gain could not be measured "
+            "1 and 0 are used instead",
+        ),
+    )
+    if split is None:
+        return [
+            Result(name, None, unit, None, checks, {"reason": "too few pixels"}, MAP_BLIND_SPOTS)
+            for name in names
+        ], None
+    total_ss = split.total_ss
+    total_ms = total_ss / n
+    shares = {p: (split.part_ss(p) / total_ss if total_ss > 0 else None) for p in diffmap.PARTS}
+    unreadable = split.unreadable_tiles
+    details: dict[str, float | int | str | None] = {
+        "pixels": n,
+        "total_mean_square": total_ms,
+        "aligned_difference_rms": math.sqrt(total_ms),
+        "aligned_difference_rms_in_8bit_levels": _in_8bit_levels(pair, math.sqrt(total_ms)),
+        "brightness_share": shares["brightness"],
+        "detail_share": shares["detail"],
+        "unrelated_share": shares["unrelated"],
+        "tiles": split.tiles,
+        "unreadable_tiles": unreadable,
+        "slope_note": (
+            f"in {unreadable} of {split.tiles} tiles the slope t could not be read (its scatter "
+            f"is above {diffmap.MAX_SLOPE_SPREAD:g} of the gain, or the reference has no "
+            "contrast there); there t = g, the detail part is 0, all the difference counts as "
+            "unrelated and u^2 divides by n - 1"
+        ),
+        "gain_used": g,
+        "offset_used": b,
+        "resampling": "windowed sinc, "
+        f"{2 * diffmap.KERNEL_HALF + 1} taps, along "
+        + (
+            " and ".join(
+                axis for axis, moved in zip(("rows", "columns"), resampled, strict=True) if moved
+            )
+            or "no axis"
+        ),
+        "resampling_error": diffmap.KERNEL_ERROR if any(resampled) else None,
+    }
+    results = []
+    for part, name in zip(diffmap.PARTS, names, strict=True):
+        value = math.sqrt(split.mean_square(part))
+        results.append(
+            Result(
+                name,
+                value,
+                unit,
+                split.spread(part),
+                checks,
+                {**details, "in_8bit_levels": _in_8bit_levels(pair, value)},
+                MAP_BLIND_SPOTS,
+            )
+        )
+    return results, diffmap.DifferenceMap(split, origin[0], origin[1], resampled, gain_known)
+
+
+def map_block(found: diffmap.DifferenceMap, pair: Pair) -> dict[str, Any]:
+    """The `difference_map` entry of the comparison block."""
+    s = found.split
+    total = s.total_ss
+    return {
+        "tile_size": diffmap.TILE,
+        "unit": "fraction of full scale",
+        "in_8bit_factor": None if _scale_unknown(pair) else 255,
+        "tile_rows": [int(v) + found.row0 for v in s.rows],
+        "tile_columns": [int(v) + found.column0 for v in s.columns],
+        "gain_used": s.gain,
+        "offset_used": s.offset,
+        "d": diffmap.grid_list(s.brightness),
+        "t_over_g": diffmap.grid_list(s.slope_over_gain()),
+        "u": diffmap.grid_list(s.unrelated),
+        "pixels": s.pixels.tolist(),
+        "total_mean_square": total / s.total_pixels if s.total_pixels else None,
+        "shares": {p: (s.part_ss(p) / total if total > 0 else None) for p in diffmap.PARTS},
+        "unreadable_tiles": s.unreadable_tiles,
+        "note": "t / g is null where the slope could not be read; there t = g, the detail part "
+        "is 0 and all of the difference counts as unrelated",
+        "top_tiles": found.top(),
+    }
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """Everything a comparison gives: the readings, the rows of the detail curve and the map."""
+
+    results: list[Result]
+    curve: list[dict[str, Any]]
+    difference_map: diffmap.DifferenceMap | None
+    pair: Pair
+
+    @property
+    def levels_factor(self) -> float | None:
+        """What turns a fraction of full scale into 8-bit levels, None when levels mean nothing."""
+        return None if _scale_unknown(self.pair) else 255.0
+
+
+def compare_all(test: WorkingImage, reference: WorkingImage) -> Comparison:
+    """All readings of `test` against `reference`, the detail curve and the difference map.
 
     Raises ValueError when the pictures differ in size or in transfer.
     """
@@ -1714,7 +1912,20 @@ def compare_with_curve(
     noise = added_noise(pair, gain, alignment)
     kept, unrelated, curve = detail_readings(pair, alignment, gain)
     noise = _with_agreement(noise, unrelated)
-    return [mean, rms, shift_x, shift_y, gain, offset, noise, kept, unrelated], curve
+    parts, found = difference_map(pair, alignment, gain, offset)
+    results = [mean, rms, shift_x, shift_y, gain, offset, noise, kept, unrelated, *parts]
+    return Comparison(results, curve, found, pair)
+
+
+def compare_with_curve(
+    test: WorkingImage, reference: WorkingImage
+) -> tuple[list[Result], list[dict[str, Any]]]:
+    """All readings of `test` against `reference`, and the rows of the detail curve.
+
+    Raises ValueError when the pictures differ in size or in transfer.
+    """
+    found = compare_all(test, reference)
+    return found.results, found.curve
 
 
 def compare(test: WorkingImage, reference: WorkingImage) -> list[Result]:
@@ -1722,18 +1933,21 @@ def compare(test: WorkingImage, reference: WorkingImage) -> list[Result]:
 
     Raises ValueError when the pictures differ in size or in transfer.
     """
-    return compare_with_curve(test, reference)[0]
+    return compare_all(test, reference).results
 
 
 def comparison_block(
-    reference: WorkingImage, results: list[Result], curve: list[dict[str, Any]] | None = None
+    reference: WorkingImage,
+    results: list[Result],
+    curve: list[dict[str, Any]] | None = None,
+    difference_map: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The `comparison` entry of the report: the reference's description and the readings.
 
     `detail_curve` is a list of rows, one for each ring of frequency, with nulls where a
-    value could not be read.
+    value could not be read. `difference_map` is the map of `map_block`, when there is one.
     """
-    return {
+    block = {
         "reference": {
             "source": reference.source,
             "width": reference.width,
@@ -1748,3 +1962,6 @@ def comparison_block(
         "results": [r.to_dict() for r in results],
         "detail_curve": curve if curve is not None else [],
     }
+    if difference_map is not None:
+        block["difference_map"] = difference_map
+    return block

@@ -636,6 +636,9 @@ def test_the_report_of_identical_pictures_is_valid_json(tmp_path):
         "added_noise",
         "detail_kept_half",
         "unrelated_noise",
+        "difference_brightness",
+        "difference_detail",
+        "difference_unrelated",
     ]
     assert isinstance(loaded["comparison"]["detail_curve"], list)
     assert loaded["comparison"]["detail_curve"]

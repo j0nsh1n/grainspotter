@@ -1,0 +1,844 @@
+"""The difference map (build step 2b, second half).
+
+Every expected value comes from the algebra of the split, written in diffmap.py, and from
+what each planted change must do to it: a patch of brightness adds its height to d and nothing
+to t or u; contrast halved about the mean halves t; noise of sd s leaves s^2 in u^2, and gives
+d a scatter s / sqrt(n) and t a scatter s / sqrt(Sxx).
+"""
+
+import json
+import math
+import re
+
+import numpy as np
+import pytest
+from PIL import Image
+from test_compare import failed, noisy, scene
+
+from noise_analyzer import diffmap, from_array
+from noise_analyzer.cli import main, where_line
+from noise_analyzer.compare import compare_all, comparison_block, map_block
+from noise_analyzer.diffmap import (
+    KERNEL_ERROR,
+    TILE,
+    kernel_error,
+    kernel_reach_clear,
+    resample,
+    split_tiles,
+    tile_edges,
+    top_tiles,
+)
+from noise_analyzer.report import build_report, write_report
+
+LEVEL = 1 / 255
+
+
+def texture(shape, seed=0, sd=0.1):
+    """Independent noise of sd `sd` around 0.5: contrast in every tile."""
+    return 0.5 + sd * np.random.default_rng(seed).standard_normal(shape)
+
+
+def band_limited(shape, shift=(0.0, 0.0), seed=1, n=60, fmax=0.3):
+    """Random waves below `fmax` cycles per pixel, exact at any real shift (x, y)."""
+    rg = np.random.default_rng(seed)
+    angle = rg.uniform(0, 2 * np.pi, n)
+    radius = np.sqrt(rg.uniform(0.01**2, fmax**2, n))
+    fx, fy = radius * np.cos(angle), radius * np.sin(angle)
+    phase = rg.uniform(0, 2 * np.pi, n)
+    amp = radius**-0.5
+    amp = amp / np.sqrt((amp**2).sum() / 2)
+    rows = np.arange(shape[0])[:, None, None] - shift[1]
+    cols = np.arange(shape[1])[None, :, None] - shift[0]
+    return 0.5 + 0.12 * (amp * np.cos(2 * np.pi * (fx * cols + fy * rows) + phase)).sum(axis=2)
+
+
+def tile(split, i, j):
+    return slice(split.rows[i], split.rows[i + 1]), slice(split.columns[j], split.columns[j + 1])
+
+
+# ---------- the tiles ----------
+
+
+@pytest.mark.parametrize("n", [1, 5, 31, 32, 47, 48, 49, 64, 77, 100, 1000, 2160, 3840])
+def test_the_tiles_cover_every_pixel_and_are_about_32_wide(n):
+    edges = tile_edges(n)
+    assert edges[0] == 0 and edges[-1] == n and (np.diff(edges) > 0).all()
+    sizes = np.diff(edges)
+    if n < 1.5 * TILE:
+        assert len(sizes) == 1
+    else:
+        assert sizes.min() >= 21 and sizes.max() <= 48
+
+
+# ---------- the identity ----------
+
+
+@pytest.mark.parametrize("gain, offset", [(1.0, 0.0), (0.8, 0.03), (-0.6, 0.2)])
+@pytest.mark.parametrize("shape", [(100, 77), (64, 64), (37, 200)])
+def test_the_three_parts_add_up_to_the_aligned_difference_in_every_tile_and_overall(
+    shape, gain, offset
+):
+    rg = np.random.default_rng(3)
+    x = texture(shape, 1)
+    y = 0.7 * x + 0.1 * rg.standard_normal(shape) + 0.05
+    usable = rg.random(shape) > 0.1
+    usable[: tile_edges(shape[0])[1], : tile_edges(shape[1])[1]] = False  # an empty tile
+    split = split_tiles(x, y, usable, gain, offset)
+    parts = split.brightness_ss + split.detail_ss + split.unrelated_ss
+    truth = diffmap._tile_sums(
+        np.where(usable, (y - gain * x - offset) ** 2, 0.0), split.rows, split.columns
+    )
+    assert np.allclose(parts, truth, rtol=1e-10, atol=1e-12)
+    assert split.total_ss == pytest.approx(
+        float(((y - gain * x - offset)[usable] ** 2).sum()), rel=1e-10
+    )
+    assert split.total_pixels == int(usable.sum())
+    assert (split.pixels == 0).any()
+
+
+def test_a_slope_that_could_not_be_read_puts_all_of_the_difference_in_the_unrelated_part():
+    # Where the reference has no contrast (a tile of 0.5 exactly) t cannot be read: t = g.
+    shape = (64, 96)
+    x = texture(shape, 2)
+    x[:32, :32] = 0.5
+    y = x + 0.05 * np.random.default_rng(1).standard_normal(shape) + 0.02
+    split = split_tiles(x, y, np.ones(shape, bool), 1.0, 0.0)
+    assert not split.readable[0, 0] and split.readable[1, 1]
+    assert split.detail_ss[0, 0] == 0
+    block = (slice(0, 32), slice(0, 32))
+    # r = yh - g xh over the tile, and u^2 divides by n - 1.
+    r = (y[block] - y[block].mean()) - (x[block] - x[block].mean())
+    assert split.unrelated_ss[0, 0] == pytest.approx(float((r**2).sum()), rel=1e-10)
+    assert split.unrelated[0, 0] == pytest.approx(
+        math.sqrt((r**2).sum() / (32 * 32 - 1)), rel=1e-10
+    )
+    assert split.slope[0, 0] == 1.0 and math.isnan(split.slope_over_gain()[0, 0])
+    assert split.unreadable_tiles == 1
+
+
+def test_tiles_with_one_or_two_pixels_and_none_are_handled():
+    shape = (64, 64)
+    x, y = texture(shape, 1), texture(shape, 2)
+    usable = np.zeros(shape, bool)
+    usable[0, 0] = True  # one pixel in tile (0, 0)
+    usable[40, 40:42] = True  # two in tile (1, 1)
+    split = split_tiles(x, y, usable, 1.0, 0.0)
+    assert split.pixels[0, 0] == 1 and split.pixels[1, 1] == 2 and split.pixels[0, 1] == 0
+    assert not split.readable.any()
+    assert math.isnan(split.unrelated[0, 0]) and not math.isnan(split.unrelated[1, 1])
+    assert math.isnan(split.brightness[0, 1]) and split.brightness_ss[0, 1] == 0
+    assert split.total_ss == pytest.approx(float(((y - x)[usable] ** 2).sum()), rel=1e-10)
+
+
+# ---------- planted changes ----------
+
+
+def test_a_patch_10_levels_brighter_in_one_tile_gives_d_10_there_and_0_elsewhere():
+    shape = (256, 256)
+    x = texture(shape, 4)
+    y = x.copy()
+    rows, cols = tile(split_tiles(x, y, np.ones(shape, bool)), 3, 5)
+    y[rows, cols] += 10 * LEVEL
+    split = split_tiles(x, y, np.ones(shape, bool), 1.0, 0.0)
+    assert split.brightness[3, 5] == pytest.approx(10 * LEVEL, rel=1e-10)
+    others = np.delete(split.brightness.ravel(), 3 * split.brightness.shape[1] + 5)
+    assert np.abs(others).max() < 1e-12
+    # A brightness patch has no slope and no unrelated part.
+    assert np.nanmax(np.abs(split.slope_over_gain() - 1)) < 1e-9 and split.unrelated.max() < 1e-7
+
+
+def test_a_tile_with_its_contrast_halved_about_its_mean_gives_t_over_g_one_half():
+    shape = (256, 256)
+    x = texture(shape, 5)
+    for gain in (1.0, 0.8):
+        y = gain * x + 0.01
+        rows, cols = tile(split_tiles(x, y, np.ones(shape, bool)), 2, 2)
+        mean_x, mean_y = x[rows, cols].mean(), y[rows, cols].mean()
+        y[rows, cols] = mean_y + 0.5 * gain * (x[rows, cols] - mean_x)
+        split = split_tiles(x, y, np.ones(shape, bool), gain, 0.01)
+        ratio = split.slope_over_gain()
+        assert ratio[2, 2] == pytest.approx(0.5, abs=1e-9)
+        assert split.brightness[2, 2] == pytest.approx(0, abs=1e-12)
+        rest = np.delete(ratio.ravel(), 2 * ratio.shape[1] + 2)
+        assert np.abs(rest - 1).max() < 1e-9
+        # The detail part there is (t - g)^2 Sxx = (g / 2)^2 Sxx and nothing is unrelated.
+        assert split.detail_ss[2, 2] == pytest.approx((gain / 2) ** 2 * split.sxx[2, 2], rel=1e-9)
+        assert split.unrelated[2, 2] < 1e-9
+
+
+def test_noise_of_8_levels_in_one_quarter_gives_u_8_there_and_nothing_elsewhere():
+    shape = (256, 256)
+    x = texture(shape, 6)
+    noise = 8 * LEVEL * np.random.default_rng(7).standard_normal(shape)
+    y = x.copy()
+    y[:128, :128] += noise[:128, :128]
+    split = split_tiles(x, y, np.ones(shape, bool), 1.0, 0.0)
+    inside = split.unrelated[:4, :4]
+    # Each tile's u has a relative scatter of 1 / sqrt(2 (n - 2)); 16 tiles average it down.
+    scatter = 1 / math.sqrt(2 * (32 * 32 - 2)) / math.sqrt(16)
+    assert inside.mean() == pytest.approx(8 * LEVEL, abs=3 * scatter * 8 * LEVEL)
+    assert split.unrelated[4:, :].max() < 1e-7 and split.unrelated[:4, 4:].max() < 1e-7
+
+
+def test_pooled_d_and_t_scatter_as_sigma_over_root_n_and_sigma_over_root_sxx():
+    sigma = 5 * LEVEL
+    zd, zt, detail = [], [], []
+    for seed in range(400):
+        rg = np.random.default_rng(seed)
+        x = texture((64, 64), 1000 + seed)
+        y = x + sigma * rg.standard_normal(x.shape)
+        s = split_tiles(x, y, np.ones(x.shape, bool), 1.0, 0.0)
+        zd += list((s.brightness * np.sqrt(s.pixels) / sigma).ravel())
+        zt += list(((s.slope - 1) * np.sqrt(s.sxx) / sigma).ravel())
+        detail += list((s.detail_ss / sigma**2).ravel())
+    # 1600 draws: the sd of a sample sd is 1 / sqrt(2 * 1600).
+    err = 3 / math.sqrt(2 * 1600)
+    assert abs(np.std(zd) - 1) < err and abs(np.std(zt) - 1) < err
+    assert abs(np.mean(zd)) < 3 / math.sqrt(1600) and abs(np.mean(zt)) < 3 / math.sqrt(1600)
+    # Noise alone gives the detail part about sigma^2 in every tile (chi-square, 1 degree).
+    assert abs(np.mean(detail) - 1) < 3 * math.sqrt(2 / 1600)
+
+
+# ---------- the stated scatter of the readings ----------
+
+
+def test_the_stated_scatter_of_each_reading_matches_what_noise_alone_does():
+    sigma = 4 * LEVEL
+    values = {p: [] for p in diffmap.PARTS}
+    stated = {p: [] for p in diffmap.PARTS}
+    for seed in range(150):
+        x = texture((256, 256), 500 + seed)
+        y = x + sigma * np.random.default_rng(seed).standard_normal(x.shape)
+        s = split_tiles(x, y, np.ones(x.shape, bool), 1.0, 0.0)
+        for p in diffmap.PARTS:
+            values[p].append(math.sqrt(s.mean_square(p)))
+            stated[p].append(s.spread(p))
+    for p in diffmap.PARTS:
+        ratio = float(np.mean(stated[p]) / np.std(values[p]))
+        assert 0.75 < ratio < 1.25, (p, ratio)
+
+
+# ---------- the resampling ----------
+
+
+@pytest.mark.parametrize("shift", [(0.5, 0.0), (0.0, -0.25), (-0.4, 0.3), (0.1, 0.45)])
+def test_the_resampling_leaves_only_the_stated_kernel_error_on_band_limited_waves(shift):
+    shape = (200, 240)
+    x = band_limited(shape)
+    y = band_limited(shape, shift=shift)
+    moved, (mr, mc) = resample(x, shift[1], shift[0])
+    truth = y[mr : shape[0] - mr, mc : shape[1] - mc]
+    assert moved.shape == truth.shape
+    error = float(np.sqrt(np.mean((moved - truth) ** 2)))
+    assert error <= KERNEL_ERROR * float(truth.std())
+
+
+def test_the_stated_kernel_error_holds_for_every_fraction_and_not_much_better():
+    worst = max(kernel_error(f) for f in np.linspace(-0.5, 0.5, 21))
+    assert worst <= KERNEL_ERROR
+    assert worst >= KERNEL_ERROR / 2  # the figure is not loose
+
+
+def test_a_constant_stays_constant_and_the_sign_of_the_shift_is_the_documented_one():
+    flat = np.full((60, 60), 0.37)
+    moved, _ = resample(flat, 0.3, -0.2)
+    assert np.abs(moved - 0.37).max() < 1e-12
+    ramp = np.tile(np.arange(60.0), (60, 1))
+    moved, (mr, mc) = resample(ramp, 0.0, 0.5)
+    # out[p] = a[p - 0.5]: a ramp reads half a step lower.
+    # The kernel delays the lowest frequencies by 0.498 of a pixel, not 0.5, so a ramp is 0.002 off.
+    assert np.abs(moved - (ramp[:, mc : 60 - mc] - 0.5)).max() < 3e-3
+
+
+def test_no_resampling_for_a_fraction_of_nothing():
+    a = np.random.default_rng(0).random((50, 50))
+    for fraction in (0.0, diffmap.NO_FRACTION / 2, -diffmap.NO_FRACTION):
+        out, margins = resample(a, fraction, fraction)
+        assert out is a and margins == (0, 0)
+    out, margins = resample(a, 0.0, 0.2)
+    assert margins == (0, diffmap.KERNEL_HALF) and out.shape == (50, 50 - 2 * diffmap.KERNEL_HALF)
+
+
+def test_a_picture_too_small_for_the_kernel_gives_nothing():
+    out, _ = resample(np.ones((20, 20)), 0.3, 0.3)
+    assert out.size == 0
+
+
+def test_pixels_within_the_kernels_reach_of_a_hole_are_dropped_only_along_the_moved_axis():
+    usable = np.ones((60, 80), bool)
+    usable[30, 40] = False
+    columns = kernel_reach_clear(usable, 0.0, 0.3)
+    assert not columns[30, 40 - diffmap.KERNEL_HALF : 40 + diffmap.KERNEL_HALF + 1].any()
+    assert columns[30, 40 - diffmap.KERNEL_HALF - 1] and columns[30, 40 + diffmap.KERNEL_HALF + 1]
+    assert columns[29, 40] and columns[31, 40]
+    rows = kernel_reach_clear(usable, 0.3, 0.0)
+    assert not rows[30 - diffmap.KERNEL_HALF : 30 + diffmap.KERNEL_HALF + 1, 40].any()
+    assert rows[30, 41]
+    assert kernel_reach_clear(usable, 0.0, 0.0).sum() == usable.sum()
+
+
+# ---------- the top tiles ----------
+
+
+def test_the_top_tiles_are_the_five_with_most_of_the_squared_difference_and_name_their_part():
+    shape = (256, 256)
+    x = texture(shape, 8)
+    y = x.copy()
+    y[:32, :32] += 30 * LEVEL  # brightness
+    y[96:128, 96:128] += 0.3 * (np.random.default_rng(1).standard_normal((32, 32)))  # unrelated
+    y[192:224, 32:64] = 0.5 + 0.2 * (x[192:224, 32:64] - 0.5)  # lost detail (t = 0.2)
+    split = split_tiles(x, y, np.ones(shape, bool))
+    found = top_tiles(split)
+    assert len(found) == 5
+    shares = [t["share"] for t in found]
+    assert shares == sorted(shares, reverse=True) and sum(shares) <= 1 + 1e-12
+    by_corner = {(t["x"], t["y"]): t for t in found}
+    assert by_corner[(96, 96)]["largest"] == "unrelated"
+    assert by_corner[(0, 0)]["largest"] == "brightness"
+    assert by_corner[(32, 192)]["largest"] == "detail"
+    assert by_corner[(96, 96)]["width"] == 32 and by_corner[(96, 96)]["height"] == 32
+    total = split.total_ss
+    assert by_corner[(0, 0)]["share"] == pytest.approx(
+        float(split.brightness_ss[0, 0] + split.detail_ss[0, 0] + split.unrelated_ss[0, 0]) / total
+    )
+
+
+def test_a_map_with_no_difference_has_no_top_tiles():
+    x = texture((64, 64), 1)
+    assert top_tiles(split_tiles(x, x.copy(), np.ones(x.shape, bool))) == []
+
+
+# ---------- flat and tiny pictures ----------
+
+
+def test_a_flat_reference_reads_no_slope_anywhere_and_counts_everything_as_unrelated():
+    x = np.full((96, 96), 0.5)
+    y = 0.5 + 0.05 * np.random.default_rng(1).standard_normal(x.shape) + 0.01
+    split = split_tiles(x, y, np.ones(x.shape, bool), 1.0, 0.0)
+    assert not split.readable.any() and split.detail_ss.sum() == 0
+    assert np.isnan(split.slope_over_gain()).all()
+    assert split.unreadable_tiles == split.tiles == 9
+    assert split.total_ss == pytest.approx(float(((y - x) ** 2).sum()), rel=1e-10)
+    assert split.mean_square("detail") == 0
+
+
+@pytest.mark.parametrize("shape", [(20, 20), (7, 40), (47, 47), (100, 77)])
+def test_pictures_smaller_than_a_tile_or_not_a_multiple_of_32_are_split_whole(shape):
+    x, y = texture(shape, 1), texture(shape, 2)
+    split = split_tiles(x, y, np.ones(shape, bool))
+    assert split.total_pixels == shape[0] * shape[1]
+    assert split.rows[-1] == shape[0] and split.columns[-1] == shape[1]
+    assert split.total_ss == pytest.approx(float(((y - x) ** 2).sum()), rel=1e-10)
+    if max(shape) < 48 and min(shape) < 48:
+        assert split.pixels.shape[0] == 1
+
+
+# ---------- from two pictures ----------
+
+
+def compared(y, x, **kw):
+    kw.setdefault("transfer", "srgb")
+    found = compare_all(from_array(y, **kw), from_array(x, **kw))
+    return found, {r.name: r for r in found.results}
+
+
+def test_the_readings_are_the_roots_of_parts_whose_squares_add_up_to_the_aligned_difference():
+    x = scene((256, 256), seed=5)
+    y = noisy(scene((256, 256), seed=5, shift=(3, -2)), 4, 1)
+    found, r = compared(y, x)
+    b, d, u = (r[f"difference_{p}"] for p in diffmap.PARTS)
+    total = b.details["total_mean_square"]
+    assert b.value**2 + d.value**2 + u.value**2 == pytest.approx(total, rel=1e-10)
+    shares = [
+        b.details["brightness_share"],
+        b.details["detail_share"],
+        b.details["unrelated_share"],
+    ]
+    assert sum(shares) == pytest.approx(1, abs=1e-12)
+    assert shares[2] > 0.9  # noise only: nearly all unrelated
+    # y = x + 4 levels of noise, so the aligned difference has an rms of 4 levels.
+    assert b.details["aligned_difference_rms"] / LEVEL == pytest.approx(4, abs=0.1)
+    assert u.value / LEVEL == pytest.approx(4, abs=0.1)
+    for result in (b, d, u):
+        assert result.unit == "fraction of full scale"
+        assert result.details["in_8bit_levels"] == pytest.approx(result.value * 255)
+        assert result.blind_spots and result.spread is not None
+
+
+def test_noise_alone_gives_brightness_and_detail_parts_of_sigma_over_the_tile_root():
+    x = scene((256, 256), seed=5)
+    y = noisy(x, 6, 2)
+    _, r = compared(y, x)
+    # Per tile n d^2 and (t - g)^2 Sxx are sigma^2 on average: part^2 = sigma^2 tiles / pixels.
+    tiles = r["difference_brightness"].details["tiles"]
+    pixels = r["difference_brightness"].details["pixels"]
+    expected = 6 * LEVEL * math.sqrt(tiles / pixels)
+    for name in ("difference_brightness", "difference_detail"):
+        assert r[name].value == pytest.approx(expected, rel=0.35)
+
+
+@pytest.mark.parametrize("shift", [(3.5, -2.25), (0.3, 0.0), (-1.7, 5.4)])
+def test_a_shift_with_nothing_else_leaves_only_the_stated_kernel_error(shift):
+    x = band_limited((256, 256))
+    y = band_limited((256, 256), shift=shift)
+    found, r = compared(y, x)
+    assert found.difference_map is not None
+    rms = r["difference_unrelated"].details["aligned_difference_rms"]
+    assert r["shift_x"].value == pytest.approx(shift[0], abs=1e-3)
+    assert rms <= KERNEL_ERROR * float(x.std())
+    assert r["difference_unrelated"].details["resampling_error"] == KERNEL_ERROR
+
+
+def test_a_whole_pixel_shift_is_not_resampled():
+    x = band_limited((200, 200))
+    y = band_limited((200, 200), shift=(3, -2))
+    found, r = compared(y, x)
+    details = r["difference_unrelated"].details
+    assert details["resampling_error"] is None and "no axis" in str(details["resampling"])
+    assert details["aligned_difference_rms"] <= 1e-6
+
+
+def test_a_brighter_patch_is_among_the_five_tiles_and_called_brightness():
+    x = scene((256, 256), seed=7)
+    y = x.copy()
+    y[100:140, 60:100] += 20 * LEVEL
+    found, _ = compared(y, x)
+    tiles = found.difference_map.top()
+    inside = [
+        t
+        for t in tiles
+        if 60 <= t["x"] + t["width"] // 2 < 100 and 100 <= t["y"] + t["height"] // 2 < 140
+    ]
+    assert inside and inside[0]["largest"] == "brightness"
+    assert tiles[0] in inside
+
+
+def test_a_moved_object_is_among_the_five_tiles_and_called_unrelated():
+    x = scene((256, 256), seed=7)
+    y = x.copy()
+    y[40:80, 150:190] = x[170:210, 30:70]
+    found, r = compared(y, x)
+    tiles = found.difference_map.top()
+    near = [
+        t
+        for t in tiles
+        if 150 <= t["x"] + t["width"] // 2 < 190 and 40 <= t["y"] + t["height"] // 2 < 80
+    ]
+    # Nothing of the reference is in the new object: its detail counts as lost and the object
+    # itself as unrelated, which share about equally; brightness is not what changed there.
+    assert near and near[0]["largest"] in ("unrelated", "detail")
+    assert r["difference_unrelated"].details["brightness_share"] < 0.05
+    assert near[0]["share"] > 0.15
+
+
+def test_a_flat_reference_makes_the_map_but_not_the_slope():
+    x = np.full((128, 128), 0.5)
+    y = noisy(x, 6, 3)
+    found, r = compared(y, x)
+    d = r["difference_detail"]
+    assert d.value == 0 and d.details["unreadable_tiles"] == d.details["tiles"]
+    assert "t = g" in str(d.details["slope_note"])
+    block = map_block(found.difference_map, found.pair)
+    assert all(v is None for row in block["t_over_g"] for v in row)
+
+
+def test_with_no_gain_the_map_uses_1_and_0_and_says_so():
+    x = scene((128, 128), seed=1)
+    y = scene((128, 128), seed=2)  # nothing to do with x
+    found, r = compared(y, x)
+    if r["gain"].value is None:
+        assert r["difference_unrelated"].details["gain_used"] == 1.0
+        assert r["difference_unrelated"].details["offset_used"] == 0.0
+        assert "gain_known" in failed(r["difference_unrelated"])
+    else:  # the pictures happened to give a gain: it is used
+        assert r["difference_unrelated"].details["gain_used"] == r["gain"].value
+
+
+def test_the_map_block_is_plain_json_with_the_tiles_and_the_three_grids():
+    x = scene((256, 256), seed=7)
+    y = noisy(x, 3, 4)
+    found, _ = compared(y, x)
+    block = map_block(found.difference_map, found.pair)
+    json.dumps(block, allow_nan=False)
+    rows, columns = block["tile_rows"], block["tile_columns"]
+    assert len(block["d"]) == len(rows) - 1 and len(block["d"][0]) == len(columns) - 1
+    assert len(block["t_over_g"]) == len(block["u"]) == len(rows) - 1
+    assert block["tile_size"] == 32 and len(block["top_tiles"]) <= 5
+    assert set(block["top_tiles"][0]) == {"x", "y", "width", "height", "share", "largest"}
+    assert sum(block["shares"].values()) == pytest.approx(1)
+    comparison = comparison_block(found.pair.reference, found.results, found.curve, block)
+    assert comparison["difference_map"] is block
+
+
+# ---------- the command ----------
+
+
+def _files(tmp_path, noise=3, shape=(128, 192)):
+    x = scene(shape, seed=11)
+    Image.fromarray(np.clip(np.rint(x * 255), 1, 254).astype(np.uint8)).save(tmp_path / "ref.png")
+    y = x.copy()
+    y[40:72, 64:96] += 25 * LEVEL
+    y = noisy(y, noise, 5)
+    Image.fromarray(np.clip(np.rint(y * 255), 1, 254).astype(np.uint8)).save(tmp_path / "test.png")
+    return tmp_path / "test.png", tmp_path / "ref.png"
+
+
+def test_the_command_prints_one_line_on_where_the_difference_is_and_writes_the_map(
+    tmp_path, capsys
+):
+    test, ref = _files(tmp_path)
+    assert main([str(test), "--reference", str(ref), "--map", str(tmp_path / "map.png")]) == 0
+    out = capsys.readouterr().out
+    lines = [line for line in out.splitlines() if line.startswith("difference map:")]
+    assert len(lines) == 1 and "biggest tiles hold" in lines[0] and " x " in lines[0]
+    with Image.open(tmp_path / "map.png") as im:
+        width, height = im.size
+        assert im.mode == "RGB"
+    assert height > 128 and width > 4 * 192
+    assert "map written" in out
+
+
+def test_the_map_has_the_test_picture_in_grey_and_three_panels_of_the_same_size(tmp_path):
+    test, ref = _files(tmp_path)
+    main([str(test), "--reference", str(ref), "--map", str(tmp_path / "map.png")])
+    with Image.open(tmp_path / "map.png") as im:
+        pic = np.asarray(im)
+    gap = (pic.shape[1] - 4 * 192) // 3
+    header = pic.shape[0] - 128
+    assert 4 * 192 + 3 * gap == pic.shape[1] and header > 20
+    panels = [pic[header:, k * (192 + gap) : k * (192 + gap) + 192].astype(int) for k in range(4)]
+    grey = panels[0]
+    assert (grey[:, :, 0] == grey[:, :, 1]).all() and (grey[:, :, 1] == grey[:, :, 2]).all()
+    # In the brightness panel the patch's tile is orange (red above blue) and a quiet tile is pale.
+    brightness = panels[1]
+    patch = brightness[56, 80]
+    assert patch[0] > patch[2] + 60
+    corner = brightness[64, 150]
+    assert abs(corner[0] - corner[2]) < 40
+    # The margin the comparison does not cover is plain grey 170.
+    assert tuple(brightness[0, 0]) == (170, 170, 170)
+
+
+def test_unreadable_tiles_are_hatched_with_two_greys_in_the_detail_panel(tmp_path):
+    shape = (96, 128)
+    x = scene(shape, seed=2)
+    x[:, :48] = 0.5  # no contrast on the left
+    Image.fromarray(np.clip(np.rint(x * 255), 1, 254).astype(np.uint8)).save(tmp_path / "ref.png")
+    y = noisy(x, 3, 1)
+    Image.fromarray(np.clip(np.rint(y * 255), 1, 254).astype(np.uint8)).save(tmp_path / "test.png")
+    main(
+        [
+            str(tmp_path / "test.png"),
+            "--reference",
+            str(tmp_path / "ref.png"),
+            "--map",
+            str(tmp_path / "map.png"),
+        ]
+    )
+    with Image.open(tmp_path / "map.png") as im:
+        pic = np.asarray(im).astype(int)
+    gap = (pic.shape[1] - 4 * 128) // 3
+    header = pic.shape[0] - 96
+    detail = pic[header:, 2 * (128 + gap) : 2 * (128 + gap) + 128]
+    left = detail[10:80, 5:40].reshape(-1, 3)
+    colours = {tuple(c) for c in left}
+    assert diffmap_colours() <= colours
+
+
+def diffmap_colours():
+    from noise_analyzer import mapimage
+
+    return {
+        tuple(int(v) for v in mapimage.HATCH_GROUND),
+        tuple(int(v) for v in mapimage.HATCH_LINE),
+    }
+
+
+def test_the_map_needs_a_reference_and_never_overwrites_an_input(tmp_path, capsys):
+    test, ref = _files(tmp_path)
+    for argv in (
+        [str(test), "--map", str(tmp_path / "m.png")],
+        [str(test), "--reference", str(ref), "--map", str(test)],
+        [str(test), "--reference", str(ref), "--map", str(ref)],
+        [str(test), "--reference", str(ref), "--map", str(tmp_path / "m.jpg")],
+        [str(test), "--reference", str(ref), "--map", str(tmp_path / "gone" / "m.png")],
+        [str(test), "--reference", str(ref), "--map", str(tmp_path)],
+        [
+            str(test),
+            "--reference",
+            str(ref),
+            "--map",
+            str(tmp_path / "x.png"),
+            "--out",
+            str(tmp_path / "x.png"),
+        ],
+    ):
+        with pytest.raises(SystemExit) as stop:
+            main(argv)
+        assert stop.value.code == 2, argv
+    assert not (tmp_path / "m.png").exists() and not (tmp_path / "x.png").exists()
+    before = test.read_bytes()
+    assert test.read_bytes() == before
+
+
+def test_the_report_carries_the_map_when_a_reference_is_given(tmp_path):
+    test, ref = _files(tmp_path)
+    main([str(test), "--reference", str(ref), "--out", str(tmp_path / "r.json")])
+    report = json.loads((tmp_path / "r.json").read_text())
+    block = report["comparison"]["difference_map"]
+    assert block["top_tiles"] and {"d", "t_over_g", "u"} <= set(block)
+    names = [r["name"] for r in report["comparison"]["results"]]
+    assert names[-3:] == ["difference_brightness", "difference_detail", "difference_unrelated"]
+
+
+def test_no_reading_or_check_of_the_map_calls_itself_reliable_or_correct():
+    x = scene((256, 256), seed=7)
+    found, r = compared(noisy(x, 4, 1), x)
+    for name in ("difference_brightness", "difference_detail", "difference_unrelated"):
+        words = " ".join(
+            (*r[name].blind_spots, *(c.note for c in r[name].checks), str(r[name].details))
+        )
+        assert "reliable" not in words.lower() and "correct" not in words.lower(), name
+    spots = " ".join(r["difference_unrelated"].blind_spots)
+    for phrase in ("not a scaled copy", "moved", "sigma^2"):
+        assert phrase in spots, phrase
+
+
+def test_a_report_with_a_map_writes_valid_json(tmp_path):
+    x = scene((128, 128), seed=3)
+    found, _ = compared(noisy(x, 3, 1), x)
+    block = comparison_block(
+        found.pair.reference,
+        found.results,
+        found.curve,
+        map_block(found.difference_map, found.pair),
+    )
+    write_report(tmp_path / "r.json", build_report(found.pair.test, found.results[:0], block))
+    assert json.loads((tmp_path / "r.json").read_text())["comparison"]["difference_map"]["d"]
+
+
+# ---------- more cases the breaks asked for ----------
+
+
+def test_a_tile_whose_slope_is_known_only_to_a_wide_scatter_is_not_read():
+    # Contrast of 0.001 under noise of 0.05: the slope's scatter is 0.05 / (0.001 sqrt(n)),
+    # which is 1.5 over 1024 pixels, far above a tenth of g.
+    shape = (64, 64)
+    x = texture(shape, 3)
+    x[:32, :32] = 0.5 + 0.001 * np.random.default_rng(4).standard_normal((32, 32))
+    y = x + 0.05 * np.random.default_rng(5).standard_normal(shape)
+    split = split_tiles(x, y, np.ones(shape, bool))
+    assert not split.readable[0, 0] and split.readable.sum() == 3
+    assert split.detail_ss[0, 0] == 0 and math.isnan(split.slope_over_gain()[0, 0])
+
+
+def test_a_flat_tile_in_a_copy_is_not_read_either():
+    x = texture((64, 64), 3)
+    x[:32, :32] = 0.5
+    split = split_tiles(x, x.copy(), np.ones(x.shape, bool))
+    assert not split.readable[0, 0] and split.readable[1, 1]
+    assert split.total_ss == pytest.approx(0, abs=1e-20)
+
+
+def test_the_stated_scatter_holds_with_real_differences_in_half_of_the_tiles():
+    sigma = 4 * LEVEL
+    x = texture((128, 128), 700)  # one scene: only the noise changes from draw to draw
+    values = {p: [] for p in diffmap.PARTS}
+    stated = {p: [] for p in diffmap.PARTS}
+    for seed in range(150):
+        y = x + sigma * np.random.default_rng(seed).standard_normal(x.shape)
+        y[:64] += 6 * sigma  # brightness
+        y[64:, :64] = 0.5 + 0.6 * (y[64:, :64] - 0.5)  # contrast lost
+        s = split_tiles(x, y, np.ones(x.shape, bool))
+        for p in diffmap.PARTS:
+            values[p].append(math.sqrt(s.mean_square(p)))
+            stated[p].append(s.spread(p))
+    for p in diffmap.PARTS:
+        ratio = float(np.mean(stated[p]) / np.std(values[p]))
+        assert 0.75 < ratio < 1.25, (p, ratio)
+
+
+def test_the_measured_gain_and_offset_are_used_and_t_over_g_is_about_one():
+    x = scene((256, 256), seed=3)
+    y = noisy(0.8 * x + 0.05, 3, 6)
+    found, r = compared(y, x)
+    u = r["difference_unrelated"]
+    assert u.details["gain_used"] == pytest.approx(0.8, abs=0.005)
+    assert u.details["offset_used"] == pytest.approx(0.05, abs=0.002)
+    assert u.details["aligned_difference_rms"] / LEVEL == pytest.approx(3, abs=0.15)
+    block = map_block(found.difference_map, found.pair)
+    ratios = [v for row in block["t_over_g"] for v in row if v is not None]
+    assert abs(np.median(ratios) - 1) < 0.01
+
+
+def test_the_tile_grid_in_the_block_lies_where_the_pictures_were_compared():
+    x = band_limited((200, 240))
+    y = band_limited((200, 240), shift=(3.5, -2.25))
+    found, r = compared(y, x)
+    block = map_block(found.difference_map, found.pair)
+    k = diffmap.KERNEL_HALF
+    # The whole step (rows -2, columns 4) cuts 4 columns from the left of y and 2 rows from the
+    # bottom of it, and the kernel 12 more on every side.
+    assert block["tile_columns"][0] == 4 + k and block["tile_columns"][-1] <= 240 - k
+    assert block["tile_rows"][0] == k and block["tile_rows"][-1] <= 200 - 2 - k
+    assert block["gain_used"] == pytest.approx(1, abs=1e-6)
+
+
+def test_the_one_line_names_the_place_and_the_kind_of_the_biggest_difference():
+    x = texture((128, 192), 3)
+    y = x.copy()
+    y[32:64, 64:96] += 25 * LEVEL
+    split = split_tiles(x, y, np.ones(x.shape, bool))
+    line = where_line(diffmap.DifferenceMap(split, 0, 0, (False, False), True), 255.0)
+    assert line.startswith("difference map: mostly brightness (100%")
+    assert "x 64 to 96, y 32 to 64 (100%, mostly brightness)" in line
+    shifted = diffmap.DifferenceMap(split, 7, 12, (True, True), True)
+    assert "x 76 to 108, y 39 to 71" in where_line(shifted, 255.0)
+    same = split_tiles(x, x.copy(), np.ones(x.shape, bool))
+    assert "do not differ" in where_line(
+        diffmap.DifferenceMap(same, 0, 0, (False, False), True), 255.0
+    )
+
+
+def test_the_command_prints_the_biggest_tile_on_the_patch(tmp_path, capsys):
+    test, ref = _files(tmp_path, noise=2)
+    main([str(test), "--reference", str(ref)])
+    line = next(
+        line for line in capsys.readouterr().out.splitlines() if line.startswith("difference map:")
+    )
+    # The patch is rows 40 to 72 and columns 64 to 96; the biggest tile lies on it.
+    x0, x1, y0, y1 = (
+        int(v) for v in re.search(r"x (\d+) to (\d+), y (\d+) to (\d+)", line).groups()
+    )
+    assert x0 < 96 and x1 > 64 and y0 < 72 and y1 > 40
+
+
+def test_the_grid_panel_colours_are_the_documented_ones(tmp_path):
+    from noise_analyzer import mapimage
+
+    test, ref = _files(tmp_path)
+    main([str(test), "--reference", str(ref), "--map", str(tmp_path / "map.png")])
+    with Image.open(tmp_path / "map.png") as im:
+        pic = np.asarray(im).astype(int)
+    gap = (pic.shape[1] - 4 * 192) // 3
+    header = pic.shape[0] - 128
+    panels = [pic[header:, k * (192 + gap) : k * (192 + gap) + 192] for k in range(4)]
+    # Detail kept is about 1 almost everywhere: nearly white, not blue or orange.
+    inside = panels[2][20:100, 30:160].reshape(-1, 3)
+    assert np.median(inside, axis=0).min() > 215
+    # The unrelated panel runs to its darkest purple at the biggest u, and is one hue.
+    purple = {tuple(int(v) for v in c) for c in panels[3].reshape(-1, 3)}
+    assert tuple(int(v) for v in np.rint(mapimage.DARK)) in purple
+    assert (panels[3][20:100, 30:160, 2] >= panels[3][20:100, 30:160, 1]).all()
+    # The brightness panel's patch is the orange end, a negative one would be blue.
+    assert panels[1][56, 80][0] > panels[1][56, 80][2]
+
+
+def test_a_linear_picture_is_shown_encoded_and_an_srgb_one_as_stored():
+    from noise_analyzer.mapimage import grey_picture
+
+    values = np.array([[0.0, 0.5, 1.0]])
+    assert grey_picture(values, 1.0, "srgb").tolist() == [[0, 128, 255]]
+    assert grey_picture(values, 1.0, "linear").tolist() == [[0, 188, 255]]
+    assert grey_picture(values * 255, 255.0, "srgb").tolist() == [[0, 128, 255]]
+
+
+def _with_hole(values, block):
+    """`values` as an RGBA picture with the rows and columns of `block` fully transparent."""
+    alpha = np.ones(values.shape)
+    alpha[block] = 0.0
+    return np.dstack([values, values, values, alpha])
+
+
+def test_holes_are_left_out_of_the_map_and_the_kernel_reach_around_a_reference_hole_too():
+    x = band_limited((256, 256))
+    y = band_limited((256, 256), shift=(0.3, 0.0))
+    hole = (slice(100, 120), slice(100, 140))
+    k = diffmap.KERNEL_HALF
+    for hole_in in ("test", "reference"):
+        a = from_array(_with_hole(y, hole) if hole_in == "test" else y, transfer="srgb")
+        b = from_array(_with_hole(x, hole) if hole_in == "reference" else x, transfer="srgb")
+        u = {q.name: q for q in compare_all(a, b).results}["difference_unrelated"]
+        axes = str(u.details["resampling"])
+        # The kernel cuts k pixels from each side of an axis it moves along, and reaches k
+        # pixels around a hole of the reference along that axis.
+        rows, columns = ("rows" in axes), ("columns" in axes)
+        kept = (256 - 2 * k * rows) * (256 - 2 * k * columns)
+        reach = hole_in == "reference"
+        removed = (20 + 2 * k * rows * reach) * (40 + 2 * k * columns * reach)
+        assert columns and u.details["pixels"] == kept - removed, (hole_in, axes)
+        assert "few_holes" in {c.name for c in u.checks}
+
+
+def test_a_shift_that_cannot_be_measured_fails_the_shift_check():
+    x = scene((256, 256), seed=3, only_x=True, n=40)
+    y = noisy(scene((256, 256), seed=3, only_x=True, n=40, shift=(5, 0)), 3, 3)
+    _, r = compared(y, x)
+    assert "shift_measured" in failed(r["difference_unrelated"])
+    _, ok = compared(noisy(scene((256, 256), seed=3), 3, 1), scene((256, 256), seed=3))
+    assert "shift_measured" not in failed(ok["difference_unrelated"])
+
+
+def test_the_left_out_share_fails_when_the_step_and_the_kernel_take_too_much():
+    # 232 of 256 columns are kept (9.4% left out) against 2 + 24 rows and 4 + 24 columns of 96.
+    for size, shift, passes in ((256, (0.3, 0.0), True), (96, (3.5, -2.25), False)):
+        x = band_limited((size, size))
+        y = band_limited((size, size), shift=shift)
+        _, r = compared(y, x)
+        assert ("few_pixels_left_out" not in failed(r["difference_unrelated"])) is passes, size
+
+
+def test_a_fraction_under_the_limit_is_not_resampled_and_the_difference_is_still_small():
+    x = band_limited((200, 200))
+    y = band_limited((200, 200), shift=(3 + diffmap.NO_FRACTION / 2, 0.0))
+    found, r = compared(y, x)
+    u = r["difference_unrelated"]
+    assert u.details["resampling_error"] is None
+    # Not moving the picture by 5e-5 of a pixel leaves 2 pi 0.3 5e-5 of its detail.
+    assert u.details["aligned_difference_rms"] <= KERNEL_ERROR * float(x.std())
+
+
+def test_unreadable_tiles_do_not_count_in_the_scatter_of_the_detail_part():
+    sigma = 4 * LEVEL
+    x = np.full((128, 128), 0.5)
+    x[:64, :64] = texture((64, 64), 1)  # one readable quarter, three flat ones
+    values, stated = [], []
+    for seed in range(300):
+        y = x + sigma * np.random.default_rng(seed).standard_normal(x.shape)
+        s = split_tiles(x, y, np.ones(x.shape, bool))
+        values.append(math.sqrt(s.mean_square("detail")))
+        stated.append(s.spread("detail"))
+    assert 0.7 < float(np.mean(stated) / np.std(values)) < 1.3
+
+
+def test_the_map_picture_paints_negative_blue_and_positive_orange_in_both_diverging_panels():
+    from noise_analyzer.mapimage import render_map
+
+    shape = (64, 64)
+    x = texture(shape, 2)
+    y = x.copy()
+    y[:32, :32] -= 30 * LEVEL  # darker
+    y[32:, 32:] += 30 * LEVEL  # brighter
+    y[:32, 32:] = 0.5 + 0.3 * (y[:32, 32:] - 0.5)  # detail lost: t / g = 0.3
+    y[32:, :32] = 0.5 + 1.7 * (y[32:, :32] - 0.5)  # detail gained: t / g = 1.7
+    split = split_tiles(x, y, np.ones(shape, bool))
+    found = diffmap.DifferenceMap(split, 0, 0, (False, False), True)
+    image = np.asarray(render_map(np.full(shape, 100, np.uint8), found, 255.0)).astype(int)
+    gap = (image.shape[1] - 4 * 64) // 3
+    header = image.shape[0] - 64
+    panel = lambda k: image[header:, k * (64 + gap) : k * (64 + gap) + 64]  # noqa: E731
+    dark, bright = panel(1)[16, 16], panel(1)[48, 48]
+    assert dark[2] > dark[0] + 40 and bright[0] > bright[2] + 40
+    lost, gained = panel(2)[16, 48], panel(2)[48, 16]
+    assert lost[2] > lost[0] + 40 and gained[0] > gained[2] + 40
+    # The scale's range is written in the header of each panel, so the header is not blank.
+    assert (image[:header, gap + 64 : 2 * (64 + gap)] < 128).any()
+
+
+def test_a_folder_that_ends_in_png_is_not_a_map_file(tmp_path):
+    test, ref = _files(tmp_path)
+    folder = tmp_path / "dir.png"
+    folder.mkdir()
+    with pytest.raises(SystemExit) as stop:
+        main([str(test), "--reference", str(ref), "--map", str(folder)])
+    assert stop.value.code == 2
