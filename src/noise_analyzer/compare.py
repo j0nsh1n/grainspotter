@@ -74,6 +74,8 @@ HOLE_REACH = 2
 MAX_HOLE_SHARE = 0.002
 # Windows moved by fractions this close are taken as the same window (about 1e-9 of its slope).
 SAME_FRACTION = 1e-6
+# A whole pixel step other than none has to beat no shift by this many chi-square units.
+STEP_CHANCE = 20.0
 # A shift scatter above a quarter pixel cannot tell a half-pixel shift from none.
 MAX_SHIFT_SPREAD = 0.25
 # After the whole pixel part, the rest must lie within this. A larger rest means
@@ -161,6 +163,9 @@ SHIFT_BLIND_SPOTS = (
     "the fraction, which the scatter carries as an upper bound",
     "the scatter assumes the noise is independent from pixel to pixel; noise that is "
     "correlated, as after resampling or compression, is larger than stated",
+    "on an enlarged or aliased picture the stated scatter is too small, because aliased detail "
+    "follows the scene and is not random, so it does not average out: a clean half size copy "
+    "enlarged with bicubic and no shift read -0.04 pixel with a stated scatter of 0.003",
 )
 GAIN_BLIND_SPOTS = (
     "noise in the reference itself lowers the gain: the fitted slope is its true value "
@@ -248,7 +253,9 @@ UNRELATED_BLIND_SPOTS = (
     "also holds aliased detail and anything else that is not in the reference",
     "noise that varies over the picture is read as one number weighted by the window, which "
     "weighs the centre most: noise of 4 levels at the centre and 16 at the edge reads 7.24 "
-    "against an rms of 10.8, and 12 at the centre and 4 at the edge reads 9.98 against 7.8",
+    "against an rms of 10.8, and 12 at the centre and 4 at the edge reads 9.98 against 7.8; "
+    "in a render at 16 samples the plain rms was 5.31 levels, the window weighted one 8.29 "
+    "and the reading 9.69",
     "pixels at a limit in the test picture carry no noise and are left out of the energy of "
     "the window; noise that a limit cuts short near it is not adjusted for",
     "with the shift unknown only the rings where the reference holds under 2% of the "
@@ -515,16 +522,26 @@ def _peaks(surface: np.ndarray, count: int) -> list[tuple[int, int]]:
 def _step_candidates(
     spectra: Spectra, shape: tuple[int, int]
 ) -> list[tuple[float, tuple[int, int]]]:
-    """Candidate whole pixel shifts as (rows, columns), each with what it leaves, the least first.
+    """Candidate whole pixel shifts as (rows, columns), each with its score, the least first.
 
     The candidates are the highest peaks of the inverse transform of S / |S|, the highest
     peaks of that of S itself, and (0, 0). The whitened surface gives every bin the same
     say, which suits a scene of many frequencies, but a scene of a few strong waves has
     most of its bins at noise, and noise then picks the peak. The plain surface gives the
     strong bins their weight. Neither is right every time, so each candidate is judged
-    by what is left of y over the pixels that both pictures show and that have a value,
-    once y is fitted by a gain and an offset times x: the standard deviation of the
-    residual. A candidate whose shared part is too small is dropped.
+    by what is left of y once it is fitted by a gain and an offset times x.
+
+    The score is the standard deviation of that residual over the pixels that both pictures
+    show and that have a value, divided by the residual that the same pixels of y leave when
+    fitted by x with no shift. So (0, 0) scores 1, and a candidate that is no better than
+    no shift cannot win by its crop alone: on a gradient with noise that grows along x every
+    step fits equally well, and the step whose crop drops the noisy side used to win (5.84
+    against 8.46 levels, with the shift unknown). A candidate other than (0, 0) is kept
+    only when it beats no shift by more than chance: with R0 and R the two residual
+    variances, (R0 / R - 1) times n_eff has to reach STEP_CHANCE. n_eff is the number of
+    bins that carry the reference's power, (sum P)^2 / sum P^2, capped at the pixels used;
+    under no gain at all (R0 / R - 1) n_eff is about chi-square with 2 degrees of freedom,
+    so 20 is a chance of 5e-5 for one candidate.
 
     The residual, not the standard deviation of y - x, because a gain other than 1 changes
     which candidate wins on the plain difference: its variance is (g^2 + 1 - 2 g r) times
@@ -541,6 +558,8 @@ def _step_candidates(
     candidates = {(0, 0)}
     for z in (unit, spectra.cross):
         candidates.update(_peaks(np.fft.irfft2(z, s=shape), PEAK_CANDIDATES))
+    weight = spectra.power * spectra.multiplicity
+    n_eff = float(weight.sum()) ** 2 / max(float((weight * spectra.power).sum()), 1e-300)
     # Every stride-th pixel pair is enough to rank the candidates and keeps a 4K picture fast.
     stride = max(1, math.isqrt(spectra.pixels // CANDIDATE_PIXELS))
     found = []
@@ -550,15 +569,26 @@ def _step_candidates(
         mc = _crop(spectra.mask, whole, True) & _crop(spectra.mask, whole, False)
         if min(xc.shape) < MIN_SIDE or int(np.count_nonzero(mc)) < MIN_PIXELS:
             continue
-        a, b = (
-            xc[::stride, ::stride][mc[::stride, ::stride]],
-            yc[::stride, ::stride][mc[::stride, ::stride]],
-        )
+        keep = mc[::stride, ::stride]
+        a, b = xc[::stride, ::stride][keep], yc[::stride, ::stride][keep]
+        # The same pixels of y against the reference where it stands, with no shift.
+        a0 = _crop(spectra.reference, whole, True)[::stride, ::stride][keep]
         var_x = float(a.var())
         if var_x <= 0:
             continue
-        cov = float(((a - a.mean()) * (b - b.mean())).mean())
-        found.append((math.sqrt(max(float(b.var()) - cov**2 / var_x, 0.0)), whole))
+        left = max(float(b.var()) - float(((a - a.mean()) * (b - b.mean())).mean()) ** 2 / var_x, 0)
+        if whole == (0, 0):
+            found.append((1.0, whole))
+            continue
+        var_0 = float(a0.var())
+        left_0 = (
+            max(float(b.var()) - float(((a0 - a0.mean()) * (b - b.mean())).mean()) ** 2 / var_0, 0)
+            if var_0 > 0
+            else float(b.var())
+        )
+        if left_0 <= 0 or (left_0 / max(left, 1e-300) - 1) * min(n_eff, a.size) < STEP_CHANCE:
+            continue
+        found.append((math.sqrt(left / left_0), whole))
     return sorted(found)
 
 
@@ -972,6 +1002,21 @@ def align(pair: Pair) -> Alignment:
                 base_checks + (structure, rest, *plane),
             )
         )
+    # A step along an axis whose shift is unknown is not known either: whatever crops the
+    # pictures after this reads them with no step on that axis. Any step there was a pick
+    # among steps that fit equally well, and the crop it made could drop one side of the picture.
+    final = (whole[0] if out[1][0] is not None else 0, whole[1] if out[0][0] is not None else 0)
+    if final != whole:
+        whole = final
+        details["whole_pixels_x"], details["whole_pixels_y"] = whole[1], whole[0]
+        if whole == (0, 0):
+            spectra = first
+        else:
+            spectra = _spectra(
+                _crop(pair.x, whole, False),
+                _crop(pair.y, whole, True),
+                _crop(pair.usable, whole, True) & _crop(pair.usable, whole, False),
+            )
     return Alignment(
         out[0][0],
         out[1][0],

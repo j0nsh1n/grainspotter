@@ -933,3 +933,93 @@ def test_a_disc_of_missing_pixels_fails_few_holes_when_the_window_weight_near_it
     r, _ = compared(_with_alpha(y, disc), _with_alpha(x, disc))
     check = next(c for c in r["unrelated_noise"].checks if c.name == "few_holes")
     assert check.passed != fails, check.value
+
+
+# ---------- a gradient with uneven noise: no step can be told from no step ----------
+
+
+def _gradient_with_noise(shape_of_noise, seed):
+    rows, cols = 288, 384
+    yy, xx = np.mgrid[:rows, :cols].astype(float)
+    g = 0.2 + 0.6 * xx / cols
+    sd = {
+        "grows along x": 16 * g,
+        "shrinks along x": 16 * (1 - g),
+        "grows along y": 16 * (0.2 + 0.6 * yy / rows),
+        "even": 8 + 0 * xx,
+    }[shape_of_noise]
+    y = g + sd / 255 * np.random.default_rng(seed).standard_normal(g.shape)
+    to16 = lambda v: np.clip(np.rint(65535 * v), 0, 65535).astype(np.uint16)  # noqa: E731
+    w = np.outer(compare_module._hann(rows), compare_module._hann(cols))
+    window_sd = math.sqrt(float(((w**2) * sd**2).sum() / (w**2).sum()))
+    return to16(y), to16(g), window_sd
+
+
+@pytest.mark.parametrize("kind", ["grows along x", "shrinks along x", "grows along y", "even"])
+def test_noise_that_grows_along_a_gradient_is_read_over_the_whole_picture(kind):
+    y, g, truth = _gradient_with_noise(kind, 3)
+    r = {x.name: x for x in compare_module.compare(from_array(y), from_array(g))}
+    unrelated = r["unrelated_noise"]
+    # The window weighted sd of the noise is the truth: 8.11 for the uneven ones.
+    assert abs(unrelated.value * 255 - truth) <= 3 * unrelated.spread * 255 + 0.02, truth
+    assert r["shift_x"].value is None and r["shift_y"].value is None
+    assert unrelated.checks_passed, failed(unrelated)
+
+
+def test_a_step_that_is_no_better_than_no_step_is_not_a_candidate():
+    y, g, _ = _gradient_with_noise("grows along x", 3)
+    pair = pair_images(from_array(y), from_array(g))
+    sp = compare_module._spectra(pair.x, pair.y, pair.usable)
+    found = compare_module._step_candidates(sp, y.shape)
+    # Every step fits a gradient equally well; the one that drops the noisy side no longer wins.
+    assert found == [(1.0, (0, 0))]
+    assert align(pair).whole == (0, 0)
+
+
+def _smooth_scene(seed, rows=288, cols=384, length=6):
+    """Random scene whose detail is blurred over about `length` pixels, as 16-bit levels."""
+    field = np.random.default_rng(seed).standard_normal((rows, cols))
+    f = np.fft.rfft2(field)
+    fy, fx = np.fft.fftfreq(rows)[:, None], np.fft.rfftfreq(cols)[None, :]
+    f *= np.exp(-((fx**2 + fy**2) * (2 * np.pi * length) ** 2) / 2)
+    s = np.fft.irfft2(f, s=(rows, cols))
+    return np.clip(np.rint(65535 * (0.5 + 0.1 * s / s.std())), 0, 65535).astype(np.uint16)
+
+
+def test_two_unrelated_smooth_scenes_give_no_step_at_all():
+    # Smooth scenes make y correlated with a shifted x by chance far more than white noise does,
+    # so a margin counted over every pixel would keep steps; counted over the independent
+    # spectral bins of x it keeps none in 20 pairs (chance 5e-5 per candidate).
+    kept = []
+    for seed in range(20):
+        pair = pair_images(from_array(_smooth_scene(1000 + seed)), from_array(_smooth_scene(seed)))
+        sp = compare_module._spectra(pair.x, pair.y, pair.usable)
+        kept += compare_module._step_candidates(sp, pair.x.shape)[:-1]
+    assert kept == []
+
+
+def test_a_true_step_scores_far_below_one_and_the_unknown_axis_gets_no_step():
+    # Stripes across x only: the shift along y cannot be read, so the step along y is 0 whatever
+    # the candidates that differ along y only by chance.
+    for sx in (5, -7):
+        x = scene((256, 256), seed=3, only_x=True, n=40)
+        y = noisy(scene((256, 256), seed=3, only_x=True, n=40, shift=(sx, 0)), 3, 3)
+        pair = pair_images(from_array(y, transfer="srgb"), from_array(x, transfer="srgb"))
+        sp = compare_module._spectra(pair.x, pair.y, pair.usable)
+        found = compare_module._step_candidates(sp, x.shape)
+        assert 0.05 < found[0][0] < 0.3 and found[0][1][1] == sx
+        assert any(whole[0] != 0 for _, whole in found)  # candidates that differ along y
+        alignment = align(pair)
+        assert alignment.y is None and alignment.whole == (0, sx)
+        assert alignment.x == pytest.approx(sx, abs=0.01)
+
+
+def test_blind_spots_name_the_window_weight_of_uneven_noise_and_the_aliased_shift():
+    x = scene((N, N), seed=4)
+    r, _ = compared(noisy(x, 5, 1), x)
+    unrelated = " ".join(r["unrelated_noise"].blind_spots)
+    assert "weighted by the window" in unrelated and "5.31" in unrelated and "9.69" in unrelated
+    for name in ("shift_x", "shift_y"):
+        spots = " ".join(r[name].blind_spots)
+        assert "enlarged or aliased" in spots and "too small" in spots and "0.003" in spots
+        assert "reliable" not in spots.lower() and "correct" not in spots.lower()
