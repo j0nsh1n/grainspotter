@@ -20,7 +20,8 @@
     <li><a href="#fft">6. Periodic patterns</a></li>
     <li><a href="#grid">7. The 8-pixel grid</a></li>
     <li><a href="#local">8. Where the noise is</a></li>
-    <li><a href="#next">9. Limits and what comes next</a></li>
+    <li><a href="#reference">9. Comparing with a reference</a></li>
+    <li><a href="#next">10. Limits and what comes next</a></li>
   </ol>
   <button class="theme-toggle" type="button">Switch theme</button>
 </nav>
@@ -28,8 +29,8 @@
 <main>
 <header class="intro">
   <h1>Reading noise in an image</h1>
-  <p class="lede">Seven methods the analyzer starts with. Each one is derived a line at a time, with the reason for every line beside it, and then run in front of you on an image whose right answer is known.</p>
-  <p>Every figure builds its own test image, plants a known amount of noise or a known artifact in it, and shows what the method reports. Move a slider and the numbers are computed again from scratch. Nothing here is a recording. Under each figure a line states the result. A green mark means the method gave the right answer for what was planted. A red mark means it missed or was fooled.</p>
+  <p class="lede">Seven methods that work on a single picture, and one that compares two. Each one is derived a line at a time, with the reason for every line beside it, and then run in front of you on an image whose right answer is known.</p>
+  <p>Every figure in sections 1 to 8 builds its own test image, plants a known amount of noise or a known artifact in it, and shows what the method reports. Move a slider and the numbers are computed again from scratch. None of them is a recording. The chart in section 9 is a stored measurement. Under each figure a line states the result. A green mark means the method gave the right answer for what was planted. A red mark means it missed or was fooled.</p>
   <noscript><p>The figures need JavaScript. The text and the derivations read fine without it.</p></noscript>
 </header>
 
@@ -39,7 +40,7 @@
 <p class="question">What are we trying to measure?</p>
 <p>Every pixel we are given is the true scene plus an error:</p>
 <div class="eq"><math display="block"><mrow><mi>y</mi><mrow><mo>(</mo><mi>p</mi><mo>)</mo></mrow><mo>=</mo><mi>x</mi><mrow><mo>(</mo><mi>p</mi><mo>)</mo></mrow><mo>+</mo><mi>n</mi><mrow><mo>(</mo><mi>p</mi><mo>)</mo></mrow></mrow></math></div>
-<p>Here <var>p</var> is a pixel position, <var>y</var> is the value in the file, <var>x</var> is the value a perfect camera or renderer would have produced, and <var>n</var> is everything else. We call <var>n</var> noise when it is random and an artifact when it has structure: a grid, a stripe, a halo beside an edge. The analyzer's job is to describe <var>n</var> without ever being shown <var>x</var>.</p>
+<p>Here <var>p</var> is a pixel position, <var>y</var> is the value in the file, <var>x</var> is the value a perfect camera or renderer would have produced, and <var>n</var> is everything else. We call <var>n</var> noise when it is random and an artifact when it has structure: a grid, a stripe, a halo beside an edge. Up to section 8, the analyzer's job is to describe <var>n</var> without ever being shown <var>x</var>. In section 9 it gets to see <var>x</var>.</p>
 <p>Throughout, <var>σ</var> (sigma) is the standard deviation of the noise, in gray levels on a 0 to 255 scale. A hat, as in <math><mover><mi>σ</mi><mo>^</mo></mover></math>, means an estimate computed from the image. For scale: <var>σ</var> = 1 is invisible, <var>σ</var> = 5 shows in flat areas, <var>σ</var> = 20 is heavy grain.</p>
 
 <figure class="demo" data-demo="zoo">
@@ -496,16 +497,138 @@
 </section>
 
 <!-- ================================================================ -->
+<section id="reference">
+<h2>9. Comparing with a clean reference</h2>
+<p class="question">When a clean version of the same picture exists, what exactly did the test picture change?</p>
+<p>Sections 2 to 8 have to guess which part of a picture is scene and which part is noise. With a second picture there is less to guess, because the scene is in both. Call the clean reference <var>x</var> and the test picture <var>y</var>, both on a scale where 0 is black and 1 is white. The model says what may have happened on the way from one to the other:</p>
+<div class="eq"><math display="block"><mrow><mi>y</mi><mrow><mo>(</mo><mi>p</mi><mo>)</mo></mrow><mo>=</mo><mi>g</mi><mo>×</mo><mi>x</mi><mrow><mo>(</mo><mi>p</mi><mo>−</mo><mi>s</mi><mo>)</mo></mrow><mo>+</mo><mi>b</mi><mo>+</mo><mi>n</mi><mrow><mo>(</mo><mi>p</mi><mo>)</mo></mrow></mrow></math></div>
+<p>At pixel <var>p</var>, the test picture shows what the reference had <var>s</var> pixels away. Its contrast is multiplied by <var>g</var>, the gain. A constant <var>b</var>, the offset, is added, and so is noise <var>n</var>. The analyzer reads all four.</p>
+
+<h3>How different the pictures are</h3>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><mi>d</mi><mo>=</mo><mi>y</mi><mo>−</mo><mi>x</mi><mspace width="0.8em"/><mi>rms</mi><mo>=</mo><msqrt><mrow><mtext>mean of&#160;</mtext><msup><mi>d</mi><mrow><mn>2</mn></mrow></msup></mrow></msqrt></mrow></math></div>
+<p>Subtract pixel by pixel. The mean of <var>d</var> says whether the test picture is brighter or darker overall. The root mean square, rms, is the typical size of the difference with the sign ignored.</p></li>
+<li><div class="m"><math display="block"><mrow><mi>PSNR</mi><mo>=</mo><mo>−</mo><mn>20</mn><msub><mi>log</mi><mn>10</mn></msub><mrow><mo>(</mo><mi>rms</mi><mo>)</mo></mrow></mrow></math></div>
+<p>The same number on the decibel scale that papers use. An rms of 5 levels out of 255 is 0.0196, which gives 34.15 dB. Halving the rms adds 6.02 dB.</p></li>
+</ol>
+<p>These two numbers say how much changed and not what changed. A picture that is only shifted by half a pixel can score worse than one that lost detail. The next steps take the difference apart.</p>
+
+<h3>The shift</h3>
+<p>Section 6 writes a picture as a sum of waves. A shift does something very simple to a wave.</p>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><mi>cos</mi><mrow><mo>(</mo><mn>2</mn><mi>π</mi><mi>f</mi><mrow><mo>(</mo><mi>p</mi><mo>−</mo><mi>s</mi><mo>)</mo></mrow><mo>)</mo></mrow><mo>=</mo><mi>cos</mi><mrow><mo>(</mo><mn>2</mn><mi>π</mi><mi>f</mi><mi>p</mi><mo>−</mo><mn>2</mn><mi>π</mi><mi>f</mi><mi>s</mi><mo>)</mo></mrow></mrow></math></div>
+<p>Move a wave of frequency <var>f</var> by <var>s</var> pixels. Its height stays the same. Its phase, which is where the wave starts, changes by −2π<var>f</var><var>s</var>.</p></li>
+<li><div class="m"><math display="block"><mrow><mtext>phase of&#160;</mtext><mi>y</mi><mo>−</mo><mtext>phase of&#160;</mtext><mi>x</mi><mo>=</mo><mo>−</mo><mn>2</mn><mi>π</mi><mi>s</mi><mo>×</mo><mi>f</mi></mrow></math></div>
+<p>So the phase difference is a straight line in <var>f</var>, and its slope gives <var>s</var>. With <var>s</var> = 0.5 pixel and <var>f</var> = 0.1 the phase difference is −0.314 radians, or −18 degrees. With a shift in two directions the line becomes a plane.</p></li>
+<li><div class="m"><math display="block"><mrow><mtext>weight of a wave</mtext><mo>∝</mo><msup><mrow><mrow><mo>|</mo><mi>X</mi><mrow><mo>(</mo><mi>f</mi><mo>)</mo></mrow><mo>|</mo></mrow></mrow><mrow><mn>2</mn></mrow></msup></mrow></math></div>
+<p>The plane is fitted by least squares. Noise moves the phase of a weak wave a lot and of a strong wave very little, so each wave counts by its power in the reference. This is the weighting that gives the smallest scatter.</p></li>
+</ol>
+<p>A phase repeats after a full turn, so for the shorter waves a shift of several pixels can look like a small one. The analyzer therefore first finds the whole number of pixels, removes it, and fits only the rest. To find it, it tries a handful of likely steps and keeps the one that leaves the smallest difference once a gain and an offset are allowed for. If the rest then comes out above half a pixel, it moves the whole part by one and fits again.</p>
+<p>One detail in the stated scatter. Before the Fourier transform each picture is multiplied by a window that fades to zero at the borders, sin²(π<var>u</var>) along each axis with <var>u</var> running from 0 to 1. Faded pixels count for less, so the scatter is larger than the number of pixels suggests. The fit multiplies the noise by the window twice, once in each picture's transform, so the variance of the noise carries the window's fourth power. The scene's detail carries the second power, and the variance of the shift divides by that squared. The variance therefore grows by the mean of the window's fourth power divided by the square of the mean of its second power. Along one axis these means are 35/128 and 3/8, which gives 1.944. For two axes it is 1.944² = 3.78. That holds when detail is spread evenly over the picture. The analyzer weighs each pixel by how much detail it has, so a picture with one small subject in the middle gets its own, larger number.</p>
+<p>The window needs one more care. It fades both pictures at the same place while the scene in one of them has moved, so it acts like detail that did not move and pulls the reading towards 0. On a very smooth picture a planted shift of 0.5 pixel read 0.464. The analyzer moves the reference's window by the shift it has found and fits again. That reads 0.497, and once more gives 0.500.</p>
+
+<h3>The gain, and a trap</h3>
+<p>The obvious way to find the gain is to plot every pixel of <var>y</var> against the same pixel of <var>x</var> and take the slope of the best line. On a softened picture that slope is wrong. A small case shows why.</p>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><msub><mi>y</mi><mi>p</mi></msub><mo>=</mo><mfrac><mrow><msub><mi>x</mi><mrow><mi>p</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>+</mo><mn>2</mn><msub><mi>x</mi><mi>p</mi></msub><mo>+</mo><msub><mi>x</mi><mrow><mi>p</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow><mrow><mn>4</mn></mrow></mfrac></mrow></math></div>
+<p>The light blur of section 8 along one axis. The weights ¼ + ½ + ¼ add up to 1, so a large bright area stays exactly as bright as it was. The contrast has not changed and the gain should read 1.</p></li>
+<li><div class="m"><math display="block"><mrow><mtext>slope</mtext><mo>=</mo><mfrac><mrow><mtext>mean of&#160;</mtext><mi>x</mi><mi>y</mi></mrow><mrow><mtext>mean of&#160;</mtext><msup><mi>x</mi><mrow><mn>2</mn></mrow></msup></mrow></mfrac><mo>=</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac></mrow></math></div>
+<p>Now take a reference of very fine detail, where neighbouring pixels are independent and have mean 0. Only the middle weight, ½, multiplies a pixel by itself. The other products average to 0. The slope reads 0.5 for a picture whose contrast did not change.</p></li>
+</ol>
+<p>The slope mixed up two things: contrast, and how much fine detail survived. Waves separate them. Ask for each frequency which share of the wave survives, and call it the transfer <var>T</var>(<var>f</var>).</p>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><mi>T</mi><mrow><mo>(</mo><mi>f</mi><mo>)</mo></mrow><mo>=</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac><mo>+</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac><mi>cos</mi><mrow><mo>(</mo><mn>2</mn><mi>π</mi><mi>f</mi><mo>)</mo></mrow><mo>=</mo><msup><mi>cos</mi><mrow><mn>2</mn></mrow></msup><mrow><mo>(</mo><mi>π</mi><mi>f</mi><mo>)</mo></mrow></mrow></math></div>
+<p>Put a wave through the blur of step 1. The two neighbours sit one pixel to each side, so together they give ¼ × 2 cos(2π<var>f</var>). The finest wave, <var>f</var> = ½, is wiped out. At <var>f</var> = ¼ half of it survives. At <var>f</var> = 0 everything does.</p></li>
+<li><div class="m"><math display="block"><mrow><mi>cos</mi><mi>u</mi><mo>≈</mo><mn>1</mn><mo>−</mo><mfrac><mrow><msup><mi>u</mi><mrow><mn>2</mn></mrow></msup></mrow><mrow><mn>2</mn></mrow></mfrac><mspace width="0.8em"/><mo>⇒</mo><mspace width="0.8em"/><mi>T</mi><mrow><mo>(</mo><mi>f</mi><mo>)</mo></mrow><mo>≈</mo><mn>1</mn><mo>−</mo><msup><mi>π</mi><mrow><mn>2</mn></mrow></msup><msup><mi>f</mi><mrow><mn>2</mn></mrow></msup></mrow></math></div>
+<p>Close to <var>f</var> = 0. The cosine has slope 0 at the top and second derivative −1, which gives the first formula. At <var>f</var> = 0.1 the exact value is 0.9045 and the short formula gives 0.9013.</p></li>
+<li class="result"><div class="m"><math display="block"><mrow><mi>T</mi><mrow><mo>(</mo><mi>f</mi><mo>)</mo></mrow><mo>≈</mo><mi>g</mi><mrow><mo>(</mo><mn>1</mn><mo>+</mo><mi>c</mi><msup><mi>f</mi><mrow><mn>2</mn></mrow></msup><mo>)</mo></mrow></mrow></math></div>
+<p>Every blur that treats left and right alike and keeps the mean looks like this near zero. There is no term with plain <var>f</var>, because <var>T</var> has the same value at <var>f</var> and −<var>f</var>. Only the number <var>c</var> differs from blur to blur. A gain <var>g</var> multiplies the whole curve.</p></li>
+</ol>
+<p>So the analyzer measures <var>T</var> for the waves below <var>f</var> = 0.1, which are 10 pixels long or longer, fits <var>g</var>(1 + <var>c</var><var>f</var>²) to them with the same kind of weights as before, and reads the gain at <var>f</var> = 0. Lost detail bends the curve and changes <var>c</var>. It does not move the start of the curve. The short formula is not exact, so the reading can still be off, by up to about 1% in our tests and sometimes by more than the stated scatter. A blur in one direction only does not fit it exactly either.</p>
+
+<figure class="demo">
+<svg class="plot" viewBox="0 0 520 262" width="520" role="img" aria-label="Share of the detail an upscaled picture keeps, against how fine the detail is. It starts at 1 and falls to 0.">
+<line class="axis" x1="46" x2="506" y1="216.0" y2="216.0"/><text x="40" y="220.0" text-anchor="end">0</text>
+<line class="grid" x1="46" x2="506" y1="166.0" y2="166.0"/><text x="40" y="170.0" text-anchor="end">0.25</text>
+<line class="grid" x1="46" x2="506" y1="116.0" y2="116.0"/><text x="40" y="120.0" text-anchor="end">0.5</text>
+<line class="grid" x1="46" x2="506" y1="66.0" y2="66.0"/><text x="40" y="70.0" text-anchor="end">0.75</text>
+<line class="grid" x1="46" x2="506" y1="16.0" y2="16.0"/><text x="40" y="20.0" text-anchor="end">1</text>
+<text x="46.0" y="234" text-anchor="middle">0</text>
+<text x="138.0" y="234" text-anchor="middle">0.1</text>
+<text x="230.0" y="234" text-anchor="middle">0.2</text>
+<text x="322.0" y="234" text-anchor="middle">0.3</text>
+<text x="414.0" y="234" text-anchor="middle">0.4</text>
+<text x="506.0" y="234" text-anchor="middle">0.5</text>
+<text x="276" y="254" text-anchor="middle">Frequency f (waves per pixel): coarse shapes on the left, fine detail on the right</text>
+<rect x="46.0" y="16" width="92.0" height="200" style="fill:var(--s1);opacity:0.1"/>
+<line class="s2 rule dash" x1="46" x2="506" y1="84.2" y2="84.2"/><text class="lab" x="506" y="78.2" text-anchor="end">slope through all pixels: 0.659</text>
+<path class="line ink" style="fill:none" d="M46.0,16.5 L50.6,16.6 L55.2,16.9 L59.8,17.4 L64.4,18.0 L69.0,18.8 L73.6,19.8 L78.2,21.0 L82.8,22.3 L87.4,23.9 L92.0,25.6 L96.6,27.5 L101.2,29.6 L105.8,31.8 L110.4,34.3 L115.0,36.9 L119.6,39.7 L124.2,42.7 L128.8,45.9 L133.4,49.2 L138.0,52.8"/><path class="line ink dash" style="fill:none" d="M138.0,52.8 L142.6,56.5 L147.2,60.4 L151.8,64.4 L156.4,68.7 L161.0,73.1 L165.6,77.8 L170.2,82.6 L174.8,87.5 L179.4,92.7 L184.0,98.0 L188.6,103.6 L193.2,109.3 L197.8,115.2 L202.4,121.2 L207.0,127.5 L211.6,133.9 L216.2,140.5 L220.8,147.3 L225.4,154.3 L230.0,161.4"/>
+<circle class="s1 dot" cx="55.2" cy="16.7" r="4"/>
+<circle class="s1 dot" cx="73.6" cy="19.9" r="4"/>
+<circle class="s1 dot" cx="92.0" cy="25.9" r="4"/>
+<circle class="s1 dot" cx="110.4" cy="34.7" r="4"/>
+<circle class="s1 dot" cx="128.8" cy="45.6" r="4"/>
+<circle class="s1 dot" cx="147.2" cy="59.2" r="4"/>
+<circle class="s1 dot" cx="165.6" cy="74.0" r="4"/>
+<circle class="s1 dot" cx="184.0" cy="88.9" r="4"/>
+<circle class="s1 dot" cx="202.4" cy="104.9" r="4"/>
+<circle class="s1 dot" cx="220.8" cy="121.0" r="4"/>
+<circle class="s1 dot" cx="239.2" cy="136.9" r="4"/>
+<circle class="s1 dot" cx="257.6" cy="150.4" r="4"/>
+<circle class="s1 dot" cx="276.0" cy="163.9" r="4"/>
+<circle class="s1 dot" cx="294.4" cy="175.2" r="4"/>
+<circle class="s1 dot" cx="312.8" cy="185.2" r="4"/>
+<circle class="s1 dot" cx="331.2" cy="192.2" r="4"/>
+<circle class="s1 dot" cx="349.6" cy="198.9" r="4"/>
+<circle class="s1 dot" cx="368.0" cy="205.6" r="4"/>
+<circle class="s1 dot" cx="386.4" cy="209.5" r="4"/>
+<circle class="s1 dot" cx="404.8" cy="209.6" r="4"/>
+<circle class="s1 dot" cx="423.2" cy="212.7" r="4"/>
+<circle class="s1 dot" cx="441.6" cy="214.7" r="4"/>
+<circle class="s1 dot" cx="460.0" cy="215.7" r="4"/>
+<circle class="s1 dot" cx="478.4" cy="215.9" r="4"/>
+<circle class="s1 dot" cx="496.8" cy="215.7" r="4"/>
+</svg>
+<div class="legend"><span><i class="s1"></i>measured share that survives</span><span><i class="ink"></i>fit below 0.1, dashed beyond it</span><span><i class="s2"></i>slope through all pixels</span></div>
+<figcaption><b>What to look for.</b> A picture of fine random detail was halved in size and enlarged again, with its contrast left alone. The dots start at 1 and fall to 0 as the detail gets finer. The fit uses only the shaded part and reads a gain of 0.997 with a stated scatter of 0.003. The slope through all pixels reads 0.659, which looks like a third of the contrast is gone.</figcaption>
+</figure>
+
+<p>The offset follows from the two means: <var>b</var> = mean(<var>y</var>) − <var>g</var> × mean(<var>x</var>). Both means must cover the same part of the scene, so the measured shift is taken out first. Otherwise a sky that gets brighter to one side would read as an offset. If the reference averages 100 levels and the test picture averages 100 as well with a gain of 0.9, the offset is 100 − 90 = 10 levels.</p>
+
+<h3>The noise that was added</h3>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><mi>y</mi><mo>−</mo><mi>g</mi><mi>x</mi><mo>=</mo><mi>b</mi><mo>+</mo><mi>n</mi></mrow></math></div>
+<p>Take the reference out, for pictures that line up. Edges and texture are in both pictures and cancel. What is left is a constant and the noise. The measured shift is not undone in this step. If it leaves too much texture behind, a check fails.</p></li>
+<li class="result"><div class="m"><math display="block"><mrow><mi>HH</mi><mrow><mo>(</mo><mi>y</mi><mo>−</mo><mi>g</mi><mi>x</mi><mo>)</mo></mrow><mo>=</mo><mi>HH</mi><mrow><mo>(</mo><mi>n</mi><mo>)</mo></mrow></mrow></math></div>
+<p>The HH filter of section 2 removes the constant, and the median rule reads the spread of what remains. The bell-curve and whiteness checks run on it as before.</p></li>
+</ol>
+<p>On a strongly textured picture with 4 levels of planted noise, the one-picture rule of section 2 reads 16.3 levels, because it takes the texture for noise. The comparison reads 4.0.</p>
+<p>When the gain is within three stated scatters of 1, or could not be read, the analyzer uses the plain difference <var>y</var> − <var>x</var>. For two 8-bit grey files that difference is a whole number, so the median on a grid from section 2 still applies.</p>
+
+<h3>What it assumes, and how it fails</h3>
+<table>
+<tr><th>It assumes</th><th>False when</th><th>Then</th></tr>
+<tr><td>The reference is clean.</td><td>The reference has noise of its own.</td><td>The variances add, as in section 1. Noise of 5 levels in each picture gives √(25 + 25) = 7.07, and the test run read 7.07.</td></tr>
+<tr><td>One shift fits the whole picture.</td><td>The test picture is scaled or rotated, or something in it moved.</td><td>Different parts of the picture show different shifts. The analyzer measures each quarter on its own and fails a check when they differ by more than 0.003 pixel per pixel of distance. In tests it marked a rotation of 0.3 degrees and a zoom of 0.4%. Smaller ones, or one object that moved, can pass and still pull the gain far off.</td></tr>
+<tr><td>Lost detail is not noise.</td><td>The test picture was blurred, denoised or enlarged.</td><td>The lost detail stays in the remainder and is counted as noise. An enlarged picture with no noise at all read 5.9 levels, and the whiteness check marked it. The check does not always notice: one enlarged with the sharper Lanczos method read 4.0 levels and passed. The planned curve of detail kept at each scale is meant to tell the two apart.</td></tr>
+<tr><td>Brightness changes along a straight line.</td><td>A tone curve or a different exposure curve.</td><td>The gain and offset describe the best straight line and miss the curve.</td></tr>
+<tr><td>Both pictures show the full range of brightness.</td><td>Noise was cut off at black or white in one of them.</td><td>Only the upward half of the noise survives near black, which pulls the gain down and the offset up. A check fails when more than 1% of the pixels are at a limit in one picture and not in the other.</td></tr>
+<tr><td>The coarse waves carry enough contrast.</td><td>Small or flat pictures.</td><td>No gain is reported. A square picture needs at least 45 pixels a side.</td></tr>
+</table>
+<p class="src">The example readings come from generated pictures with planted values, between 256 and 960 pixels a side. No real render has been measured yet.</p>
+</section>
+
+<!-- ================================================================ -->
 <section id="next">
-<h2>9. Limits and what comes next</h2>
-<p>One limit runs through every section: from a single image, random fine texture and noise are the same thing. Every method here places a bet about what scenes look like (smooth, repetitive, obeying a rule) and reports as noise whatever breaks the bet. The honest output is therefore never one number. It is a number together with the checks that say whether its bet held: how much of the image is clipped, whether the noise is white, how much scene detail was present, whether two independent methods agree.</p>
+<h2>10. Limits and what comes next</h2>
+<p>One limit runs through sections 2 to 8: from a single image, random fine texture and noise are the same thing. Every method of sections 2 to 8 places a bet about what scenes look like (smooth, repetitive, obeying a rule) and reports as noise whatever breaks the bet. The honest output is therefore never one number. It is a number together with the checks that say whether its bet held: how much of the image is clipped, whether the noise is white, how much scene detail was present, whether two independent methods agree.</p>
 <p>Not covered yet, and planned next:</p>
 <ul>
   <li><b>Ringing</b>, the ripples beside sharp edges after compression or sharpening.</li>
   <li><b>Banding</b>, visible steps in gradients that should be smooth.</li>
   <li><b>Resampling and aliasing</b>, the traces an enlargement leaves, and jagged edges.</li>
   <li><b>Noise spectrum</b>, a full description of non-white noise in place of the single ratio of section 8.</li>
-  <li><b>Comparison with a reference</b>, when a clean version of the same image exists.</li>
+  <li><b>Detail kept at each scale</b>, the whole curve of section 9 and not only its start, with a map of where the pictures differ.</li>
 </ul>
 
 <h3>Sources</h3>

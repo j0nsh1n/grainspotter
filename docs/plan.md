@@ -131,8 +131,8 @@ that turns the test red, and a picture.
 Step 1 also has a deliberate-break runner, `tools/break_checks.py`; step 2a added its own breaks to it. Step 1's
 miss rate on pictures with known truth is still to be measured (decision 5).
 
-The math for steps 1 and 3 to 7 is in `docs/math-walkthrough.html`; the page
-has no section for the reference comparison (step 2a) yet; the lead writes it. The second wave is
+The math for steps 1, 2a and 3 to 7 is in `docs/math-walkthrough.html`; step 2a
+is its section 9. The second wave is
 specified in `docs/research/` and starts with the noise spectrum, because it
 decides whether first-wave readings can be trusted on processed images.
 
