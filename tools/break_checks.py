@@ -349,7 +349,7 @@ BREAKS = [
     ('map tiles twice the size', [(DM, 'TILE = 32\n', 'TILE = 64\n')]),
     ('map brightness part leaves out the gain', [(DM, 'd = (mean_y + cy) - gain * (mean_x + cx) - offset', 'd = (mean_y + cy) - (mean_x + cx) - offset')]),
     ('map brightness part leaves out the offset', [(DM, 'd = (mean_y + cy) - gain * (mean_x + cx) - offset', 'd = (mean_y + cy) - gain * (mean_x + cx)')]),
-    ('map brightness part not times the pixels', [(DM, 'brightness_ss = np.where(has, n * d * d, 0.0)', 'brightness_ss = np.where(has, d * d, 0.0)')]),
+    ('map brightness part not times the pixels', [(DM, 'level_ss = n * d * d', 'level_ss = d * d')]),
     ('map slope over the variance of y', [(DM, 'slope = cxy / cxx\n', 'slope = cxy / cyy\n')]),
     ('map unrelated part keeps what the slope explains', [(DM, 'free = cyy - cxy * cxy / cxx\n', 'free = cyy\n')]),
     ('map slope read whatever its scatter', [(DM, '            & (spread <= MAX_SLOPE_SPREAD * abs(gain))\n', '            & (spread >= 0)\n')]),
@@ -484,6 +484,9 @@ BREAKS = [
     ("pairs: a file is opened", [(PR, "    for index, pair in enumerate(pairs):\n        try:\n", "    for index, pair in enumerate(pairs):\n        open(__file__).close()\n        try:\n")]),
     ("pairs: a thread is started", [(PR, "    for index, pair in enumerate(pairs):\n        try:\n", "    for index, pair in enumerate(pairs):\n        __import__('threading').Thread(target=int).start()\n        try:\n")]),
     ("pairs: every pair kept", [(PR, "    for index, pair in enumerate(pairs):\n        try:\n", "    for index, pair in enumerate(pairs):\n        globals().setdefault('_kept', []).append(pair)\n        try:\n")]),
+    ("rounding: a rounding tile keeps its unrelated part", [(DM, "        unrelated_ss = np.where(\n            rounding,\n            0.0,\n", "        unrelated_ss = np.where(\n            False,\n            0.0,\n")]),
+    ("rounding: a rounding brightness part is kept", [(DM, "brightness_ss = np.where(has & (level_ss > ROUNDING * uncentred), level_ss, 0.0)", "brightness_ss = np.where(has, level_ss, 0.0)")]),
+    ("rounding: a rounding tile is fitted as detail", [(DM, "        fitted = readable & ~rounding\n", "        fitted = readable\n")]),
 ]  # fmt: skip
 
 

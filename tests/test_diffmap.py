@@ -300,7 +300,7 @@ def test_pixels_within_the_kernels_reach_of_a_hole_are_dropped_only_along_the_mo
 # ---------- the top tiles ----------
 
 
-def test_the_top_tiles_are_the_five_with_most_of_the_squared_difference_and_name_their_part():
+def test_the_top_tiles_are_the_ones_with_a_difference_in_order_and_name_their_part():
     shape = (256, 256)
     x = texture(shape, 8)
     y = x.copy()
@@ -309,7 +309,8 @@ def test_the_top_tiles_are_the_five_with_most_of_the_squared_difference_and_name
     y[192:224, 32:64] = 0.5 + 0.2 * (x[192:224, 32:64] - 0.5)  # lost detail (t = 0.2)
     split = split_tiles(x, y, np.ones(shape, bool))
     found = top_tiles(split)
-    assert len(found) == 5
+    # Three tiles differ; every other tile is a copy, which holds nothing (not even rounding).
+    assert len(found) == 3
     shares = [t["share"] for t in found]
     assert shares == sorted(shares, reverse=True) and sum(shares) <= 1 + 1e-12
     by_corner = {(t["x"], t["y"]): t for t in found}
@@ -1173,3 +1174,45 @@ def test_the_band_slopes_over_the_gain_are_divided_by_a_gain_that_is_not_one():
     s = split_tiles(x, y, usable, 0.5, 0.0)
     assert np.allclose(s.bands_over_gain()[0], 0.2, atol=1e-5)
     assert np.allclose(s.bands_over_gain()[1:], 1.0, atol=1e-5)
+
+
+# ---------- identical pictures ----------
+
+
+def test_identical_pictures_hold_no_difference_even_when_the_fitted_gain_is_off_by_rounding():
+    x = scene((192, 192), seed=2)  # float values: the fitted gain comes out as 1 + 9e-16
+    found, r = compared(x, x.copy())
+    assert r["gain"].value != 1.0 and abs(r["gain"].value - 1) < 1e-12
+    split = found.difference_map.split
+    assert split.total_ss == 0 and split.part_ss("unrelated") == 0
+    assert split.part_ss("brightness") == 0 and split.part_ss("detail") == 0
+    assert found.difference_map.top() == []
+    assert "do not differ" in where_line(found.difference_map, 255.0)
+    for name in ("difference_brightness", "difference_detail", "difference_unrelated"):
+        assert r[name].value == 0
+    assert r["difference_unrelated"].details["total_mean_square"] == 0
+    assert r["difference_unrelated"].details["unrelated_share"] is None
+
+
+def test_the_command_says_that_identical_pictures_do_not_differ(tmp_path, capsys):
+    x = scene((192, 192), seed=2)
+    np.save(tmp_path / "a.npy", x)
+    np.save(tmp_path / "b.npy", x.copy())
+    out = tmp_path / "r.json"
+    assert (
+        main([str(tmp_path / "a.npy"), "--reference", str(tmp_path / "b.npy"), "--out", str(out)])
+        == 0
+    )
+    text = capsys.readouterr().out
+    assert "the aligned pictures do not differ" in text and "mostly" not in text
+    block = json.loads(out.read_text())["comparison"]["difference_map"]
+    assert block["total_mean_square"] == 0 and block["top_tiles"] == []
+
+
+def test_a_brightness_part_that_is_rounding_is_zero_and_a_real_one_is_kept():
+    x = texture((64, 64), 1)
+    usable = np.ones(x.shape, bool)
+    off = split_tiles(x, x + 1e-5, usable)  # 1e-5 of full scale: small but real
+    assert off.part_ss("brightness") > 0
+    rounding = split_tiles(x, x * (1 + 1e-15) + 1e-17, usable)
+    assert rounding.part_ss("brightness") == 0 and rounding.total_ss == 0

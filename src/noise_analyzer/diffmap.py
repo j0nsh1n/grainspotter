@@ -51,7 +51,9 @@ FLAT_SD = 1e-6
 BAND_SIGMAS = (0.7, 1.4)
 BAND_NAMES = ("fine", "middle", "coarse")
 # A tile whose squared difference is under this share of its own variance is rounding, not
-# difference (float64 sums of squares keep about 16 digits).
+# difference (float64 sums of squares keep about 16 digits); the same share of its uncentred sum
+# of y^2 for the brightness part. Such a tile holds 0 in every part, so identical pictures that
+# a fitted gain of 1 - 1e-15 leaves apart still report no difference.
 ROUNDING = 1e-13
 # A direction of the three bands whose eigenvalue is below this share of the largest is not held.
 RANK_TOL = 1e-9
@@ -456,10 +458,18 @@ def split_tiles(
         covariance = np.einsum("...ji,...i->...j", vectors**2, inverse)
         used_rank = np.where(readable, rank, 0)
         detail_ss = np.where(fitted, detail, 0.0)
-        unrelated_ss = np.where(fitted, np.maximum(taken - detail_ss, 0), np.maximum(taken, 0))
+        unrelated_ss = np.where(
+            rounding,
+            0.0,
+            np.where(fitted, np.maximum(taken - detail_ss, 0), np.maximum(taken, 0)),
+        )
         variance = unrelated_ss / (n - 1 - used_rank)
         u = np.where(n >= 2, np.sqrt(variance), np.nan)
-        brightness_ss = np.where(has, n * d * d, 0.0)
+        # A brightness part that is rounding, a share of the tile's own uncentred sum of y^2,
+        # is no difference either (a gain of 1 - 1e-15 leaves 1e-16 of the level).
+        level_ss = n * d * d
+        uncentred = syy + 2 * cy * sy + n * cy * cy
+        brightness_ss = np.where(has & (level_ss > ROUNDING * uncentred), level_ss, 0.0)
         band_scatter = np.sqrt(variance[..., None] * covariance)
         given = (
             readable[..., None]
