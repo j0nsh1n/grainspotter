@@ -36,6 +36,17 @@ taken out, the height over the floor, and which other patterns are its multiples
 measures the pattern again in each of the four quarters of the picture and says whether the
 amplitude and the phase hold there, to tell a pattern of the whole frame from one of a part of the
 scene. Nothing here calls a pattern a fault.
+
+A real picture's spectrum is its own mirror image: a wave at f has a twin at -f, and the transform
+keeps half of them. For almost every wave that changes nothing, as the twin is far off. But a
+wave at half a cycle per pixel in a direction (a checkerboard, or lines on every second column or
+row) is its own twin, and one within a few bins of it overlaps its twin. There the single peak is
+not half the wave's amplitude, its phase can only be 0 or pi, and the position found from the
+neighbouring bins is wrong. For these the module fits a real wave to the windowed picture
+directly (a cosine and a sine term at the frequency, solved together, so the twin is part of the
+fit), puts a wave that sits on such a bin exactly there, and for one a little off it searches the
+frequency for the best fit. A wave exactly at half a cycle per pixel is seen only at its samples,
+so what is reported is the amplitude of the sampled pattern, A |cos(phase)|.
 """
 
 import math
@@ -92,6 +103,9 @@ HOLD_PHASE = 0.35
 # the frequency may differ from the whole picture's by this many.
 QUARTER_STEP = 0.5
 HOLD_FREQUENCY = 0.35
+# A wave this near its mirror image (bins of the whole picture, in both directions) but not on a
+# bin that is its own mirror image is blurred into it in a quarter, which cannot measure it.
+QUARTER_BLUR_BINS = 2.0
 # A quarter needs this many cycles of the pattern across it to say anything.
 MIN_QUARTER_CYCLES = 3.0
 # Along an axis a pattern closer than this many bins to no change has no period worth giving.
@@ -100,6 +114,18 @@ NO_PERIOD_BINS = 0.25
 AXIS_TOLERANCE = 1.0
 # How far from an integer multiple a pattern may sit, in bins, and still be called one.
 MULTIPLE_TOLERANCE = 0.75
+# A wave whose mirror image lies within this many bins, in both directions, overlaps it.
+MIRROR_BINS = 5.0
+# In the fit of a real wave, a direction whose weight is under this share of the window sum is
+# left undetermined (a wave exactly at half a cycle per pixel has no sine term to fit).
+FIT_TOLERANCE = 1e-3
+# A wave that the fit finds within this many bins of a frequency that is its own mirror image
+# is on it.
+SNAP_BINS = 0.1
+# The first step of a quarter's search for the frequency of a wave that overlaps its mirror image.
+QUARTER_NEAR_STEP = 0.125
+# Halvings of the step in the search for the frequency of a wave that overlaps its mirror image.
+SEARCH_STEPS = 5
 
 BLIND_SPOTS = (
     "a pattern slower than 6 cycles across the picture, which is left to the scene",
@@ -112,6 +138,9 @@ BLIND_SPOTS = (
     "and marked as maybe scene when it does not hold in all four quarters, and a straight-on "
     "scene that does hold is listed without that mark",
     "a pattern of two or three frequencies that the picture's size puts closer than 3 bins",
+    "a wave at exactly half a cycle per pixel (a checkerboard, lines on every second column or "
+    "row), which is seen only at its samples: its amplitude is that of the samples, the wave's "
+    "amplitude times |cos(phase)|, and one whose samples are all zero is not there to be found",
 )
 
 
@@ -518,7 +547,8 @@ def _find_whole(
     own[0] = True
     if cols % 2 == 0:
         own[-1] = True
-    inside &= ~(own[None, :] & (v_all[:, None] < 0))
+    # (With an even height the row at -rows / 2 has no twin: it is its own mirror image.)
+    inside &= ~(own[None, :] & (v_all[:, None] < 0) & (v_all[:, None] >= -((rows - 1) // 2)))
     tested = int(inside.sum())
 
     n_block = least
@@ -618,12 +648,20 @@ def _phasors(
     return np.sum(ey * (t[:, :k] + 1j * t[:, k:]), axis=0)
 
 
+MIRROR_NOTE = "too near half a cycle per pixel for a quarter to tell the wave from its mirror image"
+
+
+def _unmeasured(note: str) -> tuple[Quarter, ...]:
+    return tuple(Quarter(name, None, None, None, False, note) for name in QUARTER_NAMES)
+
+
 def _quarters(
     data: np.ndarray,
     valid: np.ndarray,
     fx: np.ndarray,
     fy: np.ndarray,
     noise_density: np.ndarray,
+    exact: np.ndarray | None = None,
 ) -> list[tuple[Quarter, ...]]:
     """Each pattern measured again in the four quarters of the picture.
 
@@ -633,9 +671,15 @@ def _quarters(
     frequency, half a bin of the quarter either side, and takes its amplitude there, so that a
     frequency the whole picture got slightly wrong does not lower it. `noise_density` is the
     power the floor gives per unit of squared window, so that each quarter's own scatter is known.
+    A pattern near its own mirror image (and one `exact`ly on a bin that is its own mirror image,
+    which keeps its frequency) is measured by the fit of a real wave instead.
     """
     rows, cols = data.shape
     k = fx.size
+    on_bin = np.zeros(k, dtype=bool) if exact is None else exact
+    gap_u, gap_v = _mirror_gap(fx, fy, rows, cols)
+    blurred = (gap_u <= QUARTER_BLUR_BINS) & (gap_v <= QUARTER_BLUR_BINS) & ~on_bin
+    near = _near_mirror(fx, fy, rows, cols, 2 * MIRROR_BINS)
     row_cut, col_cut = rows // 2, cols // 2
     spans = (
         (slice(0, row_cut), slice(0, col_cut)),
@@ -661,6 +705,7 @@ def _quarters(
             continue
         z = np.where(ok, block, 0.0)
         z = z - float((w * z).sum() / s1)
+        sep = (_hann(n_y), _hann(n_x)) if bool(ok.all()) else None
         qx, qy = xs[rx], ys[ry]
         c0 = _phasors(z, w, qx, qy, fx, fy)
         step = QUARTER_STEP
@@ -674,28 +719,44 @@ def _quarters(
         best = np.abs(_phasors(z, w, qx, qy, fx + dx / n_x, fy + dy / n_y))
         amp = 2 * best / s1
         spread = np.sqrt(2 * noise_density * s2) / s1
+        clean = np.sqrt(np.maximum(amp**2 - 2 * spread**2, 0.0))
+        phase = np.angle(c0)
+        if near.any():
+            idx = np.nonzero(near)[0]
+            gx, gy = fx[idx], fy[idx]
+            sx, sy = gx.copy(), gy.copy()
+            free = ~on_bin[idx]
+            if free.any():
+                # small steps: a quarter's two tops are closer together than half a bin
+                sx[free], sy[free] = _search(
+                    z, w, sep, qx, qy, gx[free], gy[free], n_x, n_y, s1, QUARTER_NEAR_STEP
+                )
+            got, scatter, trace, _ = _fit_wave(
+                z, w, sep, qx, qy, sx, sy, s1, s2, noise_density[idx]
+            )
+            # the phase is taken at the whole picture's frequency, as for any other pattern
+            turn = _fit_wave(z, w, sep, qx, qy, gx, gy, s1, s2, noise_density[idx])[3]
+            clean, spread, phase = clean.copy(), spread.copy(), phase.copy()
+            dx, dy = dx.copy(), dy.copy()
+            clean[idx] = np.sqrt(np.maximum(got**2 - trace, 0.0))
+            spread[idx], phase[idx] = scatter, turn
+            dx[idx], dy[idx] = (sx - gx) * n_x, (sy - gy) * n_y
         cycles = n_x * np.abs(fx) + n_y * np.abs(fy)
         for j in range(k):
             if cycles[j] < MIN_QUARTER_CYCLES:
                 measured[j].append(None)
                 continue
-            clean = math.sqrt(max(amp[j] ** 2 - 2 * spread[j] ** 2, 0.0))
             measured[j].append(
-                (clean, float(spread[j]), float(np.angle(c0[j])), float(dx[j]), float(dy[j]))
+                (float(clean[j]), float(spread[j]), float(phase[j]), float(dx[j]), float(dy[j]))
             )
     out: list[tuple[Quarter, ...]] = []
     for j in range(k):
         got = measured[j]
         if any(g is None for g in got):
-            out.append(
-                tuple(
-                    Quarter(
-                        name, None, None, None, False,
-                        "fewer than 3 cycles of the pattern across the quarter",
-                    )
-                    for name in QUARTER_NAMES
-                )
-            )  # fmt: skip
+            out.append(_unmeasured("fewer than 3 cycles of the pattern across the quarter"))
+            continue
+        if blurred[j]:
+            out.append(_unmeasured(MIRROR_NOTE))
             continue
         rows_j = [g for g in got if g is not None]
         reference = float(np.median([g[0] for g in rows_j]))
@@ -729,6 +790,129 @@ def _quarters(
             )
         out.append(tuple(quarters))
     return out
+
+
+def _wrap(f: np.ndarray) -> np.ndarray:
+    """A frequency brought to -1/2 < f <= 1/2: sampling cannot tell f from f + 1."""
+    return f - np.ceil(f - 0.5)
+
+
+def _fold(fx: np.ndarray, fy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The frequency of a wave in its one standard form: both parts within half a cycle per
+    pixel, the wave and its mirror image taken as one with fx > 0 (or fx = 0 and fy >= 0), and at
+    exactly half a cycle across, where the wave and its mirror image are the same samples,
+    fy >= 0."""
+    fx, fy = _wrap(np.asarray(fx, dtype=float)), _wrap(np.asarray(fy, dtype=float))
+    flip = (fx < 0) | ((fx == 0) & (fy < 0))
+    fx, fy = np.where(flip, -fx, fx), np.where(flip, -fy, fy)
+    fx, fy = np.where(fx < -0.5 + 1e-12, 0.5, fx), np.where(fy < -0.5 + 1e-12, 0.5, fy)
+    fy = np.where(np.abs(fx - 0.5) < 1e-9, np.abs(fy), fy)
+    return fx + 0.0, fy + 0.0
+
+
+def _mirror_gap(
+    fx: np.ndarray, fy: np.ndarray, rows: int, cols: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Bins between a wave and its mirror image (-f) along each axis, folded by the sampling."""
+    gu, gv = 2 * fx * cols, 2 * fy * rows
+    gu, gv = gu - cols * np.round(gu / cols), gv - rows * np.round(gv / rows)
+    return np.abs(gu), np.abs(gv)
+
+
+def _near_mirror(
+    fx: np.ndarray, fy: np.ndarray, rows: int, cols: int, bins: float = MIRROR_BINS
+) -> np.ndarray:
+    gu, gv = _mirror_gap(fx, fy, rows, cols)
+    return (gu <= bins) & (gv <= bins)
+
+
+Separable = tuple[np.ndarray, np.ndarray] | None
+
+
+def _window_phasors(
+    weight: np.ndarray, sep: Separable, xs: np.ndarray, ys: np.ndarray,
+    fx: np.ndarray, fy: np.ndarray, power: int,
+) -> np.ndarray:  # fmt: skip
+    """The windowed sum of the window's own `power` against a wave at each (fx, fy). A window
+    that is a product of a column part and a row part (no pixel left out) gives it from two
+    short sums."""
+    if sep is None:
+        return _phasors(np.ones_like(weight), weight**power, xs, ys, fx, fy)
+    wy, wx = sep
+    ex = (wx**power)[:, None] * np.exp(-2j * np.pi * xs[:, None] * fx[None, :])
+    ey = (wy**power)[:, None] * np.exp(-2j * np.pi * ys[:, None] * fy[None, :])
+    return ex.sum(axis=0) * ey.sum(axis=0)
+
+
+def _normal_equations(
+    z: np.ndarray, weight: np.ndarray, sep: Separable, xs: np.ndarray, ys: np.ndarray,
+    fx: np.ndarray, fy: np.ndarray, s1: float,
+) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
+    """The windowed least squares of z on cos and sin of a wave at each (fx, fy): the 2 x 2
+    matrix M and the right side r. The wave's mirror image is in M, so that a wave that overlaps
+    it is fitted as one real wave."""
+    p = _phasors(z, weight, xs, ys, fx, fy)
+    q = _window_phasors(weight, sep, xs, ys, 2 * fx, 2 * fy, 1)
+    m = np.empty((fx.size, 2, 2))
+    m[:, 0, 0] = (s1 + q.real) / 2
+    m[:, 1, 1] = (s1 - q.real) / 2
+    m[:, 0, 1] = m[:, 1, 0] = -q.imag / 2
+    return m, np.stack([p.real, -p.imag], axis=1)
+
+
+def _solve(m: np.ndarray, r: np.ndarray, s1: float) -> tuple[np.ndarray, np.ndarray]:
+    """The fit (a, b) of a cos + b sin from M and r, and the pseudo-inverse of M: a direction
+    that the window cannot tell from the other is dropped, not divided by nearly zero."""
+    values, vectors = np.linalg.eigh(m)
+    keep = values > FIT_TOLERANCE * s1
+    inverse = np.where(keep, 1.0 / np.where(keep, values, 1.0), 0.0)
+    pinv = (vectors * inverse[:, None, :]) @ vectors.transpose(0, 2, 1)
+    return np.einsum("kij,kj->ki", pinv, r), pinv
+
+
+def _fit_wave(
+    z: np.ndarray, weight: np.ndarray, sep: Separable, xs: np.ndarray, ys: np.ndarray,
+    fx: np.ndarray, fy: np.ndarray, s1: float, s2: float, noise: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:  # fmt: skip
+    """A real wave fitted at each (fx, fy): its amplitude, the scatter of the amplitude from
+    noise of variance `noise` per pixel, the noise's share in the squared amplitude (the trace of
+    the covariance) and the phase (the angle of a - i b)."""
+    m, r = _normal_equations(z, weight, sep, xs, ys, fx, fy, s1)
+    coef, pinv = _solve(m, r, s1)
+    q2 = _window_phasors(weight, sep, xs, ys, 2 * fx, 2 * fy, 2)
+    n = np.empty_like(m)
+    n[:, 0, 0] = (s2 + q2.real) / 2
+    n[:, 1, 1] = (s2 - q2.real) / 2
+    n[:, 0, 1] = n[:, 1, 0] = -q2.imag / 2
+    cov = noise[:, None, None] * (pinv @ n @ pinv.transpose(0, 2, 1))
+    amplitude = np.hypot(coef[:, 0], coef[:, 1])
+    direction = np.where(
+        amplitude[:, None] > 0, coef / np.maximum(amplitude, 1e-300)[:, None], [[1.0, 0.0]]
+    )
+    scatter = np.sqrt(np.maximum(np.einsum("ki,kij,kj->k", direction, cov, direction), 0.0))
+    trace = np.trace(cov, axis1=1, axis2=2)
+    return amplitude, scatter, trace, np.arctan2(-coef[:, 1], coef[:, 0])
+
+
+def _search(
+    z: np.ndarray, weight: np.ndarray, sep: Separable, xs: np.ndarray, ys: np.ndarray,
+    fx: np.ndarray, fy: np.ndarray, n_x: int, n_y: int, s1: float, step: float = 0.5,
+) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
+    """The frequency near (fx, fy) at which a real wave explains the most of the windowed picture,
+    found by parabolas through values `step` of a bin (of n_x, n_y bins) either side, the step
+    halving SEARCH_STEPS times. Twice `step` either way is reached."""
+    k = fx.size
+    for _ in range(SEARCH_STEPS):
+        sx, sy = step / n_x, step / n_y
+        gx = np.concatenate([fx, fx - sx, fx + sx, fx, fx])
+        gy = np.concatenate([fy, fy, fy, fy - sy, fy + sy])
+        m, r = _normal_equations(z, weight, sep, xs, ys, gx, gy, s1)
+        coef, _ = _solve(m, r, s1)
+        mid, left, right, down, up = np.sum(coef * r, axis=1).reshape(5, k)
+        fx = fx + _parabola(left, mid, right) * sx
+        fy = fy + _parabola(down, mid, up) * sy
+        step /= 2
+    return fx, fy
 
 
 def _parabola(left: np.ndarray, centre: np.ndarray, right: np.ndarray) -> np.ndarray:
@@ -776,7 +960,15 @@ def _describe(
     loss = _hann_kernel(delta_u) * _hann_kernel(delta_v)
     amplitude = 2 * np.sqrt(peak) / (s1 * loss)
     spread = np.sqrt(2 * floor_here) / s1
-    quarters = _quarters(data, valid, fx, fy, floor_here / s2) if with_quarters else [()] * v.size
+    exact = np.zeros(v.size, dtype=bool)
+    near = _near_mirror(fx, fy, rows, cols)
+    if near.any():
+        fx, fy, amplitude, spread, exact = _refit_near(
+            near, data, valid, v, u, fx, fy, amplitude, spread, floor_here, s1, s2
+        )
+    quarters = (
+        _quarters(data, valid, fx, fy, floor_here / s2, exact) if with_quarters else [()] * v.size
+    )
 
     k = v.size
     radius = np.hypot(fx, fy)
@@ -823,12 +1015,52 @@ def _describe(
     return tuple(patterns)
 
 
+def _refit_near(
+    near: np.ndarray, data: np.ndarray, valid: np.ndarray, v: np.ndarray, u: np.ndarray,
+    fx: np.ndarray, fy: np.ndarray, amplitude: np.ndarray, spread: np.ndarray,
+    floor_here: np.ndarray, s1: float, s2: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:  # fmt: skip
+    """The frequency, amplitude and scatter of the patterns that overlap their own mirror image,
+    from a fit of one real wave to the windowed picture (see the module text). The frequency is
+    searched near the bin; one that comes out within SNAP_BINS of a bin that is its own mirror
+    image is put exactly on it. Also returns which patterns sit exactly on such a bin."""
+    rows, cols = data.shape
+    idx = np.nonzero(near)[0]
+    on_bin = (np.mod(2 * v[idx], rows) == 0) & (np.mod(2 * u[idx], cols) == 0)
+    gx, gy = u[idx] / cols, v[idx] / rows
+    wy, wx = _hann(rows), _hann(cols)
+    weight = (wy[:, None] * wx[None, :]) * valid
+    sep = (wy, wx) if bool(valid.all()) else None
+    z = data - float((weight * data).sum() / s1)
+    xs, ys = np.arange(cols) - (cols - 1) / 2, np.arange(rows) - (rows - 1) / 2
+    # The fit is the same either side of a point that is its own mirror image, with a valley on
+    # it when the wave is a quarter bin off, so the search of a wave on such a bin starts a
+    # quarter bin off it with small steps, where the others start on their bin with half-bin ones.
+    for chosen, shift, step in ((on_bin, 0.25, 0.125), (~on_bin, 0.0, 0.5)):
+        if chosen.any():
+            gx[chosen], gy[chosen] = _search(
+                z, weight, sep, xs, ys, gx[chosen] + shift / cols, gy[chosen] + shift / rows,
+                cols, rows, s1, step,
+            )  # fmt: skip
+    # A wave that the fit cannot tell from one at 0 or half a cycle per pixel, which is its own
+    # mirror image, is at it: on a bin where one lies, or between bins for an odd size.
+    own_x, own_y = np.round(2 * gx) / 2, np.round(2 * gy) / 2
+    snap = (np.abs(gx - own_x) * cols <= SNAP_BINS) & (np.abs(gy - own_y) * rows <= SNAP_BINS)
+    gx, gy = np.where(snap, own_x, gx), np.where(snap, own_y, gy)
+    got, scatter, _, _ = _fit_wave(z, weight, sep, xs, ys, gx, gy, s1, s2, floor_here[idx] / s2)
+    fx, fy, amplitude, spread = fx.copy(), fy.copy(), amplitude.copy(), spread.copy()
+    fx[idx], fy[idx] = _fold(gx, gy)
+    amplitude[idx], spread[idx] = got, scatter
+    exact = np.zeros(fx.size, dtype=bool)
+    exact[idx] = snap
+    return fx, fy, amplitude, spread, exact
+
+
 def _verdict(quarters: tuple[Quarter, ...], axis: str | None) -> tuple[bool, str]:
     """Whether a pattern may be part of the scene, and why."""
     if any(q.amplitude is None for q in quarters):
         return True, (
-            "it has fewer than 3 cycles across a quarter of the picture, so it cannot be "
-            "shown to run across the whole frame"
+            f"its quarters cannot show it running across the whole frame: {quarters[0].note}"
         )
     failed = [q for q in quarters if not q.holds]
     if failed:
@@ -1050,15 +1282,18 @@ def _tile_grid(rows: int, cols: int) -> tuple[int, int, int] | None:
     return None if gy < 2 or gx < 2 else (size, gy, gx)
 
 
+def _alias_gap(fx1: Any, fy1: Any, fx2: Any, fy2: Any) -> Any:
+    """How far apart two frequencies are, in cycles per pixel, a wave and its mirror image and a
+    frequency and the one that sampling cannot tell from it counting as one."""
+    dx, dy = _wrap(fx1 - fx2), _wrap(fy1 - fy2)
+    mx, my = _wrap(fx1 + fx2), _wrap(fy1 + fy2)
+    return np.minimum(np.hypot(dx, dy), np.hypot(mx, my))
+
+
 def _link(fx: np.ndarray, fy: np.ndarray, size: int) -> np.ndarray:
     """Which tile patterns are neighbours in frequency, within TILE_LINK bins of a tile, a wave
     and its mirror image counting as one."""
-    dx = fx[:, None] - fx[None, :]
-    dy = fy[:, None] - fy[None, :]
-    mx = fx[:, None] + fx[None, :]
-    my = fy[:, None] + fy[None, :]
-    near = np.minimum(np.hypot(dx, dy), np.hypot(mx, my)) * size
-    return near <= TILE_LINK
+    return _alias_gap(fx[:, None], fy[:, None], fx[None, :], fy[None, :]) * size <= TILE_LINK
 
 
 def _clusters(adjacent: np.ndarray) -> list[list[int]]:
@@ -1145,11 +1380,8 @@ def _part_patterns(
 
 
 def _same_wave(tile_pattern: Pattern, whole: Pattern, size: int) -> bool:
-    near = min(
-        math.hypot(tile_pattern.fx - whole.fx, tile_pattern.fy - whole.fy),
-        math.hypot(tile_pattern.fx + whole.fx, tile_pattern.fy + whole.fy),
-    )
-    return near * size <= TILE_LINK
+    near = _alias_gap(tile_pattern.fx, tile_pattern.fy, whole.fx, whole.fy)
+    return float(near) * size <= TILE_LINK
 
 
 def _part_why(tiles: int, total: int, size: int, region: tuple[int, int, int, int]) -> str:

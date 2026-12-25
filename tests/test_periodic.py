@@ -591,7 +591,7 @@ def test_the_command_prints_one_line_writes_the_block_and_the_spectrum(tmp_path,
     assert "1 found" in lines[0] and "period 7.99" in lines[0] and "whole frame" in lines[0]
     report = json.loads(out.read_text())
     assert report["repeating_patterns"]["patterns_found"] == 1
-    assert report["results"][-1]["name"] == "periodic_peaks" and report["results"][-1]["value"] == 1
+    assert next(r for r in report["results"] if r["name"] == "periodic_peaks")["value"] == 1
     assert Image.open(spec).format == "PNG"
     assert f"spectrum written to {spec}" in text
 
@@ -959,3 +959,166 @@ def test_a_wave_is_found_through_pixels_that_hold_nan_even_when_none_is_marked_i
     found = waves_of(luma)
     assert found.reason is None and found.count == 1
     assert found.patterns[0].period == pytest.approx(8.0, rel=0.01)
+
+
+# --- waves that are their own mirror image: half a cycle per pixel ---------------------------
+
+
+def cosine(shape, fx, fy, amplitude, phase=0.0):
+    yy, xx = grid(shape)
+    return amplitude * np.cos(2 * np.pi * (fx * xx + fy * yy) + phase)
+
+
+def only_pattern(found):
+    assert found.count == 1 and len(found.patterns) == 1
+    assert found.patterns[0].scope == "whole picture"
+    return found.patterns[0]
+
+
+@pytest.mark.parametrize("shape", [(1024, 1024), (512, 640), (1023, 1021), (1024, 1021)])
+def test_a_checkerboard_reads_its_amplitude_once_holds_in_all_quarters_and_is_listed_once(shape):
+    luma = noise(shape, 90, 4.0, 120.0) + cosine(shape, 0.5, 0.5, 2.0)
+    p = only_pattern(waves_of(luma))
+    assert p.amplitude == pytest.approx(2.0, abs=4 * p.amplitude_spread + 0.02)
+    assert p.period == pytest.approx(math.sqrt(2), rel=1e-3)
+    assert abs(p.direction) == pytest.approx(45.0, abs=0.1)
+    assert not p.may_be_scene
+    assert all(q.holds for q in p.quarters)
+    assert p.amplitude_spread < 0.02
+
+
+@pytest.mark.parametrize("shape", [(1024, 1024), (512, 640), (1023, 1021)])
+def test_lines_on_every_second_column_or_row_read_their_amplitude_and_hold(shape):
+    for fx, fy, axis in ((0.5, 0.0, "x"), (0.0, 0.5, "y")):
+        luma = noise(shape, 91, 4.0, 120.0) + cosine(shape, fx, fy, 2.0)
+        p = only_pattern(waves_of(luma))
+        assert p.amplitude == pytest.approx(2.0, abs=4 * p.amplitude_spread + 0.03)
+        assert p.period == pytest.approx(2.0, rel=1e-3)
+        assert p.along_axis == axis and not p.may_be_scene
+        assert all(q.holds for q in p.quarters)
+
+
+@pytest.mark.parametrize("shape", [(1024, 1024), (1023, 1021)])
+@pytest.mark.parametrize("period", [2.0, 2.01, 2.1])
+def test_a_wave_close_to_half_a_cycle_per_pixel_reads_its_period_and_amplitude(shape, period):
+    luma = noise(shape, 92, 4.0, 120.0) + cosine(shape, 1 / period, 0.0, 2.0)
+    p = only_pattern(waves_of(luma))
+    assert p.period == pytest.approx(period, rel=1e-3)
+    assert p.amplitude == pytest.approx(2.0, abs=4 * p.amplitude_spread + 0.06)
+    assert not p.may_be_scene and all(q.holds for q in p.quarters)
+
+
+@pytest.mark.parametrize("shape", [(1024, 1024), (1023, 1021)])
+@pytest.mark.parametrize("period", [2.001, 2.002])
+def test_a_wave_within_two_bins_of_its_mirror_is_read_whole_and_not_judged_by_its_quarters(
+    shape, period
+):
+    luma = noise(shape, 93, 4.0, 120.0) + cosine(shape, 1 / period, 0.0, 2.0)
+    p = only_pattern(waves_of(luma))
+    assert p.period == pytest.approx(period, abs=3e-4)
+    assert p.amplitude == pytest.approx(2.0, abs=4 * p.amplitude_spread + 0.15)
+    # a quarter's lobe is twice as wide, and cannot tell the wave from its mirror image there
+    assert p.may_be_scene and "mirror image" in p.why and "cannot show it running" in p.why
+    assert all(q.amplitude is None and "mirror image" in q.note for q in p.quarters)
+
+
+@pytest.mark.parametrize("phase", [0.0, 0.3, 1.0])
+def test_at_half_a_cycle_the_amplitude_is_that_of_the_samples_a_times_cos_of_the_phase(phase):
+    shape = (512, 512)
+    luma = noise(shape, 94, 1.0, 120.0) + cosine(shape, 0.5, 0.5, 2.0, phase)
+    p = only_pattern(waves_of(luma))
+    assert p.amplitude == pytest.approx(2.0 * math.cos(phase), abs=4 * p.amplitude_spread + 0.01)
+    assert (p.fx, p.fy) == (0.5, 0.5)
+
+
+def test_a_wave_whose_samples_are_all_zero_is_not_there():
+    shape = (512, 512)
+    luma = noise(shape, 95, 1.0, 120.0) + cosine(shape, 0.5, 0.5, 2.0, math.pi / 2)
+    assert waves_of(luma).count == 0
+
+
+def test_waves_with_half_a_cycle_one_way_and_another_frequency_the_other_read_as_before():
+    shape = (512, 512)
+    for fx, fy in ((0.5, 0.2), (0.499, 0.2), (0.3, 0.5), (0.3, 0.499), (0.5, 0.49)):
+        luma = noise(shape, 96, 3.0, 120.0) + cosine(shape, fx, fy, 2.0)
+        p = only_pattern(waves_of(luma))
+        assert p.amplitude == pytest.approx(2.0, abs=4 * p.amplitude_spread + 0.03), (fx, fy)
+        assert not p.may_be_scene, (fx, fy)
+
+
+def test_a_checkerboard_and_a_stripe_are_two_patterns_each_with_its_own_amplitude():
+    shape = (512, 512)
+    luma = (
+        noise(shape, 97, 3.0, 120.0) + cosine(shape, 0.5, 0.5, 2.0) + cosine(shape, 1 / 8, 0, 3.0)
+    )
+    found = waves_of(luma)
+    assert found.count == 2
+    by_period = {round(p.period, 2): p for p in found.patterns}
+    assert by_period[1.41].amplitude == pytest.approx(2.0, abs=0.05)
+    assert by_period[8.0].amplitude == pytest.approx(3.0, abs=0.05)
+
+
+def test_the_checkerboard_pattern_is_not_listed_again_as_a_pattern_of_part_of_the_picture():
+    shape = (1024, 1024)
+    found = waves_of(noise(shape, 98, 4.0, 120.0) + cosine(shape, 0.5, 0.5, 2.0))
+    assert [p.scope for p in found.patterns] == ["whole picture"]
+
+
+def test_a_frequency_has_one_standard_form_whatever_its_sign_or_whole_cycles():
+    fold = periodic_module._fold
+    for given, want in (
+        ((0.5, -0.5), (0.5, 0.5)),
+        ((-0.5, -0.5), (0.5, 0.5)),
+        ((0.0, -0.5), (0.0, 0.5)),
+        ((-0.3, 0.2), (0.3, -0.2)),
+        ((0.7, 0.1), (0.3, -0.1)),
+        ((0.5, -0.2), (0.5, 0.2)),
+    ):
+        got = fold(np.array([given[0]]), np.array([given[1]]))
+        assert (float(got[0][0]), float(got[1][0])) == pytest.approx(want, abs=1e-12), given
+
+
+def test_frequencies_that_sampling_or_the_mirror_makes_one_are_no_distance_apart():
+    gap = periodic_module._alias_gap
+    assert gap(0.5, 0.5, 0.5, -0.5) == pytest.approx(0.0, abs=1e-12)
+    assert gap(0.5, 0.49, 0.5, -0.49) == pytest.approx(0.0, abs=1e-12)
+    assert gap(0.3, 0.1, -0.3, -0.1) == pytest.approx(0.0, abs=1e-12)
+    assert gap(0.3, 0.1, 1.3, 0.1) == pytest.approx(0.0, abs=1e-12)
+    assert gap(0.3, 0.1, 0.3, 0.2) == pytest.approx(0.1, abs=1e-12)
+
+
+def test_a_wave_and_its_mirror_image_overlap_only_near_the_few_points_that_are_their_own():
+    gap = periodic_module._near_mirror
+    assert gap(np.array([0.5]), np.array([0.0]), 1024, 1024)[0]
+    assert gap(np.array([0.5]), np.array([0.5]), 1024, 1024)[0]
+    assert gap(np.array([0.5 - 2 / 1024]), np.array([2 / 1024]), 1024, 1024)[0]
+    assert not gap(np.array([0.5 - 4 / 1024]), np.array([0.0]), 1024, 1024)[0]
+    assert not gap(np.array([0.5]), np.array([0.2]), 1024, 1024)[0]
+    assert not gap(np.array([0.1]), np.array([0.1]), 1024, 1024)[0]
+
+
+def test_the_scatter_of_a_wave_on_a_bin_that_is_its_own_mirror_is_that_of_one_real_part():
+    shape = (512, 512)
+    sigma = 4.0
+    p = only_pattern(waves_of(noise(shape, 99, sigma, 120.0) + cosine(shape, 0.5, 0.5, 2.0)))
+    window = np.hanning(512)
+    s1, s2 = np.outer(window, window).sum(), (np.outer(window, window) ** 2).sum()
+    # one real number, not a complex one: sigma sqrt(S2) / S1; any other bin gives sqrt(2) times it
+    assert p.amplitude_spread == pytest.approx(sigma * math.sqrt(s2) / s1, rel=0.15)
+
+
+def test_a_quarter_amplitude_on_a_mirror_bin_has_the_noise_taken_out():
+    shape = (128, 128)
+    sigma = 10.0
+    amplitudes, spreads = [], []
+    for seed in range(60):
+        data = noise(shape, 300 + seed, sigma, 0.0)
+        out = periodic_module._quarters(
+            data, np.ones(shape, bool), np.array([0.5]), np.array([0.5]),
+            np.array([sigma**2]), np.array([True]),
+        )  # fmt: skip
+        amplitudes += [q.amplitude for q in out[0]]
+        spreads += [q.spread for q in out[0]]
+    # noise alone: the squared amplitude's mean is the scatter squared, and about half of
+    # that is left once the scatter squared is taken out
+    assert np.mean(np.square(amplitudes)) < 0.75 * np.mean(np.square(spreads))
