@@ -725,6 +725,11 @@ BREAKS = [
     ('pictures: a second name keeps the status', [(C, '        print(f"{flag}: not written, it is the same file as the {same}", file=sys.stderr)\n        return 1\n', '        print(f"{flag}: not written, it is the same file as the {same}", file=sys.stderr)\n        return 0\n')]),
     ('pictures: nothing to draw keeps the status', [(C, '        print(f"{flag}: {nothing}", file=sys.stderr)\n        return 1\n', '        print(f"{flag}: {nothing}", file=sys.stderr)\n        return 0\n')]),
     ("bright: curve picture of the reference", [(C, "render_noise_curve(bright, image, gain, Path(args.image).name)", "render_noise_curve(bright, image, gain, Path(args.reference or args.image).name)")]),
+    ('nodata: no block leaves unevenness without a failed check', [(LM, 'Check("has_2x2_block", False, "the picture holds no 2 x 2 block")', 'Check("has_2x2_block", True, "the picture holds no 2 x 2 block")')]),
+    ('nodata: no block leaves the curve readings without a failed check', [(BR, 'Check("has_2x2_block", False, "the picture holds no 2 x 2 block")', 'Check("has_2x2_block", True, "the picture holds no 2 x 2 block")')]),
+    ('nodata: an unsolved line without a failed check', [(BR, 'Check("line_fitted", False,', 'Check("line_fitted", True,')]),
+    ('nodata: a negative intercept without a failed check', [(BR, '                "intercept_not_below_zero",\n                False,', '                "intercept_not_below_zero",\n                True,')]),
+    ('nodata: read noise ignores its own checks', [(BR, '        read_checks,\n        read_details,', '        checks,\n        read_details,')]),
 ]  # fmt: skip
 
 

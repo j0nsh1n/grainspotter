@@ -240,8 +240,9 @@ def noise_unevenness(local: LocalNoise | None, image: WorkingImage) -> Result:
     unit = "fraction"
     if local is None:
         return Result(
-            "noise_unevenness", None, unit, None, (), {"reason": "no 2 x 2 block"},
-            NOISE_UNEVENNESS_BLIND_SPOTS,
+            "noise_unevenness", None, unit, None,
+            (Check("has_2x2_block", False, "the picture holds no 2 x 2 block"),),
+            {"reason": "no 2 x 2 block"}, NOISE_UNEVENNESS_BLIND_SPOTS,
         )  # fmt: skip
     kept, read = local.kept, local.read
     n_read, n_marked = int(read.sum()), int((local.marked & read).sum())

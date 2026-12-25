@@ -136,3 +136,49 @@ def test_a_median_does_not_feel_a_few_wild_pixels_but_a_sum_of_squares_does():
     # 1% of the pixels touch about 4% of the 2 x 2 blocks, so the median moves a little (4.9%).
     assert abs(level[1] / level[0] - 1) < 0.06
     assert rms[1] / rms[0] > 1.5
+
+
+# ---- a reading with no value has a failed check that says why -------------------------------
+
+# Having no value is itself the finding: the curve never falls through one half.
+NO_VALUE_IS_THE_FINDING = {"detail_kept_half"}
+
+
+def _bare_pictures():
+    rng = np.random.default_rng(1)
+    yield "1 x 40", np.linspace(0, 255, 40)[None, :].astype(np.uint8)
+    yield "1 x 1", np.full((1, 1), 7, np.uint8)
+    yield "flat", np.full((64, 64), 100, np.uint8)
+    yield "all at white", np.full((64, 64), 255, np.uint8)
+    yield "all at black", np.zeros((64, 64), np.uint8)
+    yield "all invalid", np.full((64, 64), np.nan)
+    yield "noise", rng.integers(0, 255, (64, 64)).astype(np.uint8)
+
+
+@pytest.mark.parametrize(("name", "pixels"), list(_bare_pictures()), ids=lambda v: str(v)[:12])
+def test_a_reading_without_a_value_has_a_failed_check_except_where_no_value_is_the_finding(
+    name, pixels
+):
+    from noise_analyzer import from_array
+    from noise_analyzer.compare import compare_all
+    from noise_analyzer.report import analyze_all
+
+    def make():
+        return from_array(pixels, transfer="linear", white=255.0)
+
+    results = [*analyze_all(make()).results, *compare_all(make(), make()).results]
+    assert results
+    for r in results:
+        if r.value is None and r.name not in NO_VALUE_IS_THE_FINDING:
+            assert any(not c.passed for c in r.checks), (name, r.name)
+
+
+def test_the_command_does_not_say_all_checks_passed_for_a_reading_with_no_value(tmp_path, capsys):
+    from noise_analyzer.cli import main
+
+    np.save(tmp_path / "t.npy", np.linspace(0, 255, 40)[None, :])
+    assert main([str(tmp_path / "t.npy"), "--transfer", "linear", "--white", "255"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    for name in ("noise_unevenness", "noise_gain", "read_noise"):
+        line = next(s for s in lines if s.strip().startswith(f"{name}:"))
+        assert "no reading" in line and "all checks passed" not in line and "failed" in line

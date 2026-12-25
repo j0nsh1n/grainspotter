@@ -447,6 +447,7 @@ def test_the_intercept_below_zero_by_more_than_its_scatter_gives_no_read_noise()
         BLANK,
     )
     assert negative.value is None and "below 0" in negative.details["reason"]
+    assert [c.name for c in negative.checks if not c.passed] == ["intercept_not_below_zero"]
 
 
 def test_a_colour_picture_gets_no_gain_and_the_line_through_its_brightness_is_not_the_gain():
@@ -1360,3 +1361,13 @@ def test_a_fit_whose_fitted_variance_goes_below_zero_fails_the_settle_check():
     good = tuple(Bin(float(xi), math.sqrt(0.5 * xi + 9), n) for xi in x)
     ok, _ = brightness_readings(NoiseCurve(good, 8 * n, None), BLANK)
     assert check(ok, "weights_settle").passed is True
+
+
+def test_a_line_that_cannot_be_solved_gives_no_value_and_a_failed_check(monkeypatch):
+    monkeypatch.setattr(brightness_module, "fit_line", lambda *a, **k: None)
+    gain, read = readings(planted_ramp(60))
+    for r in (gain, read):
+        assert r.value is None and [c.name for c in r.checks if not c.passed] == ["line_fitted"]
+    none = brightness_readings(None, BLANK)
+    for r in none:
+        assert r.value is None and [c.name for c in r.checks if not c.passed] == ["has_2x2_block"]

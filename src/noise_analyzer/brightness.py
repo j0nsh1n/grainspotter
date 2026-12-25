@@ -578,7 +578,9 @@ def brightness_readings(curve: NoiseCurve | None, image: WorkingImage) -> tuple[
         )
 
     if curve is None:
-        return none("no 2 x 2 block")
+        return none(
+            "no 2 x 2 block", (Check("has_2x2_block", False, "the picture holds no 2 x 2 block"),)
+        )
     why = _not_linear_reason(image)
     linear = Check("linear_data", why is None, why or "the loader knows the values are linear")
     if why is not None:
@@ -602,7 +604,8 @@ def brightness_readings(curve: NoiseCurve | None, image: WorkingImage) -> tuple[
     slopes = np.array([b.log_density_slope for b in used])
     fit = fit_line(x, s**2, n, profile=profiles, log_slope=slopes)
     if fit is None:
-        return none("the line could not be fitted", (linear, enough))
+        failed_fit = Check("line_fitted", False, "the weighted line could not be solved")
+        return none("the line could not be fitted", (linear, enough, failed_fit))
     spread = x.max() - x.min()
     gap = float(np.max(np.diff(x)) / spread) if spread > 0 else 1.0
     limit = chi_square_limit(fit.dof)
@@ -679,8 +682,17 @@ def brightness_readings(curve: NoiseCurve | None, image: WorkingImage) -> tuple[
     b = fit.intercept
     read_details = dict(common)
     value: float | None
+    read_checks = checks
     if b < -sb:
         value, spread = None, None
+        read_checks = (
+            *checks,
+            Check(
+                "intercept_not_below_zero",
+                False,
+                "the intercept is below 0 by more than its scatter, which no read noise gives",
+            ),
+        )
         read_details["reason"] = (
             "the intercept is below 0 by more than its scatter, which no read noise gives; the "
             "likeliest reason is a black level that was not taken off the values, as the intercept "
@@ -701,7 +713,13 @@ def brightness_readings(curve: NoiseCurve | None, image: WorkingImage) -> tuple[
             read_details["in_8bit_levels"] = None
             read_details["note_units"] = "full scale was assumed, so there is no scale in levels"
     read = Result(
-        "read_noise", value, "file units", spread, checks, read_details, READ_NOISE_BLIND_SPOTS
+        "read_noise",
+        value,
+        "file units",
+        spread,
+        read_checks,
+        read_details,
+        READ_NOISE_BLIND_SPOTS,
     )
     return gain, read
 
