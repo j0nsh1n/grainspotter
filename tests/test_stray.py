@@ -992,7 +992,7 @@ def test_the_stray_map_with_a_reference_shows_the_pixels_added_and_the_title_say
 # ---------- speed ----------
 
 
-def test_the_stray_pixels_of_a_4k_picture_take_about_a_second_or_less():
+def test_the_stray_pixels_of_a_4k_picture_take_under_a_few_seconds():
     x = 100 + 4 * np.random.default_rng(21).standard_normal((2160, 3840))
     image = from_array(x, transfer="linear", white=255.0)
     level = analyze(image)[0]
@@ -1002,7 +1002,9 @@ def test_the_stray_pixels_of_a_4k_picture_take_about_a_second_or_less():
     found = stray_module.analyze_strays(image, level, local)
     took = time.perf_counter() - start
     assert found.tested == 2158 * 3838
-    assert took < 2.5  # about 0.6 s on the development machine, with other programs running
+    # about 1.7 s on the development machine (1.1 s of it the blind share), with other programs
+    # running
+    assert took < 4.0
 
 
 def test_a_coarse_grid_of_stored_steps_has_more_honest_flags_than_the_page_says():
@@ -1895,3 +1897,36 @@ def test_a_stray_planted_11_sigma_above_its_windows_median_is_found_where_the_bl
     share_found = sum(p in seen for p in places_) / len(places_)
     assert found.blind_share > 0.02
     assert share_found == pytest.approx(1 - found.blind_share, abs=0.04)
+
+
+def test_the_number_expected_is_the_larger_of_the_pages_and_the_one_at_the_bar_used():
+    # On a coarse grid of stored steps honest noise passes more often than the page's number says
+    # (the bar of 3.8 steps lets 4 through, a smooth density's 3.5), and expected_at_bar says so.
+    # Flags that are over the page's number by 3 roots but within what the bar used allows are
+    # honest pixels, and the reading's scatter is that of the larger number.
+    pixels = eight_bit(128 + 3 * np.random.default_rng(5).standard_normal((1200, 1200)))
+    image, found, _ = analysed(pixels)
+    page = found.expected
+    count = int(page + 3 * math.sqrt(page)) + 3
+    at_bar = 3 * page
+    assert count <= at_bar + 3 * math.sqrt(at_bar)  # the bar used explains them
+    made_up = replace(
+        found,
+        ys=np.arange(count) + 1,
+        xs=np.full(count, 5),
+        residual=np.ones(count),
+        sigma=np.ones(count),
+        expected_at_bar=at_bar,
+    )
+    reading = stray_module.stray_reading(made_up, image)
+    assert not check(reading, "more_than_noise_alone").passed
+    assert reading.spread == pytest.approx(math.sqrt(max(count, at_bar)) / found.tested)
+    # without the second number the same flags would be called strays
+    plain = stray_module.stray_reading(replace(made_up, expected_at_bar=0.0), image)
+    assert check(plain, "more_than_noise_alone").passed
+    # and a page number above the one at the bar is the one used
+    high = stray_module.stray_reading(replace(made_up, expected_at_bar=0.5 * page), image)
+    assert (
+        check(high, "more_than_noise_alone").passed == check(plain, "more_than_noise_alone").passed
+    )
+    assert high.spread == pytest.approx(math.sqrt(max(count, page)) / found.tested)
