@@ -16,6 +16,8 @@ from noise_analyzer.localmap import LocalNoise, local_noise_block
 from noise_analyzer.mapimage import grey_picture, render_map, render_noise_map
 from noise_analyzer.report import analyze_all, build_report, write_report
 from noise_analyzer.result import Result
+from noise_analyzer.stray import StrayPixels, stray_block
+from noise_analyzer.strayimage import render_stray_map
 
 
 def _describe(image: WorkingImage) -> str:
@@ -106,6 +108,19 @@ def curve_line(curve: NoiseCurve | None, image: WorkingImage) -> str:
         "chi square)",
     }
     return f"{head} {span}; {words[t.verdict]}"
+
+
+def stray_line(found: StrayPixels, result: Result) -> str:
+    """One line on the stray pixels: the count flagged, bright and dark, and what chance gives."""
+    if result.value is None:
+        return "stray pixels: no pixel has a full 3 x 3 window of valid values"
+    failed = [c.name for c in result.checks if not c.passed]
+    head = (
+        f"stray pixels: {found.flagged} of {found.tested} pixels tested flagged "
+        f"({found.bright} bright, {found.dark} dark), honest noise alone gives about "
+        f"{found.expected:.2g}; {found.touching} touch another flagged pixel"
+    )
+    return f"{head}; a check failed ({', '.join(failed)})" if failed else head
 
 
 def _same_file_as(path: Path, written: list[tuple[str, Path]]) -> str | None:
@@ -208,6 +223,13 @@ def main(argv: list[str] | None = None) -> int:
         "there is one. It describes the test picture alone, also with --reference",
     )
     parser.add_argument(
+        "--stray-map",
+        help="write the stray pixels of the test picture to this PNG file: the picture in grey "
+        "with a ring round each pixel that does not fit among its neighbours, round and orange "
+        "for a bright one, square and blue for a dark one. The picture is never changed. It "
+        "describes the test picture alone, also with --reference",
+    )
+    parser.add_argument(
         "--transfer",
         choices=["linear", "srgb"],
         help="how values relate to light; assumed sRGB for integer files, linear for float. "
@@ -224,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     map_path = Path(args.map) if args.map else None
     noise_path = Path(args.noise_map) if args.noise_map else None
     curve_path = Path(args.noise_curve) if args.noise_curve else None
+    stray_path = Path(args.stray_map) if args.stray_map else None
     if map_path is not None and args.reference is None:
         parser.error("--map needs --reference: the map is the difference between two pictures")
 
@@ -259,7 +282,11 @@ def main(argv: list[str] | None = None) -> int:
         if out is not None and map_path.resolve() == out.resolve():
             parser.error("--map and --out name the same file")
     earlier = [("--map", map_path)]
-    for flag, path in (("--noise-map", noise_path), ("--noise-curve", curve_path)):
+    for flag, path in (
+        ("--noise-map", noise_path),
+        ("--noise-curve", curve_path),
+        ("--stray-map", stray_path),
+    ):
         if path is None:
             continue
         if path.suffix.lower() != ".png":
@@ -284,12 +311,13 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
         comparison, curve, found = compared.results, compared.curve, compared.difference_map
-    results, local, bright = analyze_all(image)
+    results, local, bright, strays = analyze_all(image)
     unevenness = next(r for r in results if r.name == "noise_unevenness")
     print(_describe(image))
     _print_results(results)
     print(local_line(local, unevenness))
     print(curve_line(bright, image))
+    print(stray_line(strays, next(r for r in results if r.name == "stray_pixels")))
     if reference is not None and comparison is not None:
         print(f"compared with {_describe(reference)}")
         _print_results(comparison)
@@ -347,6 +375,22 @@ def main(argv: list[str] | None = None) -> int:
             else lambda: render_noise_curve(bright, image, gain, Path(args.image).name),
             "no picture was written; the picture has no 2 x 2 block",
         )
+    if stray_path is not None:
+        status |= _write_picture(
+            "--stray-map",
+            "stray map",
+            "map",
+            stray_path,
+            written,
+            None
+            if strays.tested == 0
+            else lambda: render_stray_map(
+                grey_picture(image.luma, image.white, image.transfer),
+                strays,
+                Path(args.image).name,
+            ),
+            "no map was written; no pixel has a full 3 x 3 window of valid values",
+        )
     if out is not None:
         # A picture's path can only be compared by file once the picture exists, which catches
         # a second spelling of the same name that the check before the work cannot see.
@@ -368,7 +412,14 @@ def main(argv: list[str] | None = None) -> int:
         try:
             write_report(
                 out,
-                build_report(image, results, block, local_block, noise_curve_block(bright, image)),
+                build_report(
+                    image,
+                    results,
+                    block,
+                    local_block,
+                    noise_curve_block(bright, image),
+                    stray_block(strays, image),
+                ),
             )
         except OSError as exc:
             print(f"--out: the report was not written: {exc}", file=sys.stderr)

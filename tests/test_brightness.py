@@ -534,7 +534,7 @@ def test_the_report_gives_the_curve_for_every_picture_with_its_smallest_count_an
         planted_ramp(19),
         picture(np.clip(np.rint(planted_ramp(19).luma), 0, 255).astype(np.uint8), transfer="srgb"),
     ):
-        results, local, curve = analyze_all(im)
+        results, local, curve, _ = analyze_all(im)
         block = noise_curve_block(curve, im)
         assert [b["blocks"] for b in block["bins"]] == [b.blocks for b in curve.bins]
         assert block["smallest_bin_blocks"] == curve.smallest >= MIN_BIN_BLOCKS
@@ -549,7 +549,7 @@ def test_the_report_gives_the_curve_for_every_picture_with_its_smallest_count_an
 
 
 def test_the_table_lists_both_readings_as_judge_with_a_version_and_blind_spots():
-    results, _, _ = analyze_all(planted_ramp(20))
+    results = analyze_all(planted_ramp(20)).results
     for name, spots in (
         ("noise_gain", NOISE_GAIN_BLIND_SPOTS),
         ("read_noise", READ_NOISE_BLIND_SPOTS),
@@ -725,8 +725,8 @@ def test_the_command_prints_the_line_writes_the_block_and_the_curve(tmp_path, ca
     report = json.loads(out.read_text())
     assert len(report["noise_vs_brightness"]["bins"]) == len(bins) >= 60
     names = [r["name"] for r in report["results"]]
-    assert names[-2:] == ["noise_gain", "read_noise"]
-    gain = report["results"][-2]
+    assert names[-3:] == ["noise_gain", "read_noise", "stray_pixels"]
+    gain = report["results"][-3]
     assert gain["value"] == pytest.approx(GAIN, abs=4 * gain["spread"])
     picture_ = Image.open(curve)
     assert picture_.size == (960, 640)
@@ -821,7 +821,11 @@ def test_the_pairs_report_carries_the_curve_too():
     test = poisson(x, GAIN, READ, rng)
     (report,) = list(analyze_pairs([(test, x)], transfer="linear", white=255.0))
     assert "noise_vs_brightness" in report.report
-    assert [r["name"] for r in report.report["results"]][-2:] == ["noise_gain", "read_noise"]
+    assert [r["name"] for r in report.report["results"]][-3:] == [
+        "noise_gain",
+        "read_noise",
+        "stray_pixels",
+    ]
 
 
 def test_the_curve_adds_at_most_half_a_second_on_a_4k_picture():

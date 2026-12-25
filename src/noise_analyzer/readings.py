@@ -88,6 +88,12 @@ READINGS: dict[str, Reading] = {
         "changes in jumps, and a picture whose noise is smoothed or whose windows are mostly "
         "scene scores near 0 or nothing at all",
     ),
+    "stray_pixels": Reading(
+        1,
+        "judge",
+        "a count of pixels past a threshold, which changes in whole pixels and has no slope, and "
+        "a picture with its strays taken out scores best",
+    ),
     "difference_brightness": Reading(2, "steer", _PART),
     "difference_detail": Reading(2, "steer", _PART),
     "difference_unrelated": Reading(2, "steer", _PART),

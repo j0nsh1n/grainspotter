@@ -63,7 +63,7 @@ def test_the_values_equal_those_of_the_single_calls_exactly_for_arrays_and_loade
         compared.curve,
         map_block(compared.difference_map, compared.pair),
     )
-    results, local, _ = analyze_all(image)
+    results, local, *_ = analyze_all(image)
     single = build_report(image, results, block, local_noise_block(local, image))
     for pair in ((test, reference), (image, other)):
         (got,) = analyze_pairs([pair])
