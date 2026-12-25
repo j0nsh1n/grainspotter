@@ -500,6 +500,11 @@ BREAKS = [
     ("map picture fine detail largest is the smallest", [(MI, "largest: {read.max():.3g}", "largest: {read.min():.3g}")]),
     ("map picture fine detail range not on the title", [(MI, 'f"same scale on every map; {detail_range}",', '"same scale on every map",')]),
     ("map picture largest without the colon", [(MI, 'note + f"largest: {_number(largest_u, scale)}"', 'note + f"largest {_number(largest_u, scale)}"')]),
+    ("map picture columns as wide as the picture", [(MI, "    column = max(out_w, int(np.ceil(longest)) + 4)\n", "    column = out_w\n")]),
+    ("map picture column ignores the panel titles", [(MI, "for text in first + [line for panel in panels for line in panel[:3]]", "for text in first")]),
+    ("map picture column ignores the file name", [(MI, "for text in first + [line", "for text in first[1:] + [line")]),
+    ("map picture column ignores the scale lines", [(MI, "for line in panel[:3]]", "for line in panel[:1]]")]),
+    ("map picture columns too narrow by a third", [(MI, "    column = max(out_w, int(np.ceil(longest)) + 4)\n", "    column = max(out_w, int(np.ceil(longest * 0.66)))\n")]),
 ]  # fmt: skip
 
 

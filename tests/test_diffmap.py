@@ -529,10 +529,8 @@ def test_the_map_has_the_test_picture_in_grey_and_three_panels_of_the_same_size(
     main([str(test), "--reference", str(ref), "--map", str(tmp_path / "map.png")])
     with Image.open(tmp_path / "map.png") as im:
         pic = np.asarray(im)
-    gap = (pic.shape[1] - 4 * 192) // 3
-    header = pic.shape[0] - 128
-    assert 4 * 192 + 3 * gap == pic.shape[1] and header > 20
-    panels = [pic[header:, k * (192 + gap) : k * (192 + gap) + 192].astype(int) for k in range(4)]
+    panels, header = _panels(pic, 192, 128)
+    assert header > 20
     grey = panels[0]
     assert (grey[:, :, 0] == grey[:, :, 1]).all() and (grey[:, :, 1] == grey[:, :, 2]).all()
     # In the brightness panel the patch's tile is orange (red above blue) and a quiet tile is pale.
@@ -563,9 +561,7 @@ def test_unreadable_tiles_are_hatched_with_two_greys_in_the_detail_panel(tmp_pat
     )
     with Image.open(tmp_path / "map.png") as im:
         pic = np.asarray(im).astype(int)
-    gap = (pic.shape[1] - 4 * 128) // 3
-    header = pic.shape[0] - 96
-    detail = pic[header:, 2 * (128 + gap) : 2 * (128 + gap) + 128]
+    detail = _panels(pic, 128, 96)[0][2]
     left = detail[10:80, 5:40].reshape(-1, 3)
     colours = {tuple(c) for c in left}
     assert diffmap_colours() <= colours
@@ -746,9 +742,7 @@ def test_the_grid_panel_colours_are_the_documented_ones(tmp_path):
     main([str(test), "--reference", str(ref), "--map", str(tmp_path / "map.png")])
     with Image.open(tmp_path / "map.png") as im:
         pic = np.asarray(im).astype(int)
-    gap = (pic.shape[1] - 4 * 192) // 3
-    header = pic.shape[0] - 128
-    panels = [pic[header:, k * (192 + gap) : k * (192 + gap) + 192] for k in range(4)]
+    panels, header = _panels(pic, 192, 128)
     # Detail kept is about 1 almost everywhere: nearly white, not blue or orange.
     inside = panels[2][20:100, 30:160].reshape(-1, 3)
     assert np.median(inside, axis=0).min() > 215
@@ -882,15 +876,15 @@ def test_the_map_picture_paints_negative_blue_and_positive_orange_in_both_diverg
     split = split_tiles(x, y, np.ones(shape, bool))
     found = diffmap.DifferenceMap(split, 0, 0, (False, False), True)
     image = np.asarray(render_map(np.full(shape, 100, np.uint8), found, 255.0)).astype(int)
-    gap = (image.shape[1] - 4 * 64) // 3
-    header = image.shape[0] - 64
-    panel = lambda k: image[header:, k * (64 + gap) : k * (64 + gap) + 64]  # noqa: E731
+    panels, header = _panels(image, 64, 64)
+    panel = panels.__getitem__
     dark, bright = panel(1)[16, 16], panel(1)[48, 48]
     assert dark[2] > dark[0] + 40 and bright[0] > bright[2] + 40
     lost, gained = panel(2)[16, 48], panel(2)[48, 16]
     assert lost[2] > lost[0] + 40 and gained[0] > gained[2] + 40
     # The scale's range is written in the header of each panel, so the header is not blank.
-    assert (image[:header, gap + 64 : 2 * (64 + gap)] < 128).any()
+    pitch = _pitch(image.shape[1], 64)
+    assert (image[:header, pitch : 2 * pitch] < 128).any()
 
 
 def test_a_folder_that_ends_in_png_is_not_a_map_file(tmp_path):
@@ -1039,12 +1033,17 @@ def _texts(monkeypatch):
     return drawn
 
 
+def _pitch(image_width, width):
+    """Where one column starts after the one before it: a column is the panel's width, or wider
+    when the titles need more, and the gap is half the font size."""
+    gap = max(int(min(max(width / 38, 13), 36)) // 2, 6)
+    return (image_width - 3 * gap) // 4 + gap
+
+
 def _panels(image, width, height):
-    gap = (image.shape[1] - 4 * width) // 3
+    pitch = _pitch(image.shape[1], width)
     header = image.shape[0] - height
-    return [
-        image[header:, k * (width + gap) : k * (width + gap) + width].astype(int) for k in range(4)
-    ], header
+    return [image[header:, k * pitch : k * pitch + width].astype(int) for k in range(4)], header
 
 
 def test_a_firefly_tile_does_not_set_the_scale_and_the_scale_says_what_it_is(monkeypatch):
@@ -1337,3 +1336,31 @@ def test_the_other_titles_write_the_largest_value_after_a_colon(monkeypatch):
     _, text = _detail_map(monkeypatch, 0.6, 0.0)
     assert len(re.findall(r"largest: \S+", text)) == 3
     assert "largest distance" not in text and not re.search(r"largest \d", text)
+
+
+@pytest.mark.parametrize("width", [48, 96, 192, 399, 2400])
+def test_no_title_runs_into_the_next_column_however_narrow_the_picture(monkeypatch, width):
+    from noise_analyzer.mapimage import render_map
+
+    shape = (64, width)
+    x = texture(shape, 4)
+    y = x.copy()
+    y[:32, :32] += 3 * LEVEL
+    found = diffmap.DifferenceMap(split_tiles(x, y, np.ones(shape, bool)), 0, 0, (False,) * 2, True)
+    drawn = []
+    original = ImageDraw.ImageDraw.text
+
+    def text(self, xy, string, *args, font=None, **kwargs):
+        drawn.append((xy[0], string, self.textlength(string, font=font)))
+        return original(self, xy, string, *args, font=font, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", text)
+    name = "a_very_long_file_name_of_a_picture_" * 3 + ".png"
+    image = np.asarray(render_map(np.full(shape, 100, np.uint8), found, 255.0, name))
+    shown = min(width, 1600)
+    pitch = _pitch(image.shape[1], shown)
+    assert len(drawn) >= 11
+    for left, string, length in drawn:
+        column = int(left) // pitch
+        end = image.shape[1] if column == 3 else (column + 1) * pitch
+        assert left + length <= end, (width, string, left + length, end)

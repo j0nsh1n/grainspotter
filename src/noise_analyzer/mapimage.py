@@ -190,21 +190,30 @@ def render_map(
     bar = max(size // 2, 6)
     lines = int(size * 3.6) + 2
     header = lines + bar + 4
-    total_w = 4 * out_w + 3 * gap
+    step = int(size * 1.2)
+    shown = f"shown at {shrink:.0%} of its width" if shrink < 1 else ""
+    first = [f"test picture{(' ' + name) if name else ''}", "grey, as stored", shown]
+    measure = ImageDraw.Draw(Image.new("L", (1, 1)))
+    longest = max(
+        measure.textlength(text, font=font)
+        for text in first + [line for panel in panels for line in panel[:3]]
+    )
+    # A column is as wide as its longest line of text, so a narrow picture does not make titles
+    # run into the next one; the panel and its colour bar keep the picture's width.
+    column = max(out_w, int(np.ceil(longest)) + 4)
+    total_w = 4 * column + 3 * gap
     canvas = Image.new("RGB", (total_w, header + out_h), (255, 255, 255))
     draw = ImageDraw.Draw(canvas)
     grey = Image.fromarray(np.repeat(test_grey[:, :, None], 3, axis=2), "RGB")
     if (out_w, out_h) != (width, height):
         grey = grey.resize((out_w, out_h), Image.Resampling.BOX)
     canvas.paste(grey, (0, header))
-    step = int(size * 1.2)
-    draw.text((2, 2), f"test picture{(' ' + name) if name else ''}", fill=(0, 0, 0), font=font)
-    draw.text((2, 2 + step), "grey, as stored", fill=(60, 60, 60), font=font)
-    if shrink < 1:
-        shown = f"shown at {shrink:.0%} of its width"
+    draw.text((2, 2), first[0], fill=(0, 0, 0), font=font)
+    draw.text((2, 2 + step), first[1], fill=(60, 60, 60), font=font)
+    if shown:
         draw.text((2, 2 + 2 * step), shown, fill=(60, 60, 60), font=font)
     for k, (title, scale_text, percentile_text, panel, ramp) in enumerate(panels, start=1):
-        left = k * (out_w + gap)
+        left = k * (column + gap)
         canvas.paste(Image.fromarray(panel, "RGB"), (left, header))
         draw.text((left + 2, 2), title, fill=(0, 0, 0), font=font)
         draw.text((left + 2, 2 + step), scale_text, fill=(60, 60, 60), font=font)
