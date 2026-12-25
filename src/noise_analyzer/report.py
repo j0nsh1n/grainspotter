@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from noise_analyzer.image import WorkingImage
+from noise_analyzer.image import PIXEL_HASH_COVERS, WorkingImage, pixel_sha256
 from noise_analyzer.measure import clipped_fraction, compute_bands, noise_level, whiteness_ratio
 from noise_analyzer.result import Check, Result
 
@@ -91,6 +91,9 @@ def build_report(
             "transfer": image.transfer,
             "transfer_assumed": image.transfer_assumed,
             "notes": list(image.notes),
+            "sha256_file": image.file_sha256,
+            "sha256_pixels": pixel_sha256(image),
+            "sha256_pixels_covers": PIXEL_HASH_COVERS,
         },
         "results": [r.to_dict() for r in results],
     }

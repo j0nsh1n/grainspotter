@@ -1158,7 +1158,11 @@ def test_report_is_valid_json_with_every_field(tmp_path):
     write_report(path, build_report(image, analyze(image)))
     report = json.loads(path.read_text())
     assert report["schema"] == "noise-analyzer.report/1"
-    assert report["image"] == {
+    block = dict(report["image"])
+    assert {k: block.pop(k) for k in ("sha256_file", "sha256_pixels", "sha256_pixels_covers")}[
+        "sha256_file"
+    ] is None  # an array has no file; the hashes themselves are tested in test_hash.py
+    assert block == {
         "width": 256, "height": 256, "channels": 1, "bit_depth": None,
         "white": 255.0, "white_assumed": False, "above_white": False, "step": None,
         "transfer": "linear", "transfer_assumed": True, "notes": [],

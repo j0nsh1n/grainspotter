@@ -1,9 +1,10 @@
 """Turns a file or an array into the working image every measurement reads."""
 
+import hashlib
 import math
 import struct
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -52,7 +53,8 @@ class WorkingImage:
     channel's range where the values pile up, which is either a limit the file
     does not state or a flat area. `invalid` marks pixels that held NaN or
     infinity or were fully transparent; their brightness is stored as 0 and
-    must not be used.
+    must not be used. `file_sha256` is the SHA-256 of the file's bytes when the image was read
+    from a file, else None.
     """
 
     luma: np.ndarray
@@ -70,6 +72,7 @@ class WorkingImage:
     invalid: np.ndarray
     notes: tuple[str, ...]
     source: str
+    file_sha256: str | None = None
 
     @property
     def height(self) -> int:
@@ -136,6 +139,35 @@ def _piled_limit(levels: np.ndarray, counts: np.ndarray, highest: bool) -> float
     chance = 3 * allowed * math.sqrt(4 / near + 1 / far) + 3 * math.sqrt(allowed)
     piled = end >= _PILE_UP * counts.sum() and end > _PILE_MARGIN * allowed + chance
     return float(levels[order[0]]) if piled else None
+
+
+PIXEL_HASH_TAG = b"noise-analyzer.pixels/1\0"
+PIXEL_HASH_COVERS = (
+    "SHA-256 of: the text 'noise-analyzer.pixels/1' and a zero byte (24 bytes); height and "
+    "width as two unsigned 64-bit little-endian integers; the brightness array (the Rec. 709 "
+    "weighted sum of the stored colour values, or the one grey value, on the file's own scale; "
+    "0 where invalid) "
+    "as float32, little-endian, row by row from the top; the invalid mask as one byte per pixel "
+    "(1 for invalid), in the same order; the full scale as a float64 little-endian number. "
+    "Colour channels are reduced to brightness first, so two colour pictures with the same "
+    "brightness hash alike, and the same picture saved as PNG or .npy hashes alike"
+)
+
+
+def pixel_sha256(image: WorkingImage) -> str:
+    """The SHA-256 of the pixels as the analyzer used them (PIXEL_HASH_COVERS says what)."""
+    h = hashlib.sha256(PIXEL_HASH_TAG)
+    h.update(struct.pack("<QQ", image.height, image.width))
+    h.update(np.ascontiguousarray(image.luma, dtype="<f4").tobytes())
+    h.update(np.ascontiguousarray(image.invalid, dtype=np.uint8).tobytes())
+    h.update(struct.pack("<d", image.white))
+    return h.hexdigest()
+
+
+def sha256_file(path: str | Path) -> str:
+    """The SHA-256 of a file's bytes."""
+    with Path(path).open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def from_array(
@@ -328,8 +360,16 @@ def load_image(
     Only the first frame of an animated or multi-page file is read, and a
     rotation stored as an EXIF tag is not applied; both are recorded in the
     working image's notes. When `transfer` is not given, integer files are
-    assumed tone-curved (sRGB) and float files linear.
+    assumed tone-curved (sRGB) and float files linear. The image carries the
+    SHA-256 of the file's bytes.
     """
+    image = _read_picture(path, transfer=transfer, white=white)
+    return replace(image, file_sha256=sha256_file(path))
+
+
+def _read_picture(
+    path: str | Path, *, transfer: Transfer | None = None, white: float | None = None
+) -> WorkingImage:
     p = Path(path)
     if p.suffix.lower() == ".npy":
         data = np.load(p, allow_pickle=False)

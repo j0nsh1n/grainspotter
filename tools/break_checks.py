@@ -457,6 +457,18 @@ BREAKS = [
     ("readings: reason left out of the report", [(RS, '            "use_reason": self.use_reason,\n', "")]),
     ("readings: use taken from the reason", [(RS, "        return None if entry is None else entry.use\n", "        return None if entry is None else entry.reason\n")]),
     ("readings: the module text loses the training sentence", [(RD, "can no longer judge", "can still judge")]),
+    ("hash: shape left out of the pixel hash", [(IM, '    h.update(struct.pack("<QQ", image.height, image.width))\n', "")]),
+    ("hash: values written big-endian", [(IM, 'np.ascontiguousarray(image.luma, dtype="<f4")', 'np.ascontiguousarray(image.luma, dtype=">f4")')]),
+    ("hash: values written as float64", [(IM, 'np.ascontiguousarray(image.luma, dtype="<f4")', 'np.ascontiguousarray(image.luma, dtype="<f8")')]),
+    ("hash: invalid mask left out", [(IM, "    h.update(np.ascontiguousarray(image.invalid, dtype=np.uint8).tobytes())\n", "")]),
+    ("hash: full scale left out", [(IM, '    h.update(struct.pack("<d", image.white))\n', "")]),
+    ("hash: pixel hash tag changed", [(IM, 'PIXEL_HASH_TAG = b"noise-analyzer.pixels/1\\0"', 'PIXEL_HASH_TAG = b"noise-analyzer.pixels/2\\0"')]),
+    ("hash: file hash of the path", [(IM, 'return hashlib.file_digest(f, "sha256").hexdigest()', "return hashlib.sha256(str(path).encode()).hexdigest()")]),
+    ("hash: file hash not kept by load_image", [(IM, "    return replace(image, file_sha256=sha256_file(path))\n", "    return image\n")]),
+    ("hash: report leaves out the file hash", [(R, '"sha256_file": image.file_sha256,', '"sha256_file": None,')]),
+    ("hash: report leaves out the pixel hash", [(R, '"sha256_pixels": pixel_sha256(image),', '"sha256_pixels": None,')]),
+    ("hash: report leaves out what the hash covers", [(R, '"sha256_pixels_covers": PIXEL_HASH_COVERS,', '"sha256_pixels_covers": None,')]),
+    ("hash: reference hash left out of the comparison block", [(CMP, '"sha256_pixels": pixel_sha256(reference),', '"sha256_pixels": None,')]),
 ]  # fmt: skip
 
 

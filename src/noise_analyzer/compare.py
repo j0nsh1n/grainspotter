@@ -22,7 +22,7 @@ from noise_analyzer.detail import (
     plateau_rings,
     ring_table,
 )
-from noise_analyzer.image import WorkingImage
+from noise_analyzer.image import PIXEL_HASH_COVERS, WorkingImage, pixel_sha256
 from noise_analyzer.measure import (
     MAD_K,
     MAX_EXCLUDED,
@@ -1998,6 +1998,9 @@ def comparison_block(
             "transfer": reference.transfer,
             "transfer_assumed": reference.transfer_assumed,
             "notes": list(reference.notes),
+            "sha256_file": reference.file_sha256,
+            "sha256_pixels": pixel_sha256(reference),
+            "sha256_pixels_covers": PIXEL_HASH_COVERS,
         },
         "results": [r.to_dict() for r in results],
         "detail_curve": curve if curve is not None else [],
