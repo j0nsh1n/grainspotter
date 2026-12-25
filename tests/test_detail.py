@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from PIL import Image
 from test_compare import (
+    _affine,
     as_8bit,
     blurred,
     failed,
@@ -23,7 +24,7 @@ from test_compare import (
 
 from noise_analyzer import analyze, build_report, from_array, write_report
 from noise_analyzer.cli import main
-from noise_analyzer.compare import compare_with_curve, comparison_block
+from noise_analyzer.compare import _agrees_with, compare_with_curve, comparison_block
 from noise_analyzer.detail import (
     RING_WIDTH,
     Ring,
@@ -32,6 +33,7 @@ from noise_analyzer.detail import (
     noise_plateau,
     ring_table,
 )
+from noise_analyzer.result import Result
 
 N = 256
 LEVEL = 1 / 255
@@ -227,7 +229,7 @@ def test_a_fractional_shift_leaves_the_whole_curve_at_one_and_no_energy():
     # not representable, so the rings there are left to the stated spread of the plain tests.
     for row in readable(curve):
         if row["f"] < 0.45:
-            assert abs(row["transfer_over_gain"] - 1) <= 4 * row["spread"] + 0.002, row
+            assert abs(row["transfer_over_gain"] - 1) <= 0.002, row
     assert r["unrelated_noise"].value < 0.05 * LEVEL
 
 
@@ -443,3 +445,170 @@ def test_no_new_reading_or_check_calls_itself_reliable_or_correct():
         for name in ("detail_kept_half", "unrelated_noise", "added_noise"):
             words = " ".join((*r[name].blind_spots, *(c.note or "" for c in r[name].checks)))
             assert "reliable" not in words.lower() and "correct" not in words.lower(), name
+
+
+def _reading(name, value, spread):
+    return Result(name, value, "fraction of full scale", spread)
+
+
+def test_the_agreement_check_allows_three_scatters_and_a_tenth_of_the_larger():
+    noise = _reading("added_noise", 1.0, 0.1)
+    scatter = math.hypot(0.1, 0.05)
+    base = 1.0
+    # Just inside and just outside the allowance 3 hypot(spreads) + 10% of the larger + floor.
+    inside = _reading("unrelated_noise", base - (3 * scatter + 0.1 * base) * 0.98, 0.05)
+    outside = _reading("unrelated_noise", base - (3 * scatter + 0.1 * base) * 1.05, 0.05)
+    assert _agrees_with(noise, inside).passed
+    assert not _agrees_with(noise, outside).passed
+    assert _agrees_with(noise, inside).value == pytest.approx(0.98, abs=0.02)
+    # With no scatter the tenth alone decides, and a missing reading fails.
+    exact = _reading("unrelated_noise", 0.91, None)
+    assert _agrees_with(_reading("added_noise", 1.0, None), exact).passed
+    assert not _agrees_with(_reading("added_noise", 1.0, None), _reading("u", 0.85, None)).passed
+    assert not _agrees_with(noise, _reading("unrelated_noise", None, None)).passed
+    assert not _agrees_with(_reading("added_noise", None, None), exact).passed
+
+
+def test_a_rotated_picture_fails_the_planarity_check_for_the_rings_too():
+    x = smooth_field((264, 264), 1.5, 2)
+    r, _ = compared(_affine(x, 1, 1), x)
+    for name in ("detail_kept_half", "unrelated_noise"):
+        assert "plane_fits" in failed(r[name]), name
+
+
+def test_pixels_at_a_limit_in_one_picture_only_fail_limits_match_for_the_rings_too():
+    x = scene((128, 128), seed=41)
+    y = noisy(x, 3, 3)
+    y[:20] = 1.0
+    r, _ = compared(y, x)
+    for name in ("detail_kept_half", "unrelated_noise"):
+        assert "limits_match" in failed(r[name]), name
+
+
+def test_stripes_with_no_shift_to_read_across_them_give_no_rings():
+    # The shift across the stripes is unknown, and without it the phase of the rings is not.
+    x = scene((N, N), seed=3, only_x=True)
+    r, curve = compared(noisy(x, 3, 1), x)
+    for name in ("detail_kept_half", "unrelated_noise"):
+        assert r[name].value is None, name
+        assert "shift_known" in failed(r[name]), name
+    assert curve == []
+
+
+def test_a_small_picture_moved_by_half_a_pixel_reads_one_through_the_window_that_moved_with_it():
+    x = smooth_field((72, 72), 1.0, 2)
+    r, curve = compared(moved(x, 0.5, -0.5), x)
+    rows = [row for row in readable(curve) if row["f"] < 0.4]
+    assert rows
+    # No noise: the transfer is 1 to the rounding of the arithmetic, whatever spread is stated.
+    for row in rows:
+        assert abs(row["transfer_over_gain"] - 1) <= 0.002, row
+    assert r["unrelated_noise"].value < 0.2 * LEVEL
+
+
+def _direct_rings(z, x, fx, fy, columns, energy, bandwidth):
+    """Ring by ring, by hand: the same formulas as detail.py, written with plain masks."""
+    keep = (fx > 0) | ((fx == 0) & (fy > 0))
+    if columns % 2 == 0:
+        keep &= ~((fx == 0.5) & (fy <= 0))
+    radius = np.hypot(fx, fy)
+    out = {}
+    for k in range(int(math.ceil(math.hypot(0.5, 0.5) / RING_WIDTH))):
+        inside = keep & (radius > k * RING_WIDTH) & (radius <= (k + 1) * RING_WIDTH)
+        m = int(inside.sum())
+        if m < 8:
+            continue
+        zz, xx = z[inside], x[inside]
+        power = float((np.abs(xx) ** 2).sum())
+        t = float((zz * np.conj(xx)).real.sum()) / power
+        variance = 2 * float((np.abs(zz - t * xx) ** 2).sum()) / (energy * (2 * m - 1))
+        mean_power = power / m
+        centre = float((np.abs(xx) ** 2 * radius[inside]).sum() / power)
+        spread = math.sqrt(bandwidth * variance * energy / (2 * power))
+        readable_ring = mean_power >= 4 * variance * energy
+        out[k] = (
+            m,
+            centre,
+            t if readable_ring else None,
+            spread if readable_ring else None,
+            variance,
+        )
+    return out
+
+
+@pytest.mark.parametrize("size", [(37, 38), (46, 41)])
+def test_ring_table_matches_a_ring_by_ring_reading_done_with_plain_masks(size):
+    rng = np.random.default_rng(5)
+    rows, cols = size
+    fx = np.fft.rfftfreq(cols)[None, :] + np.zeros((rows, 1))
+    fy = np.fft.fftfreq(rows)[:, None] + np.zeros((1, cols // 2 + 1))
+    shape = fx.shape
+    # Power falls with f so that some rings are read and the highest ones are not.
+    x = (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)) / (
+        0.05 + np.hypot(fx, fy)
+    ) ** 2
+    z = 0.6 * x + 3.0 * (rng.standard_normal(shape) + 1j * rng.standard_normal(shape))
+    got = {r.index: r for r in ring_table(z, x, fx, fy, cols, 3.0, 2.5)}
+    want = _direct_rings(z, x, fx, fy, cols, 3.0, 2.5)
+    assert set(got) == set(want)
+    assert any(v[2] is None for v in want.values()) and any(v[2] is not None for v in want.values())
+    assert min(v[0] for v in want.values()) >= 8 and len(want) < 29
+    for k, (m, centre, t, spread, variance) in want.items():
+        ring = got[k]
+        assert (ring.bins, ring.dof) == (m, 2 * m - 1)
+        assert ring.f == pytest.approx(centre, rel=1e-12)
+        assert ring.variance == pytest.approx(variance, rel=1e-12)
+        assert (ring.transfer is None) == (t is None)
+        if t is not None:
+            assert ring.transfer == pytest.approx(t, rel=1e-12)
+            assert ring.transfer_spread == pytest.approx(spread, rel=1e-12)
+
+
+def test_the_plateau_stops_below_as_well_as_above():
+    low = [_ring(k, 0.05 * k, 1.0, variance=0.2 if k < 4 else 1.0) for k in range(10)]
+    pooled, _, chosen = noise_plateau(low, 1.0)
+    assert [r.index for r in chosen] == [4, 5, 6, 7, 8, 9]
+    assert pooled == pytest.approx(1.0)
+
+
+def test_the_half_point_is_on_the_straight_line_between_the_rings_that_bracket_one_half():
+    rings = [
+        (0, 0.10, 0.90, 0.01),
+        (1, 0.15, 0.60, 0.01),
+        (2, 0.20, 0.40, 0.01),
+        (3, 0.25, 0.2, 0.01),
+    ]
+    assert half_point(rings)[0] == pytest.approx(0.175, abs=1e-12)
+    # On a Gaussian blur sampled at the ring spacing the line reads within 0.0003 of the true
+    # point (a parabola through a third ring was no closer).
+    curve = blur_curve(1.0)
+    sampled = [(k, 0.125 + 0.025 * k, curve(0.125 + 0.025 * k), 1e-4) for k in range(4)]
+    assert abs(half_point(sampled)[0] - half_of_blur(1.0)) < 0.0003
+    # The rings before the bracket do not move it.
+    far = [(k, 0.025 * k, 1.0, 1e-4) for k in range(4)] + [
+        (4, 0.1, 0.7, 1e-4),
+        (5, 0.125, 0.3, 1e-4),
+    ]
+    assert half_point(far)[0] == pytest.approx(0.1 + 0.025 * 0.2 / 0.4, abs=1e-12)
+
+
+def test_the_half_point_spread_is_what_the_rings_scatters_make_of_it():
+    rings = [
+        (0, 0.10, 0.80, 0.010),
+        (1, 0.15, 0.55, 0.004),
+        (2, 0.20, 0.30, 0.020),
+        (3, 0.25, 0.15, 0.03),
+    ]
+    point, spread, _ = half_point(rings)
+    rng = np.random.default_rng(1)
+    draws = []
+    for _ in range(4000):
+        noisy_rows = [(i, f, v + s * rng.standard_normal(), s) for i, f, v, s in rings]
+        draws.append(half_point(noisy_rows)[0])
+    assert point is not None and spread is not None
+    assert np.std(draws, ddof=1) == pytest.approx(spread, rel=0.06)
+    # With two rings only the two readings matter, each by its own weight.
+    two = [(0, 0.10, 0.80, 0.010), (1, 0.15, 0.20, 0.020)]
+    step, drop = 0.05, 0.60
+    want = step * math.hypot((0.5 - 0.20) * 0.010, (0.80 - 0.5) * 0.020) / drop**2
+    assert half_point(two)[1] == pytest.approx(want, rel=1e-5)

@@ -159,21 +159,9 @@ def noise_plateau(rings: list[Ring], bandwidth: float) -> tuple[float, float, li
     return pooled, variance_scatter(pooled, dof, bandwidth), chosen[::-1]
 
 
-def _crossing(f: list[float], t: list[float], low: int, high: int) -> float:
-    """Where the curve through the points (f, t) crosses 0.5 between points `low` and `high`.
-
-    A parabola through three consecutive points when they are given, else a straight line
-    between the two. The curve of a blur bends, and a straight line between rings lies
-    above a convex curve and reads the crossing too high.
-    """
-    if len(f) == 3:
-        a, b, c = np.polyfit(f, t, 2)
-        roots = [r.real for r in np.roots([a, b, c - 0.5]) if abs(r.imag) < 1e-12]
-        inside = [r for r in roots if f[low] - 1e-12 <= r <= f[high] + 1e-12]
-        if inside:
-            return float(inside[0])
-    step, drop = f[high] - f[low], t[low] - t[high]
-    return f[low] + (t[low] - 0.5) / drop * step
+def _crossing(f: tuple[float, float], t: tuple[float, float]) -> float:
+    """Where the straight line through the points (f, t) crosses 0.5."""
+    return f[0] + (t[0] - 0.5) / (t[0] - t[1]) * (f[1] - f[0])
 
 
 def half_point(
@@ -182,14 +170,13 @@ def half_point(
     """Where T falls through one half: (f, scatter, None), or (None, None, the reason).
 
     Each row is (ring index, f, T over the gain, its scatter), the last two None where the
-    ring cannot be read. The point is read from the first ring that is below one half and
-    the ring right before it, on a parabola through them and the ring before that (or the
-    one after, when that is not there), and on a straight line when neither is.
+    ring cannot be read. The point is read on the straight line between the first ring that
+    is below one half and the ring right before it. A parabola through a third ring was
+    tried: on a Gaussian blur it read no closer to the true point than the line does.
 
-    The scatters of the rings are independent. `scale_error` is the relative error of the
-    gain, which moves every T over the gain by the same factor, so it enters apart.
+    The scatters of the two rings are independent. `scale_error` is the relative error of
+    the gain, which moves every T over the gain by the same factor, so it enters apart.
     """
-    readable = {i: (f, v, s) for i, f, v, s in rows if v is not None and s is not None}
     previous: tuple[int, float, float, float] | None = None
     for index, f, value, spread in rows:
         if value is None or spread is None:
@@ -202,22 +189,13 @@ def half_point(
         if previous[0] != index - 1:
             gap = f"{previous[1]:.3f} and {f:.3f}"
             return None, None, f"the curve cannot be read between {gap} cycles per pixel"
-        chain = [index - 2, index - 1, index]
-        if chain[0] not in readable:
-            chain = [index - 1, index, index + 1]
-        if not all(k in readable for k in chain):
-            chain = [index - 1, index]
-        fs = [readable[k][0] for k in chain]
-        ts = [readable[k][1] for k in chain]
-        ss = [readable[k][2] for k in chain]
-        low, high = chain.index(index - 1), chain.index(index)
-        point = _crossing(fs, ts, low, high)
+        fs, ts, ss = (previous[1], f), (previous[2], value), (previous[3], spread)
+        point = _crossing(fs, ts)
         total = 0.0
-        for j in range(len(chain)):
-            bumped = list(ts)
-            bumped[j] += 1e-6
-            total += ((_crossing(fs, bumped, low, high) - point) / 1e-6 * ss[j]) ** 2
-        scaled = _crossing(fs, [v * (1 + scale_error) for v in ts], low, high)
+        for j in range(2):
+            bumped = (ts[0] + 1e-6 * (j == 0), ts[1] + 1e-6 * (j == 1))
+            total += ((_crossing(fs, bumped) - point) / 1e-6 * ss[j]) ** 2
+        scaled = _crossing(fs, (ts[0] * (1 + scale_error), ts[1] * (1 + scale_error)))
         return point, math.hypot(math.sqrt(total), scaled - point), None
     if previous is None:
         return None, None, "no ring could be read"

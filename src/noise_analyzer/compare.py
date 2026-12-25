@@ -203,7 +203,7 @@ DETAIL_BLIND_SPOTS = (
     "detail the test picture gained that is not in the reference, such as invented texture, "
     "is counted as unrelated energy, not as transfer",
     "rotation, scaling and local movement are not modelled and widen the unrelated energy",
-    "the point where the curve falls through one half is read on a parabola through three "
+    "the point where the curve falls through one half is read on a straight line between two "
     "rings of width 0.025 cycles per pixel; the gain it is divided by is read below 0.1 "
     "cycles per pixel, and a blur that is strong there (half point under about 0.07) biases "
     "the gain low and the half point high, by about 2 stated scatters at 0.0625",
