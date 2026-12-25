@@ -554,7 +554,7 @@ def test_the_table_lists_both_readings_as_judge_with_a_version_and_blind_spots()
         ("read_noise", READ_NOISE_BLIND_SPOTS),
     ):
         r = next(r for r in results if r.name == name)
-        assert r.use == "judge" and r.version == 2 and r.use_reason
+        assert r.use == "judge" and r.version == 3 and r.use_reason
         assert r.blind_spots == spots and len(spots) >= 5
     assert any("denoiser" in s for s in NOISE_GAIN_BLIND_SPOTS)
     assert any("wide" in s and "normal" in s for s in NOISE_GAIN_BLIND_SPOTS)
@@ -738,12 +738,15 @@ def test_the_curve_command_refuses_and_fails_like_the_other_pictures(tmp_path, c
     held = tmp_path / "held"
     held.mkdir()
     cases = [
-        ([test, "--noise-curve", str(tmp_path / "c.jpg")], "must end in .png"),
-        ([test, "--noise-curve", str(tmp_path / "nope" / "c.png")], "does not exist"),
+        (
+            [test, "--noise-curve", str(tmp_path / "c.jpg")],
+            "--noise-curve: the file name must end in .png",
+        ),
+        ([test, "--noise-curve", str(tmp_path / "nope" / "c.png")], "--noise-curve: the folder"),
         ([test, "--noise-curve", str(held) + ".png"], None),
         (
             [test, "--noise-curve", str(tmp_path / "r.png"), "--out", str(tmp_path / "r.png")],
-            "name the same file",
+            "--noise-curve and --out name the same file",
         ),
         (
             [test, "--noise-curve", str(other), "--noise-map", str(other)],
@@ -752,12 +755,12 @@ def test_the_curve_command_refuses_and_fails_like_the_other_pictures(tmp_path, c
     ]
     held_png = tmp_path / "heldpng.png"
     held_png.mkdir()
-    cases[2] = ([test, "--noise-curve", str(held_png)], "is a folder")
+    cases[2] = ([test, "--noise-curve", str(held_png)], f"--noise-curve: {held_png} is a folder")
     for argv, message in cases:
         with pytest.raises(SystemExit):
             main(argv)
         err = capsys.readouterr().err
-        assert "--noise-curve" in err and message in err
+        assert message in err
     png = tmp_path / "in.png"
     Image.fromarray(np.full((64, 64), 100, np.uint8)).save(png)
     with pytest.raises(SystemExit):
@@ -970,3 +973,390 @@ def test_the_fit_places_the_bins_at_the_brightness_before_the_read_noise():
     assert got.slope == pytest.approx(a, rel=2e-3) and got.intercept == pytest.approx(b, rel=2e-3)
     plain = fit_line(x, v, n)
     assert plain is not None and abs(plain.intercept - b) > 3 * abs(got.intercept - b)
+
+
+# ---- whole steps: the parity of the block sum, and the bins cut on it ----------------------
+
+
+def _flat_blocks(sd, seed, size=512):
+    """|HH| in half steps and the sum of each block, for flat grey 120 stored as whole numbers."""
+    rng = np.random.default_rng(seed)
+    x = np.rint(120 + rng.normal(0, sd, (size, size))).astype(np.int64)
+    a, b, c, d = x[0::2, 0::2], x[0::2, 1::2], x[1::2, 0::2], x[1::2, 1::2]
+    return np.abs(a - b - c + d).ravel() / 2.0, (a + b + c + d).ravel()
+
+
+def test_the_cell_of_a_block_has_the_parity_of_its_sum_and_one_parity_alone_misreads_the_median():
+    from noise_analyzer.measure import MAD_K, median_abs
+
+    hh, total = _flat_blocks(2.0, 3)
+    cells = np.rint(hh * 2).astype(np.int64)  # half steps of 1/2: cell k is |a - b - c + d| = k
+    assert ((cells % 2) == (total % 2)).all()
+    truth = math.sqrt(4.0 + 1 / 12)  # noise 2 and the rounding to whole numbers
+    scatter = SCATTER / math.sqrt(hh.size)
+    # Blocks of one even sum fill only the even cells and read 13% low, of one odd sum 5% high.
+    for s, low, high in ((478, -1, -0.10), (480, -1, -0.10), (479, 0.04, 1), (481, 0.04, 1)):
+        one = total == s
+        plain = median_abs(hh[one], 0.5) / MAD_K
+        assert one.sum() > 3000 and low < plain / truth - 1 < high, s
+    pair = np.isin(total, (480, 481))
+    both = median_abs(hh[pair], 0.5, balance_parity=True) / MAD_K
+    assert both == pytest.approx(truth, abs=4 * SCATTER / math.sqrt(pair.sum()) * truth)
+    # Unbalanced shares of the two parities misread; balanced ones do not.
+    skew = np.isin(total, (480,)) | (np.isin(total, (481,)) & (np.arange(total.size) % 4 == 0))
+    plain_skew = median_abs(hh[skew], 0.5) / MAD_K
+    balanced_skew = median_abs(hh[skew], 0.5, balance_parity=True) / MAD_K
+    assert abs(plain_skew / truth - 1) > 0.03
+    assert balanced_skew == pytest.approx(truth, abs=4 * SCATTER / math.sqrt(skew.sum()) * truth)
+    assert scatter < 0.01  # the whole picture's own reading is far steadier than these
+
+
+def test_a_median_with_every_cell_of_one_parity_empty_cannot_be_balanced_and_is_left_alone():
+    from noise_analyzer.measure import median_abs
+
+    odd = np.array([0.5, 0.5, 1.5, 1.5, 1.5, 2.5, 0.5, 1.5], dtype=float)  # cells 1, 3, 5 only
+    assert median_abs(odd, 0.5, balance_parity=True) == median_abs(odd, 0.5)
+    # The other path is the same by default.
+    assert median_abs(odd, 0.5) == median_abs(odd, 0.5, balance_parity=False)
+
+
+def test_the_bins_of_whole_steps_are_cut_on_the_sum_with_two_sums_to_a_value():
+    from noise_analyzer.brightness import bin_key
+
+    sums = np.array([478.0, 479, 480, 481, 482, 483, 484])
+    key = bin_key(sums / 4, 0.5)  # pixel step 1, HH cell 1/2: sum / 4 is the brightness
+    assert key[2] == key[3] and key[4] == key[5] and key[0] == key[1]
+    assert key[1] != key[2] and key[3] != key[4] and key[5] != key[6]
+    assert (np.diff(key) >= 0).all()
+    # Steps of 16 (12-bit data in 16 bits): the same on its own grid.
+    wide = bin_key(sums * 16 / 4, 8.0)
+    assert wide[2] == wide[3] and wide[3] != wide[4]
+    # No grid, no change.
+    free = np.array([1.25, 3.5])
+    assert (bin_key(free, None) == free).all()
+
+
+def test_flat_grey_on_whole_steps_is_level_and_every_bin_reads_the_same_noise():
+    for seed in range(6):
+        rng = np.random.default_rng(seed)
+        im = from_array(np.rint(120 + rng.normal(0, 2.0, (512, 512))).astype(np.uint8))
+        curve = curve_of(im)
+        assert len(curve.used) >= 8
+        # Each bin reads the planted noise, 2 plus the rounding, to a few scatters of its own.
+        truth = math.sqrt(4.0 + 1 / 12)
+        for b in curve.used:
+            assert b.sigma == pytest.approx(truth, abs=4 * b.scatter * truth)
+        assert trend(curve).verdict == "level"
+
+
+def test_a_good_whole_step_ramp_passes_its_line_fit_in_every_draw():
+    # With the sums cut one to a bin and the cells unweighed, 35 of 100 such pictures failed
+    # the chi square of the line (20 of 300 with 16 bins).
+    for seed in range(14):
+        rng = np.random.default_rng(100 + seed)
+        x = ramp((512, 512), 5, 40)
+        y = np.clip(np.rint(0.03 * rng.poisson(x / 0.03) + rng.normal(0, 1.1, x.shape)), 0, 255)
+        im = picture(y.astype(np.uint8), white=255.0)
+        gain, _ = readings(im)
+        assert check(gain, "line_fits").passed, seed
+        assert gain.checks_passed
+
+
+# ---- the trend sentence: the slope first ---------------------------------------------------
+
+
+def _leaning(slope_scatters, bump=0.0, bump_at=170.0, bins=64, n=2048):
+    """Bins whose levels lean by `slope_scatters` of the slope's own scatter, plus a bump."""
+    x = np.linspace(20, 220, bins)
+    c = 4.0
+    sxx = n * np.sum((x - x.mean()) ** 2)
+    scatter = SCATTER * c / math.sqrt(sxx)
+    s = c + slope_scatters * scatter * (x - 120) + bump * np.exp(-(((x - bump_at) / 14) ** 2) / 2)
+    return NoiseCurve(
+        tuple(Bin(float(xi), float(si), n) for xi, si in zip(x, s, strict=True)), n * bins, None
+    )
+
+
+def test_a_lean_of_four_or_five_scatters_is_a_lean_even_when_the_chi_square_passes():
+    for scatters, verdict in ((4.5, "rises"), (-5.0, "falls"), (8.0, "rises")):
+        t = trend(_leaning(scatters))
+        assert t.chi_square < t.limit  # it was called level
+        assert t.slope / t.slope_scatter == pytest.approx(scatters, rel=1e-6)
+        assert t.verdict == verdict
+    # Under three scatters it is no lean: level when the chi square passes.
+    two = trend(_leaning(2.0))
+    assert two.verdict == "level" and two.chi_square < two.limit
+    assert trend(_leaning(2.9)).verdict == "level"
+    assert trend(_leaning(3.1)).verdict == "rises"
+
+
+def test_a_hump_that_leans_a_little_is_varies_and_a_lean_with_a_small_bump_is_a_lean():
+    hump = trend(_leaning(0.0, bump=0.8))
+    assert hump.verdict == "varies" and hump.chi_square > hump.limit
+    # The bump sits at three quarters of the range, so the line leans 8.8 scatters up, but that
+    # lean takes only 78 of the chi square of 332.
+    lopsided = trend(_leaning(0.0, bump=0.8, bump_at=170.0))
+    lean = (lopsided.slope / lopsided.slope_scatter) ** 2
+    assert abs(lopsided.slope) > 3 * lopsided.slope_scatter and lean < lopsided.chi_square / 2
+    assert lopsided.verdict == "varies"
+    small = trend(_leaning(-4.0, bump=0.35, bump_at=60.0))
+    assert (
+        small.verdict == "falls"
+        and (small.slope / small.slope_scatter) ** 2 >= small.chi_square / 2
+    )
+
+
+def test_the_trend_constant_is_the_mean_weighted_by_the_blocks_of_each_bin():
+    sigma = (3.0, 3.0, 5.0)
+    blocks = (4096, 4096, 1024)
+    bins = tuple(
+        Bin(float(x), s, nb) for x, s, nb in zip((20.0, 120.0, 220.0), sigma, blocks, strict=True)
+    )
+    t = trend(NoiseCurve(bins, sum(blocks), None))
+    n, s = np.array(blocks, float), np.array(sigma)
+    c = float(np.sum(n * s) / np.sum(n))
+    assert t.chi_square == pytest.approx(
+        float(np.sum(n * (s - c) ** 2) / (SCATTER * c) ** 2), rel=1e-9
+    )
+    assert c != pytest.approx(float(np.mean(s)), rel=1e-3)
+
+
+# ---- tests the review found no test for ----------------------------------------------------
+
+
+def test_five_bins_are_enough_for_a_line_and_four_are_not():
+    def exact(count):
+        x = np.linspace(40, 220, count)
+        bins = tuple(Bin(float(xi), math.sqrt(0.5 * xi + 9.0), 4096) for xi in x)
+        return brightness_readings(NoiseCurve(bins, count * 4096, None), BLANK)[0]
+
+    assert exact(5).value == pytest.approx(0.5, rel=1e-6) and exact(5).checks_passed
+    four = exact(4)
+    assert four.value is None and "4 bins, 5 wanted" in four.details["reason"]
+
+
+def test_the_report_gives_the_brightest_and_dimmest_bin_used():
+    im = planted_ramp(24)
+    curve = curve_of(im)
+    gain, _ = brightness_readings(curve, im)
+    xs = [b.brightness for b in curve.used]
+    assert gain.details["brightness_lowest"] == min(xs)
+    assert gain.details["brightness_highest"] == max(xs) > gain.details["brightness_lowest"]
+
+
+def test_blocks_with_a_pixel_at_a_limit_or_piled_are_not_in_the_curve():
+    rng = np.random.default_rng(40)
+    y = poisson(ramp((512, 512), 20, 200), GAIN, READ, rng)
+    clean = picture(y)
+    base = curve_of(clean).blocks
+    # 300 pixels set to full scale in the middle of the brightness range, in different blocks.
+    spoiled = y.copy()
+    rows = rng.integers(0, 256, 300) * 2
+    cols = 100 + rng.integers(0, 200, 300) // 2 * 2
+    pairs = {(r, c) for r, c in zip(rows, cols, strict=True)}
+    for r, c in pairs:
+        spoiled[r, c] = 255.0
+    im = picture(spoiled, white=255.0)
+    assert im.at_high.sum() == len(pairs)
+    lost = base - curve_of(im).blocks
+    assert 0 < lost <= len(pairs)
+    # Piled values: a level taken by a quarter of the pixels at the end of the range.
+    piled = np.minimum(y, 150.0)
+    im = picture(piled, white=255.0)
+    assert im.piled.sum() > 1000
+    assert curve_of(im).blocks < base - 500
+
+
+def test_the_curve_line_gives_the_levels_of_255_of_a_16_bit_picture():
+    import re
+
+    rng = np.random.default_rng(41)
+    y16 = np.rint(poisson(ramp((512, 512), 20, 220), GAIN, READ, rng) * 257.0).astype(np.uint16)
+    im = picture(y16, white=65535.0)
+    text = curve_line(curve_of(im), im)
+    span = re.search(
+        r"from ([\d.]+) to ([\d.]+) levels; the noise rises with brightness, "
+        r"([\d.]+) to ([\d.]+) levels",
+        text,
+    )
+    assert span, text
+    low, high, s_low, s_high = (float(v) for v in span.groups())
+    assert low == pytest.approx(20, abs=4) and high == pytest.approx(220, abs=8)
+    assert s_low == pytest.approx(math.sqrt(GAIN * 20 + READ**2), rel=0.1)
+    assert s_high == pytest.approx(math.sqrt(GAIN * 220 + READ**2), rel=0.1)
+
+
+def test_a_lean_with_a_small_bump_is_worded_as_a_rise_or_fall_and_a_hump_as_neither():
+    levels = " levels"
+    hump = curve_line(
+        _leaning(0.0, bump=0.8), picture(np.zeros((4, 4)), transfer="srgb", white=255.0)
+    )
+    assert "without a steady rise or fall" in hump and "holds under half of the chi square" in hump
+    assert levels in hump
+
+
+# ---- levels, black level, float below 0, the picture --------------------------------------
+
+
+def test_both_readings_give_levels_only_for_a_full_scale_that_was_stated():
+    rng = np.random.default_rng(50)
+    x = ramp((512, 512), 20, 220)
+    y = poisson(x, GAIN, READ, rng)
+    stated = picture(y, white=255.0)
+    gain, read = readings(stated)
+    assert gain.details["in_8bit_levels_per_count"] == pytest.approx(GAIN, abs=4 * gain.spread)
+    assert read.details["in_8bit_levels"] == pytest.approx(READ, abs=4 * read.spread)
+    assumed = from_array(y / 300, transfer="linear")
+    assert assumed.white_assumed and not assumed.above_white
+    gain, read = readings(assumed)
+    assert gain.value is not None and read.value is not None
+    assert gain.details["in_8bit_levels_per_count"] is None
+    assert read.details["in_8bit_levels"] is None
+    assert gain.details["note_units"] == read.details["note_units"]
+    # Above an assumed full scale there is no factor for the curve either.
+    big = from_array(y, transfer="linear")
+    assert big.white_assumed and big.above_white
+    assert noise_curve_block(curve_of(big), big)["in_8bit_factor"] is None
+    assert noise_curve_block(curve_of(assumed), assumed)["in_8bit_factor"] == pytest.approx(
+        255 / 1.0
+    )
+    assert noise_curve_block(curve_of(stated), stated)["in_8bit_factor"] == pytest.approx(1.0)
+
+
+def test_a_raw_file_with_its_black_level_left_on_reads_a_wrong_read_noise_and_the_text_says_so():
+    rng = np.random.default_rng(51)
+    # 12-bit values, black level 64, gain 1, read noise 12: the intercept is 144 - 64 = 80.
+    y = np.clip(
+        np.rint(rng.poisson(ramp((512, 512), 50, 3400)) + rng.normal(0, 12, (512, 512)) + 64),
+        0,
+        4095,
+    )
+    im = picture(y.astype(np.uint16), white=4095.0)
+    gain, read = readings(im)
+    assert gain.checks_passed and read.checks_passed
+    assert gain.details["intercept"] == pytest.approx(80, abs=4 * gain.details["intercept_scatter"])
+    assert read.value == pytest.approx(math.sqrt(80), abs=4 * read.spread) and read.value < 10
+    assert any("black level" in s and "9.1" in s for s in READ_NOISE_BLIND_SPOTS)
+    assert not any("black level" in s for s in NOISE_GAIN_BLIND_SPOTS)
+    # A black level larger than the read noise squared makes the intercept negative: said so.
+    x = np.linspace(80, 220, 8)
+    bins = tuple(Bin(float(xi), math.sqrt(0.5 * xi - 30.0), 4096) for xi in x)
+    _, negative = brightness_readings(NoiseCurve(bins, 8 * 4096, None), BLANK)
+    assert negative.value is None
+    assert "likeliest reason is a black level" in negative.details["reason"]
+
+
+def test_float_data_below_zero_has_no_black_limit_and_the_picture_starts_at_the_lowest_bin(
+    monkeypatch,
+):
+    rng = np.random.default_rng(52)
+    y = poisson(ramp((512, 512), 20, 220), GAIN, READ, rng) - 60.0  # 60 lower: below 0
+    assert y.min() < 0
+    shifted = picture(y)
+    curve = curve_of(shifted)
+    assert not any("black" in (b.left_out or "") for b in curve.bins)
+    assert min(b.brightness for b in curve.bins) < 0
+    # Cut off at 0 instead, the dark bins are near a limit and are left out.
+    cut = picture(np.maximum(y, 0.0))
+    assert any("black" in (b.left_out or "") for b in curve_of(cut).bins)
+    drawn = _text_log(monkeypatch)
+    gain, _ = brightness_readings(curve, shifted)
+    canvas = np.asarray(curveimage.render_noise_curve(curve, shifted, gain, "x.png")).astype(int)
+    xmin = curveimage.axis_start(curve, 1.0)
+    xmax, ymax = curveimage.axis_tops(curve, 1.0)
+    lowest, highest = min(b.brightness for b in curve.bins), max(b.brightness for b in curve.bins)
+    assert -80 < xmin < lowest and xmax > highest
+    black = (canvas == 0).all(2)
+    rows, cols = np.flatnonzero(black.sum(1) > 800), np.flatnonzero(black.sum(0) > 300)
+    top, bottom, left, right = rows.min(), rows.max(), cols.min(), cols.max()
+    for b in curve.used:
+        x = left + (right - left) * (b.brightness - xmin) / (xmax - xmin)
+        y_ = bottom - (bottom - top) * b.sigma / ymax
+        assert tuple(canvas[round(y_), round(x)]) == (84, 39, 143)
+    assert any(s.startswith("-") and s[1:].isdigit() for s in drawn)  # a tick below 0 is named
+    # Data that stays above 0 keeps the axis from 0.
+    assert curveimage.axis_start(curve_of(planted_ramp(25)), 1.0) == 0.0
+
+
+def test_a_long_file_name_is_wrapped_in_the_picture(monkeypatch):
+    from PIL import ImageDraw
+
+    drawn = _text_log(monkeypatch)
+    im = planted_ramp(26)
+    curve = curve_of(im)
+    gain, _ = brightness_readings(curve, im)
+    name = "a_very_long_file_name_without_any_space_" * 6 + ".png"
+    curveimage.render_noise_curve(curve, im, gain, name)
+    font = curveimage._font(15)
+    measure = ImageDraw.Draw(Image.new("L", (1, 1)))
+    for line in drawn:
+        assert measure.textlength(line, font=font) <= curveimage.WIDTH - 8
+    # Nothing of the name is lost: the pieces, in order, make "noise against brightness, <name>".
+    title = "".join(drawn[:4])
+    assert title.startswith("noise against brightness,") and name[-12:] in "".join(drawn[:8])
+    words = curveimage._wrap("one two three " * 40, font, 300)
+    assert all(measure.textlength(w, font=font) <= 300 for w in words)
+    assert " ".join(words).split() == ("one two three " * 40).split()
+
+
+def test_the_picture_draws_the_line_over_the_bins_used_in_the_unit_of_the_picture(monkeypatch):
+    drawn = _text_log(monkeypatch)
+    rng = np.random.default_rng(53)
+    y16 = np.minimum(poisson(ramp((512, 512), 20, 300), GAIN, READ, rng) * 257.0, 255.0 * 257.0)
+    im = picture(np.rint(y16).astype(np.uint16), white=65535.0)
+    curve = curve_of(im)
+    assert any(b.left_out for b in curve.bins)
+    gain, _ = brightness_readings(curve, im)
+    canvas = np.asarray(curveimage.render_noise_curve(curve, im, gain, "x.png")).astype(int)
+    black = (canvas == 0).all(2)
+    rows, cols = np.flatnonzero(black.sum(1) > 800), np.flatnonzero(black.sum(0) > 300)
+    top, bottom, left, right = rows.min(), rows.max(), cols.min(), cols.max()
+    scale = 255 / 65535
+    xmax, ymax = curveimage.axis_tops(curve, scale)
+    orange = np.abs(canvas - np.array([230, 97, 1])).sum(2) == 0
+    a, b0 = gain.details["slope"], gain.details["intercept"]
+
+    def line_y(x_file):
+        sigma = math.sqrt(a * x_file + b0) * scale
+        return bottom - (bottom - top) * sigma / ymax
+
+    mid = curve.used[len(curve.used) // 2]
+    px = round(left + (right - left) * mid.brightness * scale / xmax)
+    column = np.flatnonzero(orange[:, px + 7])
+    assert column.size and abs(column.mean() - line_y(mid.brightness)) < 6
+    # Not drawn past the last bin used: right of it, in the left-out bins, there is no line.
+    edge = round(left + (right - left) * curve.used[-1].brightness * scale / xmax)
+    assert not orange[:, edge + 14 :].any()
+    first = round(left + (right - left) * curve.used[0].brightness * scale / xmax)
+    assert not orange[:, : first - 8].any()
+    assert "line: noise squared" in " ".join(drawn)
+    # A failed check is named in the picture.
+    bad = poisson(ramp((512, 512), 20, 220), 0.0, 4.0, rng) + 0.0
+    flat = picture(bad)
+    flat_curve = curve_of(flat)
+    flat_gain, _ = brightness_readings(flat_curve, flat)
+    drawn.clear()
+    curveimage.render_noise_curve(flat_curve, flat, flat_gain, "y.png")
+    failed = [c.name for c in flat_gain.checks if not c.passed]
+    text = " ".join(drawn)
+    if failed:
+        assert "a check failed" in text and failed[0] in text
+    narrow = picture(poisson(ramp((512, 512), 100, 120), GAIN, READ, rng))
+    nc = curve_of(narrow)
+    ng, _ = brightness_readings(nc, narrow)
+    assert check(ng, "brightness_range").passed is False
+    drawn.clear()
+    curveimage.render_noise_curve(nc, narrow, ng, "z.png")
+    assert "a check failed (brightness_range" in " ".join(drawn)
+
+
+def test_a_fit_whose_fitted_variance_goes_below_zero_fails_the_settle_check():
+    x = np.linspace(20, 220, 8)
+    n = 4096
+    v = (100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 0.01)
+    bins = tuple(Bin(float(xi), math.sqrt(vi), n) for xi, vi in zip(x, v, strict=True))
+    gain, _ = brightness_readings(NoiseCurve(bins, 8 * n, None), BLANK)
+    assert check(gain, "weights_settle").passed is False
+    good = tuple(Bin(float(xi), math.sqrt(0.5 * xi + 9), n) for xi in x)
+    ok, _ = brightness_readings(NoiseCurve(good, 8 * n, None), BLANK)
+    assert check(ok, "weights_settle").passed is True

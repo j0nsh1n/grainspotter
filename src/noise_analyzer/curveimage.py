@@ -33,21 +33,59 @@ def _ticks(top: float) -> list[float]:
     return [k * step for k in range(int(top / step + 1e-9) + 1)]
 
 
+def _x_ticks(low: float, high: float) -> list[float]:
+    """Round tick values from `low` to `high`; from 0 these are `_ticks`."""
+    if low >= 0:
+        return _ticks(high)
+    raw = (high - low) / 5
+    power = 10 ** math.floor(math.log10(raw))
+    step = next(m * power for m in (1, 2, 5, 10) if m * power >= raw)
+    first = math.ceil(low / step - 1e-9)
+    return [k * step for k in range(first, math.floor(high / step + 1e-9) + 1)]
+
+
 def _round_up(top: float) -> float:
     ticks = _ticks(top)
     step = ticks[1] - ticks[0] if len(ticks) > 1 else top
     return ticks[-1] + step if ticks[-1] < top else ticks[-1]
 
 
+def _x_values(curve: NoiseCurve, scale: float) -> np.ndarray:
+    bins = curve.bins
+    return np.array([b.brightness * scale for b in bins]) if bins else np.array([scale])
+
+
+def _x_range(curve: NoiseCurve, scale: float) -> tuple[float, float]:
+    """The ends of the brightness axis: 0 and 5% above the highest dot, rounded up to a tick.
+
+    When a bin lies below 0 (float data can) the axis starts at the lowest bin instead: 5% of the
+    span below it, rounded down to a tick, and ends 5% of the span above the highest, rounded up.
+    """
+    xs = _x_values(curve, scale)
+    low, high = float(xs.min()), float(xs.max())
+    if low >= 0:
+        return 0.0, _round_up(max(high * 1.05, 1e-9))
+    span = max(high - low, 1e-9)
+    raw = span * 1.1 / 5
+    power = 10 ** math.floor(math.log10(raw))
+    step = next(m * power for m in (1, 2, 5, 10) if m * power >= raw)
+    return (
+        math.floor((low - 0.05 * span) / step + 1e-9) * step,
+        math.ceil((high + 0.05 * span) / step - 1e-9) * step,
+    )
+
+
+def axis_start(curve: NoiseCurve, scale: float) -> float:
+    """The brightness at the left of the picture: 0, or the tick below the lowest bin."""
+    return _x_range(curve, scale)[0]
+
+
 def axis_tops(curve: NoiseCurve, scale: float) -> tuple[float, float]:
     """The ends of the two axes, in the picture's unit: 5% and 10% above the highest dot and bar,
     rounded up to a tick."""
     bins = curve.bins
-    xs = np.array([b.brightness * scale for b in bins]) if bins else np.array([scale])
     ups = np.array([b.sigma * (1 + b.scatter) * scale for b in bins]) if bins else np.array([1.0])
-    return _round_up(max(float(xs.max()) * 1.05, 1e-9)), _round_up(
-        max(float(ups.max()) * 1.1, 1e-9)
-    )
+    return _x_range(curve, scale)[1], _round_up(max(float(ups.max()) * 1.1, 1e-9))
 
 
 def _wrap(text: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont, width: int) -> list[str]:
@@ -60,6 +98,13 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont, width: 
             line = word
         else:
             line = trial
+        # A word wider than the picture, such as a long file name, is cut where it meets the edge.
+        while measure.textlength(line, font=font) > width and len(line) > 1:
+            cut = len(line) - 1
+            while cut > 1 and measure.textlength(line[:cut], font=font) > width:
+                cut -= 1
+            lines.append(line[:cut])
+            line = line[cut:]
     return [*lines, line] if line else lines
 
 
@@ -76,8 +121,9 @@ def render_noise_curve(
     if gain.value is not None:
         line = (float(gain.details["slope"] or 0), float(gain.details["intercept"] or 0))  # type: ignore[arg-type]
     failed = [c.name for c in gain.checks if not c.passed]
+    title = _wrap(f"noise against brightness{(', ' + name) if name else ''}", font, WIDTH - 8)
     lines = [
-        f"noise against brightness{(', ' + name) if name else ''}",
+        *title,
         f"brightness across, noise up, both in {unit}; a bar is one scatter of the reading",
     ]
     if line is not None:
@@ -96,16 +142,17 @@ def render_noise_curve(
     canvas = Image.new("RGB", (WIDTH, HEIGHT), (255, 255, 255))
     draw = ImageDraw.Draw(canvas)
     for k, text in enumerate(lines):
-        draw.text((4, 4 + k * step), text, fill=INK if k == 0 else GREY, font=font)
+        draw.text((4, 4 + k * step), text, fill=INK if k < len(title) else GREY, font=font)
 
     px0, px1, py0, py1 = LEFT, WIDTH - RIGHT, top, HEIGHT - BOTTOM
     bins = curve.bins
     xmax, ymax = axis_tops(curve, scale)
+    xmin = axis_start(curve, scale)
 
     def at(x: float, y: float) -> tuple[float, float]:
-        return px0 + (px1 - px0) * x / xmax, py1 - (py1 - py0) * y / ymax
+        return px0 + (px1 - px0) * (x - xmin) / (xmax - xmin), py1 - (py1 - py0) * y / ymax
 
-    for t in _ticks(xmax):
+    for t in _x_ticks(xmin, xmax):
         x, _ = at(t, 0)
         draw.line([(x, py0), (x, py1)], fill=GRID)
         draw.text((x, py1 + 6), f"{t:g}", fill=INK, font=font, anchor="ma")

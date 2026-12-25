@@ -68,14 +68,14 @@ READINGS: dict[str, Reading] = {
         1, "judge", "which rings count switches, and smoothing everything lowers it"
     ),
     "noise_gain": Reading(
-        2,
+        3,
         "judge",
         "the slope of a straight line through bins that changes with how the bins are cut, and "
         "it is only a gain when the values are linear and one channel, so it is no target to "
         "train a model towards",
     ),
     "read_noise": Reading(
-        2,
+        3,
         "judge",
         "the root of an intercept extrapolated back to brightness 0, which jumps between a value, "
         "0 and no value as the intercept crosses its own scatter, so it is no target to train "

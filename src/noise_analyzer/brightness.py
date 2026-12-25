@@ -9,9 +9,12 @@ that. The least n is MIN_BIN_BLOCKS = 1024, the count `noise_level` also asks fo
 reading scatters by 3.6% and its variance by 7.2%.
 
 Poisson noise with gain a and read noise variance b has variance a x + b. Brightness is the
-measured one, not the true one. That does not tilt the line: given the sum S of four Poisson
-counts, the variance of HH is a S / 4 + b, exactly linear in the measured mean S / 4 (a
-multinomial split of S), so no regression dilution enters.
+measured one, not the true one. With no read noise that does not tilt the line: given the sum S
+of four Poisson counts, the variance of HH is a S / 4 + b, exactly linear in the measured mean
+S / 4 (a multinomial split of S), so no regression dilution enters. That holds only without
+read noise: with it the measured mean is the Poisson mean plus noise, and the blocks of the
+dimmest and brightest bins are then not as bright or as dim as measured, as the paragraph on
+the sort by measured brightness below says.
 
 Fitting the line: the weight of a bin is 1 / Var(v_i), v_i being the bin's squared reading and
 Var(v_i) = (2 SCATTER v_i / sqrt(n_i))^2, which is proportional to the square of the variance
@@ -118,6 +121,11 @@ NOISE_GAIN_BLIND_SPOTS = (
     "1.1664^2 / n = 0.13% of itself) and the intercept 0.06 +- 0.03 high of 9, over 600 draws",
 )
 READ_NOISE_BLIND_SPOTS = NOISE_GAIN_BLIND_SPOTS + (
+    "a raw file whose black level was not taken off reads a wrong read noise with every check "
+    "passed: the line is variance = gain x (value - black level) + read noise squared, so its "
+    "intercept is read noise squared minus gain times the black level (12-bit values with black "
+    "level 64, gain 1 and read noise 12 read 9.1); when the intercept is below 0 this is the "
+    "likeliest reason",
     "the intercept is an extrapolation to brightness 0 from the dimmest bin read, so a small "
     "mistake in the slope or a bend near black moves it a long way",
 )
@@ -252,6 +260,20 @@ def assign_bins(brightness: np.ndarray, count: int) -> np.ndarray:
     return label[which]
 
 
+def bin_key(brightness: np.ndarray, cell: float | None) -> np.ndarray:
+    """What the blocks are sorted by: the brightness, or on whole steps the sum in steps // 2.
+
+    `cell` is the grid of HH, half the pixel step. A block's sum of four pixels is 4 x its
+    brightness, a whole number of steps, and its |HH| in cells has the parity of that number.
+    Sorting on sum // 2 keeps the sums 2k and 2k + 1 in one bin (ties are never cut), so that a
+    bin holds both parities and `median_abs(balance_parity=True)` can weigh them equally. Cut on
+    the sum itself, a bin of one or two sums holds one parity and fills every second cell.
+    """
+    if cell is None:
+        return brightness
+    return np.floor(np.rint(brightness * 2 / cell) / 2)
+
+
 def read_curve(image: WorkingImage, local: LocalNoise | None) -> NoiseCurve | None:
     """Noise against brightness over the blocks of the windows the local map keeps.
 
@@ -276,7 +298,7 @@ def read_curve(image: WorkingImage, local: LocalNoise | None) -> NoiseCurve | No
     if total < MIN_BIN_BLOCKS:
         return NoiseCurve((), total, local.step)
     count = min(MAX_BINS, total // MIN_BIN_BLOCKS)
-    which = assign_bins(brightness, count)
+    which = assign_bins(bin_key(brightness, local.step), count)
     bins: list[Bin] = []
     medians: list[float] = []
     order = np.argsort(which, kind="stable")
@@ -285,7 +307,9 @@ def read_curve(image: WorkingImage, local: LocalNoise | None) -> NoiseCurve | No
         part = order[(cuts[k - 1] if k else 0) : stop]
         v, x = values[part], brightness[part]
         sigma = (
-            median_abs(v, local.step) if local.step is not None else float(np.median(v))
+            median_abs(v, local.step, balance_parity=True)
+            if local.step is not None
+            else float(np.median(v))
         ) / MAD_K
         shape = _profile(x)
         bins.append(Bin(float(x.mean()), float(sigma), int(v.size), None, shape))
@@ -330,10 +354,12 @@ def _leave_out(bins: tuple[Bin, ...], image: WorkingImage, cell: float | None) -
     """Marks the bins whose noise a limit or the stored steps spoil, with the reason in words."""
     mixes = image.channels >= 3 and cell is None
     one = None if image.step is None else image.step * (math.sqrt(LUMA_SQUARES) if mixes else 1.0)
+    # Float data that goes below 0 has no black limit to be near, as nothing is cut off there.
+    black_limit = not bool(image.luma.min() < 0)
     out = []
     for b in bins:
         reason = None
-        if b.brightness - LIMIT_SCATTERS * b.sigma < 0:
+        if black_limit and b.brightness - LIMIT_SCATTERS * b.sigma < 0:
             reason = "within three noise levels of black, where noise is cut off"
         elif b.brightness + LIMIT_SCATTERS * b.sigma > image.white:
             reason = "within three noise levels of white, where noise is cut off"
@@ -348,10 +374,18 @@ def trend(curve: NoiseCurve) -> Trend:
 
     Under a constant level c the bin's level has scatter SCATTER c / sqrt(n), so the best
     constant weights by n: c = sum(n s) / sum(n), and chi square = sum(n (s - c)^2) /
-    (SCATTER c)^2 on bins - 1 degrees of freedom. It is compared with its own limit. When it
-    passes the verdict is "level". When it fails, the slope of s on brightness, weighted by n, is
-    compared with its scatter SCATTER c / sqrt(sum(n (x - mean)^2)): at TREND_SCATTERS or more
-    the verdict is "rises" or "falls", otherwise "varies".
+    (SCATTER c)^2 on bins - 1 degrees of freedom. It is compared with its own limit.
+
+    The slope of s on brightness, weighted by n, is looked at first. Its scatter is SCATTER c /
+    sqrt(sum(n (x - mean)^2)), and its square over that scatter squared is the part of the chi
+    square that a straight lean takes (sum(n (x - mean) s)^2 / sum(n (x - mean)^2) is the
+    explained sum of squares of the weighted line). The verdict is "rises" or "falls" when the
+    slope stands TREND_SCATTERS or more from 0 and that part is at least half the chi square,
+    so that the lean is most of what moves the bins. Otherwise it is "level" when the chi square
+    passes its limit, else "varies". A chi square that passes does not make a slope of 5
+    scatters level: with 63 degrees of freedom, a limit of 92 hides a lean of 8 scatters
+    (chi square 64), and a hump with a lean of 9 scatters that holds a quarter of the chi
+    square is not a lean.
     """
     used = curve.used
     if len(used) < 2:
@@ -371,10 +405,11 @@ def trend(curve: NoiseCurve) -> Trend:
         return Trend("level" if chi2 <= limit else "varies", chi2, dof, limit)
     slope = float(np.sum(n * (x - xbar) * s) / sxx)
     scatter = SCATTER * c / math.sqrt(sxx)
-    if chi2 <= limit:
-        verdict = "level"
-    elif abs(slope) >= TREND_SCATTERS * scatter:
+    lean = (slope / scatter) ** 2 if scatter > 0 else 0.0
+    if abs(slope) >= TREND_SCATTERS * scatter > 0 and lean >= chi2 / 2:
         verdict = "rises" if slope > 0 else "falls"
+    elif chi2 <= limit:
+        verdict = "level"
     else:
         verdict = "varies"
     return Trend(verdict, chi2, dof, limit, slope, scatter)
@@ -603,7 +638,10 @@ def brightness_readings(curve: NoiseCurve | None, image: WorkingImage) -> tuple[
             fit.iterations,
         ),
     )
+    # One condition for both readings: levels of 255 are given only for a full scale that was
+    # stated, as an assumed one makes no scale to measure them against.
     factor = _in_levels(image)
+    levels = None if image.white_assumed else factor
     sa, sb = math.sqrt(fit.var_slope), math.sqrt(fit.var_intercept)
     common: dict[str, float | int | str | None] = {
         "slope": fit.slope,
@@ -627,8 +665,8 @@ def brightness_readings(curve: NoiseCurve | None, image: WorkingImage) -> tuple[
         "brightness. If the noise counts photons, one file unit is 1 / a photons and a is the "
         "file units per photon; nothing is claimed beyond that"
     )
-    if factor is not None and not image.white_assumed:
-        in_levels = fit.slope * factor
+    if levels is not None:
+        in_levels = fit.slope * levels
         gain_details["in_8bit_levels_per_count"] = in_levels
         gain_details["counts_per_8bit_level"] = 1 / in_levels if in_levels > 0 else None
         gain_details["counts_at_full_scale"] = image.white / fit.slope if fit.slope > 0 else None
@@ -644,7 +682,9 @@ def brightness_readings(curve: NoiseCurve | None, image: WorkingImage) -> tuple[
     if b < -sb:
         value, spread = None, None
         read_details["reason"] = (
-            "the intercept is below 0 by more than its scatter, which no read noise gives"
+            "the intercept is below 0 by more than its scatter, which no read noise gives; the "
+            "likeliest reason is a black level that was not taken off the values, as the intercept "
+            "is read noise squared minus gain times the black level"
         )
     elif b <= sb:
         value, spread = 0.0, math.sqrt(sb)
@@ -654,8 +694,12 @@ def brightness_readings(curve: NoiseCurve | None, image: WorkingImage) -> tuple[
         )
     else:
         value, spread = math.sqrt(b), sb / (2 * math.sqrt(b))
-    if value is not None and factor is not None:
-        read_details["in_8bit_levels"] = value * factor
+    if value is not None:
+        if levels is not None:
+            read_details["in_8bit_levels"] = value * levels
+        else:
+            read_details["in_8bit_levels"] = None
+            read_details["note_units"] = "full scale was assumed, so there is no scale in levels"
     read = Result(
         "read_noise", value, "file units", spread, checks, read_details, READ_NOISE_BLIND_SPOTS
     )

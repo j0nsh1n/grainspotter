@@ -121,3 +121,51 @@ def test_the_report_is_refused_over_a_second_name_of_a_picture_that_was_written(
     assert status == 1
     assert "--out: not written, it is the same file as the noise curve" in capsys.readouterr().err
     assert again.read_bytes()[:4] == b"\x89PNG"
+
+
+# Every picture before every later output: one helper makes the same decision for all of them.
+ORDER = (("--map", "map"), ("--noise-map", "noise map"), ("--noise-curve", "noise curve"))
+PAIRS = [
+    (first, later) for k, first in enumerate(ORDER) for later in (*ORDER[k + 1 :], ("--out", None))
+]
+
+
+NAMES = {"--map": "m.png", "--noise-map": "n.png", "--noise-curve": "c.png"}
+
+
+def _base(tmp_path):
+    test, reference = _pair(tmp_path)
+    return [test, *COMMON, "--reference", reference]
+
+
+@pytest.mark.parametrize(("first", "later"), PAIRS, ids=[f"{a[0]}-{b[0]}" for a, b in PAIRS])
+def test_a_picture_that_failed_to_save_does_not_stop_any_later_output_that_exists(
+    tmp_path, capsys, monkeypatch, first, later
+):
+    argv = _base(tmp_path)
+    for flag, _ in ORDER:
+        argv += [flag, str(tmp_path / NAMES[flag])]
+    out = tmp_path / "r.json"
+    existing = out if later[0] == "--out" else tmp_path / NAMES[later[0]]
+    existing.write_bytes(b"old")
+    _fail_saves(monkeypatch, NAMES[first[0]])
+    status = main([*argv, "--out", str(out)])
+    err = capsys.readouterr().err
+    assert status == 1 and f"{first[0]}: the " in err and "was not written: disk full" in err
+    assert existing.read_bytes()[:1] in (b"\x89", b"{")  # written over, not left as it was
+    assert out.read_text().startswith("{")
+
+
+@pytest.mark.parametrize(("first", "later"), PAIRS, ids=[f"{a[0]}-{b[0]}" for a, b in PAIRS])
+def test_a_second_name_of_an_earlier_picture_is_refused_for_every_later_output(
+    tmp_path, capsys, first, later
+):
+    base = _base(tmp_path)
+    written, again = tmp_path / NAMES[first[0]], tmp_path / "again.png"
+    assert main([*base, first[0], str(written)]) == 0
+    os.link(written, again)  # two names, one file
+    capsys.readouterr()
+    status = main([*base, first[0], str(written), later[0], str(again)])
+    err = capsys.readouterr().err
+    assert status == 1 and f"{later[0]}: not written, it is the same file as the {first[1]}" in err
+    assert again.read_bytes()[:4] == b"\x89PNG"

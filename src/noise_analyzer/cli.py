@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from PIL import Image
@@ -101,7 +102,8 @@ def curve_line(curve: NoiseCurve | None, image: WorkingImage) -> str:
         "rises": f"the noise rises with brightness, {levels} ({test})",
         "falls": f"the noise falls with brightness, {levels} ({test})",
         "varies": "the noise changes with brightness without a steady rise or fall "
-        f"({test}; slope under {TREND_SCATTERS:g} scatters)",
+        f"({test}; the slope is under {TREND_SCATTERS:g} scatters or holds under half of the "
+        "chi square)",
     }
     return f"{head} {span}; {words[t.verdict]}"
 
@@ -116,6 +118,40 @@ def _same_file_as(path: Path, written: list[tuple[str, Path]]) -> str | None:
         if path.exists() and path.samefile(other):
             return name
     return None
+
+
+def _write_picture(
+    flag: str,
+    label: str,
+    noun: str,
+    path: Path,
+    written: list[tuple[str, Path]],
+    make: Callable[[], Image.Image] | None,
+    nothing: str,
+) -> int:
+    """Saves one picture the command can write; 0 when it was, 1 when it was not.
+
+    This is the one place that decides, for every picture, whether the name may be written: it
+    may not when it is another name for a picture written earlier (`_same_file_as`), when there
+    is nothing to draw (`make` is None, `nothing` says why), or when the save fails. A picture
+    that was written is added to `written`, so that the pictures after it and the report are
+    compared with it.
+    """
+    same = _same_file_as(path, written)
+    if same is not None:
+        print(f"{flag}: not written, it is the same file as the {same}", file=sys.stderr)
+        return 1
+    if make is None:
+        print(f"{flag}: {nothing}", file=sys.stderr)
+        return 1
+    try:
+        make().save(path, format="PNG")
+    except OSError as exc:
+        print(f"{flag}: the {noun} was not written: {exc}", file=sys.stderr)
+        return 1
+    print(f"{label} written to {path}")
+    written.append((label, path))
+    return 0
 
 
 def where_line(found: DifferenceMap, factor: float | None) -> str:
@@ -265,66 +301,52 @@ def main(argv: list[str] | None = None) -> int:
     status = 0
     written: list[tuple[str, Path]] = []
     if map_path is not None and reference is not None:
-        if found is None:
-            print("--map: no map was written; the pictures share too few pixels", file=sys.stderr)
-            status = 1
-        else:
-            grey = grey_picture(image.luma, image.white, image.transfer)
-            picture = render_map(grey, found, factor, Path(args.image).name)
-            try:
-                picture.save(map_path, format="PNG")
-            except OSError as exc:
-                print(f"--map: the map was not written: {exc}", file=sys.stderr)
-                status = 1
-            else:
-                print(f"map written to {map_path}")
-                written.append(("map", map_path))
+        status |= _write_picture(
+            "--map",
+            "map",
+            "map",
+            map_path,
+            written,
+            None
+            if found is None
+            else lambda: render_map(
+                grey_picture(image.luma, image.white, image.transfer),
+                found,
+                factor,
+                Path(args.image).name,
+            ),
+            "no map was written; the pictures share too few pixels",
+        )
     if noise_path is not None:
-        same = _same_file_as(noise_path, written)
-        if same is not None:
-            print(f"--noise-map: not written, it is the same file as the {same}", file=sys.stderr)
-            status = 1
-        elif local is None:
-            print(
-                "--noise-map: no map was written; the picture has no 2 x 2 block", file=sys.stderr
-            )
-            status = 1
-        else:
-            grey = grey_picture(image.luma, image.white, image.transfer)
-            factor_local = (
-                None if (image.white_assumed and image.above_white) else 255 / image.white
-            )
-            picture = render_noise_map(grey, local, factor_local, Path(args.image).name)
-            try:
-                picture.save(noise_path, format="PNG")
-            except OSError as exc:
-                print(f"--noise-map: the map was not written: {exc}", file=sys.stderr)
-                status = 1
-            else:
-                print(f"noise map written to {noise_path}")
-                written.append(("noise map", noise_path))
+        status |= _write_picture(
+            "--noise-map",
+            "noise map",
+            "map",
+            noise_path,
+            written,
+            None
+            if local is None
+            else lambda: render_noise_map(
+                grey_picture(image.luma, image.white, image.transfer),
+                local,
+                None if (image.white_assumed and image.above_white) else 255 / image.white,
+                Path(args.image).name,
+            ),
+            "no map was written; the picture has no 2 x 2 block",
+        )
     if curve_path is not None:
-        same = _same_file_as(curve_path, written)
-        if same is not None:
-            print(f"--noise-curve: not written, it is the same file as the {same}", file=sys.stderr)
-            status = 1
-        elif bright is None:
-            print(
-                "--noise-curve: no picture was written; the picture has no 2 x 2 block",
-                file=sys.stderr,
-            )
-            status = 1
-        else:
-            gain = next(r for r in results if r.name == "noise_gain")
-            picture = render_noise_curve(bright, image, gain, Path(args.image).name)
-            try:
-                picture.save(curve_path, format="PNG")
-            except OSError as exc:
-                print(f"--noise-curve: the picture was not written: {exc}", file=sys.stderr)
-                status = 1
-            else:
-                print(f"noise curve written to {curve_path}")
-                written.append(("noise curve", curve_path))
+        gain = next(r for r in results if r.name == "noise_gain")
+        status |= _write_picture(
+            "--noise-curve",
+            "noise curve",
+            "picture",
+            curve_path,
+            written,
+            None
+            if bright is None
+            else lambda: render_noise_curve(bright, image, gain, Path(args.image).name),
+            "no picture was written; the picture has no 2 x 2 block",
+        )
     if out is not None:
         # A picture's path can only be compared by file once the picture exists, which catches
         # a second spelling of the same name that the check before the work cannot see.

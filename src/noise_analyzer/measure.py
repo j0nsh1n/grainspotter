@@ -71,7 +71,9 @@ def _block_any(mask: np.ndarray) -> np.ndarray:
     return m[0::2, 0::2] | m[0::2, 1::2] | m[1::2, 0::2] | m[1::2, 1::2]
 
 
-def median_abs(values: np.ndarray, step: float | None = None) -> float:
+def median_abs(
+    values: np.ndarray, step: float | None = None, balance_parity: bool = False
+) -> float:
     """Median of non-negative values, corrected for a known grid spacing.
 
     With `step` None this is the ordinary median. Whole-number pixels put HH on
@@ -83,6 +85,17 @@ def median_abs(values: np.ndarray, step: float | None = None) -> float:
     assumption is poor when the cell holds most of the values. There the share
     p0 of values in the cell gives sigma from P(|Z| < step/2) = p0 for a
     Gaussian.
+
+    With whole-step pixels the cell number of |HH| has the parity of the block's sum a + b + c +
+    d, because a - b - c + d differs from it by 2 (b + c). Blocks whose sum is even fill only the
+    even cells and blocks with an odd sum only the odd ones, each cell then holding twice what a
+    smooth density would put there. When both kinds are in the values in shares that chance
+    alone does not make equal, the median reads wrongly (flat grey with noise 2 read 1.73, 2.16,
+    1.76 and 2.15 in four bins that held one sum each). `balance_parity` counts the even cells
+    and the odd cells with weights that make their totals equal, which is the density they would
+    have if the two kinds were met equally, as they are in a smooth picture; the sigma of the two
+    kinds is the same, as their sums differ by one step in four of the brightness. It changes
+    nothing where the two kinds already come in equal numbers, except by their chance difference.
     """
     v = np.asarray(values, dtype=np.float64).ravel()
     n = v.size
@@ -94,6 +107,12 @@ def median_abs(values: np.ndarray, step: float | None = None) -> float:
     # Values past the last counter share it, which is harmless far above the median.
     cells = np.minimum(np.floor(v / step + 0.5), _MAX_CELLS).astype(np.int64)
     counts = np.bincount(cells)
+    if balance_parity:
+        counts = counts.astype(np.float64)
+        even, odd = counts[0::2].sum(), counts[1::2].sum()
+        if even > 0 and odd > 0:
+            counts[0::2] *= n / 2 / even
+            counts[1::2] *= n / 2 / odd
     cum = np.cumsum(counts)
     k = int(np.searchsorted(cum, n / 2, side="left"))
     if k >= _MAX_CELLS:

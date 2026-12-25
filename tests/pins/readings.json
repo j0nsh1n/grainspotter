@@ -47,7 +47,7 @@
     },
     "blurred_and_moved/noise_gain": {
       "value": null,
-      "version": 2
+      "version": 3
     },
     "blurred_and_moved/noise_level": {
       "value": 2.9069260479190024,
@@ -63,7 +63,7 @@
     },
     "blurred_and_moved/read_noise": {
       "value": null,
-      "version": 2
+      "version": 3
     },
     "blurred_and_moved/shift_x": {
       "value": 1.2958568960680055,
@@ -119,7 +119,7 @@
     },
     "noisy_copy/noise_gain": {
       "value": null,
-      "version": 2
+      "version": 3
     },
     "noisy_copy/noise_level": {
       "value": 11.311705815264963,
@@ -135,7 +135,7 @@
     },
     "noisy_copy/read_noise": {
       "value": null,
-      "version": 2
+      "version": 3
     },
     "noisy_copy/shift_x": {
       "value": -0.0028186289283781297,
@@ -159,7 +159,7 @@
     },
     "poisson_linear/noise_gain": {
       "value": 0.5102328475261877,
-      "version": 2
+      "version": 3
     },
     "poisson_linear/noise_level": {
       "value": 7.865058173982156,
@@ -171,7 +171,7 @@
     },
     "poisson_linear/read_noise": {
       "value": 3.1071201401115975,
-      "version": 2
+      "version": 3
     },
     "poisson_linear/whiteness_ratio": {
       "value": 1.0592226586306082,
@@ -215,7 +215,7 @@
     },
     "unrelated/noise_gain": {
       "value": null,
-      "version": 2
+      "version": 3
     },
     "unrelated/noise_level": {
       "value": 12.549168778065273,
@@ -231,7 +231,7 @@
     },
     "unrelated/read_noise": {
       "value": null,
-      "version": 2
+      "version": 3
     },
     "unrelated/shift_x": {
       "value": null,
