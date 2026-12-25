@@ -35,6 +35,7 @@ from noise_analyzer.measure import (
 )
 from noise_analyzer.report import cross_checks
 from noise_analyzer.result import Check, Result
+from noise_analyzer.stray import ADDED_BLIND_SPOTS, added_block, added_reading, added_strays
 
 # Fewer usable pixels than this and a fit has too little to stand on.
 MIN_PIXELS = 64
@@ -1803,6 +1804,7 @@ def difference_map(
     inputs = _aligned_map_inputs(pair, alignment)
     n = 0
     split = None
+    added = None
     origin = (0, 0)
     resampled = (False, False)
     margin = 0
@@ -1813,6 +1815,7 @@ def difference_map(
             split = diffmap.split_tiles(
                 x_s, y, usable, g, b, gain_spread=(gain.spread or 0.0) if gain_known else 0.0
             )
+            added = added_strays(y - g * x_s - b, usable)
     # The kernel's margin is a known crop, stated in the details; only the pixels inside the area
     # it can fill count as left out, together with the part the whole pixel step takes.
     left_out = 1 - (n + margin) / pair.test.luma.size if inputs is not None else 1.0
@@ -1842,10 +1845,11 @@ def difference_map(
             "1 and 0 are used instead",
         ),
     )
-    if split is None:
+    if split is None or added is None:
+        empty = {"reason": "too few pixels"}
         return [
-            Result(name, None, unit, None, checks, {"reason": "too few pixels"}, MAP_BLIND_SPOTS)
-            for name in names
+            Result("stray_pixels_added", None, "fraction", None, checks, empty, ADDED_BLIND_SPOTS),
+            *(Result(name, None, unit, None, checks, empty, MAP_BLIND_SPOTS) for name in names),
         ], None
     total_ss = split.total_ss
     total_ms = total_ss / n
@@ -1904,7 +1908,8 @@ def difference_map(
                 MAP_BLIND_SPOTS,
             )
         )
-    return results, diffmap.DifferenceMap(split, origin[0], origin[1], resampled, gain_known)
+    results.insert(0, added_reading(added, checks, None if _scale_unknown(pair) else 255.0))
+    return results, diffmap.DifferenceMap(split, origin[0], origin[1], resampled, gain_known, added)
 
 
 def map_block(found: diffmap.DifferenceMap, pair: Pair) -> dict[str, Any]:
@@ -1936,6 +1941,11 @@ def map_block(found: diffmap.DifferenceMap, pair: Pair) -> dict[str, Any]:
         "scatter, from the inverse of the 3 x 3 matrix of band products, is above "
         f"{diffmap.MAX_SLOPE_SPREAD:g} of the gain, or fewer than three directions were fitted",
         "top_tiles": found.top(),
+        "stray_pixels_added": None
+        if found.strays is None
+        else added_block(
+            found.strays, None if _scale_unknown(pair) else 255.0, found.row0, found.column0
+        ),
     }
 
 

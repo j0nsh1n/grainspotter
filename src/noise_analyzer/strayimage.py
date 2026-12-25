@@ -1,5 +1,8 @@
 """Draws the stray pixels of one picture: the picture in grey with a ring round each pixel flagged.
 
+With a reference the pixels drawn are those added in the aligned difference, and the title says
+so.
+
 A pixel brighter than its neighbours gets a round orange ring and one darker a square blue one, so
 that the two can be told apart by colour and by shape (the orange and the blue are those of the
 difference map, which people with the usual kinds of colour blindness can tell apart). Each ring
@@ -35,8 +38,14 @@ def _colour(bright: bool) -> tuple[int, int, int]:
     return r, g, b
 
 
-def render_stray_map(test_grey: np.ndarray, found: StrayPixels, name: str = "") -> Image.Image:
-    """The picture: `test_grey` (uint8, H x W) with a ring or a mark on every flagged pixel."""
+def render_stray_map(
+    test_grey: np.ndarray, found: StrayPixels, name: str = "", added: bool = False
+) -> Image.Image:
+    """The picture: `test_grey` (uint8, H x W) with a ring or a mark on every flagged pixel.
+
+    `added` says the pixels are those of the aligned difference to a reference, whose places are
+    in the picture's own.
+    """
     height, width = test_grey.shape
     zoom = min(MAX_ZOOM, max(1, -(-MIN_WIDTH // width)))
     shrink = min(1.0, MAX_PANEL_WIDTH / width) if zoom == 1 else float(zoom)
@@ -65,10 +74,16 @@ def render_stray_map(test_grey: np.ndarray, found: StrayPixels, name: str = "") 
     font = _font(size)
     step = int(size * 1.2)
     plural = "pixel" if found.flagged == 1 else "pixels"
+    what = "stray pixels added to the reference" if added else "stray pixels"
+    left = (
+        f"; {found.page_only} more pass only the page's test and are not marked"
+        if found.page_only and not added
+        else ""
+    )
     lines = [
-        f"stray pixels: {found.flagged} {plural} flagged, {found.bright} bright (round, orange), "
+        f"{what}: {found.flagged} {plural} flagged, {found.bright} bright (round, orange), "
         f"{found.dark} dark (square, blue)",
-        f"{found.tested} pixels tested; honest noise alone flags about {found.expected:.2g}",
+        f"{found.tested} pixels tested; honest noise alone flags about {found.expected:.2g}{left}",
         "each flagged pixel has a ring round it"
         if rung
         else f"over {MAX_RINGS} flagged: no rings, each pixel is marked by colour alone",

@@ -9,6 +9,7 @@ is 4.3e-6 at k = 5.
 import json
 import math
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -19,8 +20,9 @@ from noise_analyzer import stray as stray_module
 from noise_analyzer.cli import main, stray_line
 from noise_analyzer.localmap import analyze_local
 from noise_analyzer.readings import READINGS
-from noise_analyzer.report import analyze
+from noise_analyzer.report import analyze, analyze_all
 from noise_analyzer.stray import (
+    ISOLATED_SHARE,
     MAX_LISTED,
     MAX_SHARE,
     RESIDUAL_SPREAD,
@@ -182,6 +184,19 @@ def salt_and_pepper(density, seed=5, shape=(1024, 1024), sigma=3.0):
     return eight_bit(base), np.where(mask, new, eight_bit(base)).astype(np.uint8), mask
 
 
+def lost_by_isolation(density):
+    """An upper bound on the share of planted salt and pepper that isolation loses.
+
+    A neighbour is planted on the pixel's own side with probability p = density / 2, salt and
+    pepper being equally likely. A planted pixel is lost when two or more of its eight neighbours
+    are, which has probability 1 - (1 - p)^8 - 8 p (1 - p)^7, or when exactly one is (8 p
+    (1 - p)^7) and that neighbour, the partner, has another planted one among its own other seven.
+    """
+    p = density / 2
+    none, one = (1 - p) ** 8, 8 * p * (1 - p) ** 7
+    return (1 - none - one) + one * (1 - (1 - p) ** 7)
+
+
 def test_one_percent_salt_and_pepper_on_a_smooth_scene_is_found_and_false_flags_are_at_chance():
     shape = (1024, 1024)
     _, pixels, mask = salt_and_pepper(0.01)
@@ -190,13 +205,14 @@ def test_one_percent_salt_and_pepper_on_a_smooth_scene_is_found_and_false_flags_
     hit = places(found)
     n = int(want.sum())
     assert n > 10_000
-    # Pepper at 0 or salt at 255 on a scene between 70 and 190 is 21 noise sigmas away; only a
-    # window with five or more bad pixels in nine could hide one, which happens a million times
-    # less often than not.
-    assert (hit & want).sum() >= 0.999 * n
+    # Pepper at 0 or salt at 255 on a scene between 70 and 190 is 21 noise sigmas away, so only
+    # company hides one: at 1% the bound is 0.20% lost.
+    lost = lost_by_isolation(0.01)
+    assert lost == pytest.approx(0.0020, abs=0.0001)
+    assert (hit & want).sum() >= (1 - lost) * n - POISSON * math.sqrt(lost * n)
     false = int((hit & ~mask).sum())
-    chance = found.tested * chance_rate(5)
-    assert false <= chance + POISSON * math.sqrt(chance)
+    chance = found.tested * chance_rate(5) * ISOLATED_SHARE
+    assert false <= chance + POISSON * math.sqrt(chance) + 3
     assert reading.value == pytest.approx(found.flagged / found.tested)
     assert found.bright > 0.45 * n and found.dark > 0.45 * n
     assert found.bright + found.dark == found.flagged
@@ -211,20 +227,20 @@ def test_five_percent_salt_and_pepper_is_still_found_and_ten_percent_fails_the_s
         _, pixels, mask = salt_and_pepper(density, seed=15)
         _, found, reading = analysed(pixels)
         want = mask & inside(shape)
-        assert (places(found) & want).sum() >= 0.999 * want.sum()
+        lost = lost_by_isolation(density)
+        n = want.sum()
+        assert (places(found) & want).sum() >= (1 - lost) * n - POISSON * math.sqrt(lost * n)
         assert check(reading, "share_under_breakdown").passed is passes
         # The strays themselves lie beyond two spreads, as many as are flagged at most.
         assert check(reading, "residuals_follow_a_bell_curve").passed
-        assert (reading.value or 0) == pytest.approx(density, rel=0.03)
-        # Impulses in a window pull its median off by a rank, which makes honest pixels beside
-        # them a little likelier to be flagged: a few times the rate of untouched noise at 5%,
-        # and at 10%, past the limit, tens of times.
+        assert (reading.value or 0) == pytest.approx(density * (1 - lost / 2), rel=0.1)
+        # Impulses in a window pull its median off by a rank, which made honest pixels beside
+        # them tens of times likelier to be flagged past the limit. A honest pixel beside an
+        # impulse has that impulse among its neighbours, so it is not isolated: a few times the
+        # rate of untouched noise at most, at both densities.
         false = int((places(found) & ~mask).sum())
-        chance = found.tested * chance_rate(5)
-        if passes:
-            assert false <= 4 * chance + POISSON * math.sqrt(4 * chance)
-        else:
-            assert false > 5 * chance
+        chance = found.tested * chance_rate(5) * ISOLATED_SHARE
+        assert false <= 4 * chance + POISSON * math.sqrt(4 * chance) + 3
 
 
 def test_impulses_of_random_value_are_missed_where_their_value_is_within_the_bar():
@@ -317,7 +333,7 @@ def test_without_the_pixel_in_its_own_window_a_slanted_edge_would_be_flagged():
     assert abs(60 - np.median(eight)) == 70  # what leaving it out would give for a pixel of 60
 
 
-def test_a_one_pixel_line_and_the_corners_of_a_rectangle_are_flagged_as_the_page_says():
+def test_a_one_pixel_line_and_the_corners_of_a_box_pass_the_page_s_test_but_are_not_isolated():
     shape = (512, 512)
     rg = np.random.default_rng(4)
     base = 100 + 3 * rg.standard_normal(shape)
@@ -327,20 +343,25 @@ def test_a_one_pixel_line_and_the_corners_of_a_rectangle_are_flagged_as_the_page
     line = np.zeros(shape, bool)
     line[200, 50:450] = True
     line[50:450, 300] = True
-    # Three of nine are on the line, so the median is the background's. Where the lines cross,
-    # five of nine in the window are on one line or the other, and those pixels are spared.
-    missed = np.argwhere(line & ~places(found))
-    assert 0 < len(missed) <= 5
-    assert np.abs(missed - [200, 300]).max() <= 1
-    assert (places(found) & line).sum() == line.sum() - len(missed)
+    # Three of nine are on the line, so the median is the background's and the page's test
+    # passes; where the lines cross, five of nine in the window are on one line or the other,
+    # and those pixels (at most five) are spared. But the two neighbours along the line agree
+    # with the pixel, so the second nearest neighbour is no further than the nearest and neither
+    # the single nor the pair condition holds (the 3 sigma is 9 levels, the line and its
+    # neighbours differ by noise alone): none of the 799 is flagged but by a chance of a few
+    # in ten thousand.
+    assert found.page_only >= line.sum() - 5
+    assert (places(found) & line).sum() <= 3
     box = 100 + 3 * rg.standard_normal(shape)
     box[100:200, 100:200] += 80
     _, found, _ = analysed(eight_bit(box))
     corners = {(100, 100), (100, 199), (199, 100), (199, 199)}
-    assert corners <= spots(found)
-    # Four of nine are the rectangle's at a corner, so the median is the background's. A pixel
-    # on a side has six of nine and is spared.
-    assert found.flagged <= 4 + found.tested * chance_rate(5) + POISSON * 2 + 3
+    # Four of nine are the rectangle's at a corner, so the median is the background's and the
+    # page's test passes; the three neighbours inside agree with it. A pixel on a side has six
+    # of nine and is spared.
+    assert found.page_only >= 4
+    assert not corners & spots(found)
+    assert found.flagged <= found.tested * chance_rate(5) + POISSON * 2 + 3
 
 
 def test_two_stuck_pixels_side_by_side_are_both_flagged_and_touch_each_other():
@@ -352,16 +373,23 @@ def test_two_stuck_pixels_side_by_side_are_both_flagged_and_touch_each_other():
     assert found.touching >= 2 and reading.details["touching_another_flagged_pixel"] >= 2
 
 
-def test_a_blob_of_five_pixels_agrees_with_itself_and_is_missed():
+def test_three_or_more_touching_pixels_agree_with_themselves_and_are_lost_to_isolation():
     pixels = eight_bit(100 + 3 * np.random.default_rng(6).standard_normal((200, 200)))
-    pixels[50:52, 50:52] = 255  # four pixels: the median of nine still sits on the background
-    pixels[100:103, 100:103] = 255  # nine pixels: the centre's window is all stuck
+    pixels[50:52, 50:52] = 255  # four pixels: each has three neighbours at 255
+    pixels[100:103, 100:103] = 255  # nine pixels
+    pixels[150, 150:153] = 255  # three in a row: the ends have the middle one as partner
     _, found, _ = analysed(pixels)
     hits = spots(found)
-    assert {(50, 50), (50, 51), (51, 50), (51, 51)} <= hits
-    assert (101, 101) not in hits
-    # Of the nine, the middle one and, of the 3 x 3 window with five stuck, the ones beside it.
-    assert len({(y, x) for y in range(100, 103) for x in range(100, 103)} & hits) <= 4
+    blobs = {(y, x) for y in range(50, 52) for x in range(50, 52)}
+    blobs |= {(y, x) for y in range(100, 103) for x in range(100, 103)}
+    blobs |= {(150, x) for x in range(150, 153)}
+    # The page's test passes for the four of the square (the median of nine sits on the
+    # background), for the 4 corners of the nine (four of nine stuck; a side has six, the centre
+    # nine, so their residual is 0) and for the three of the row (at most three of nine are
+    # stuck). Isolation takes all 11 out: the second nearest neighbour is as far up as the
+    # nearest, or the partner is not near.
+    assert not blobs & hits
+    assert found.page_only >= 4 + 4 + 3
 
 
 def test_salt_on_white_changed_nothing_and_is_not_flagged_but_pepper_on_white_is():
@@ -406,7 +434,7 @@ def test_half_a_stored_step_is_the_least_sigma_and_the_bar_is_5_times_0_9715_of_
     assert found.floor == pytest.approx(0.5)
     assert found.flagged == 0 and reading.value == 0
     off = find_strays(image.luma, image.invalid, 0.0, None, None, 255.0)  # no step, no floor
-    assert off.flagged > 100
+    assert off.page_flagged > 100
     bumpy = ramp.astype(np.float64)
     bumpy[100, 100] += 2.0  # under the bar of 2.43
     bumpy[200, 200] += 3.0  # over it
@@ -504,12 +532,17 @@ def test_the_reading_is_the_share_flagged_with_the_scatter_of_a_count_and_a_tabl
     assert reading.name == "stray_pixels" and reading.unit == "fraction"
     assert reading.value == found.flagged / found.tested
     assert reading.spread == pytest.approx(math.sqrt(found.flagged) / found.tested)
-    assert reading.version == 1 and reading.use == "judge" and reading.use_reason
-    assert READINGS["stray_pixels"].version == 1
+    assert reading.version == 2 and reading.use == "judge" and reading.use_reason
+    assert READINGS["stray_pixels"].version == 2
     d = reading.details
     assert d["flagged"] == found.flagged == d["bright"] + d["dark"]
     assert d["pixels_tested"] == found.tested == 254 * 254
-    assert d["expected_from_noise_alone"] == pytest.approx(254 * 254 * 4.2563e-6, rel=1e-4)
+    # The page's number is 4.2563e-6 of the 254 x 254 pixels tested, and the isolated share of it
+    # (0.665) is what the reading expects.
+    assert d["expected_past_the_page_test_from_noise_alone"] == pytest.approx(
+        254 * 254 * 4.2563e-6, rel=1e-4
+    )
+    assert d["expected_from_noise_alone"] == pytest.approx(254 * 254 * 4.2563e-6 * 0.665, rel=1e-4)
     assert d["border_pixels_not_tested"] == 4 * 255 and d["threshold_in_sigmas"] == pytest.approx(
         5 * 0.9715
     )
@@ -747,7 +780,9 @@ def test_the_command_prints_one_line_and_the_report_carries_the_block_and_the_re
     text = capsys.readouterr().out
     line = next(s for s in text.splitlines() if s.startswith("stray pixels:"))
     assert line.startswith("stray pixels: 3 of 18644 pixels tested flagged (2 bright, 1 dark)")
-    assert "honest noise alone gives about 0.079" in line and "touch another" in line
+    # 18644 pixels at 4.2563e-6 is 0.0794 past the page's test, of which 0.665 is isolated.
+    assert "honest noise alone gives about 0.053" in line and "touch another" in line
+    assert line.endswith("0 more pass only the page's test and are not counted")
     assert any(s.strip().startswith("stray_pixels:") for s in text.splitlines())
     report = json.loads(out.read_text())
     assert report["stray_pixels"]["flagged"] == 3
@@ -814,9 +849,11 @@ def test_over_the_limit_the_map_marks_pixels_by_colour_alone_and_says_so(tmp_pat
     shape = (300, 500)
     rg = np.random.default_rng(3)
     pixels = eight_bit(100 + 3 * rg.standard_normal(shape))
-    spots = rg.choice(298 * 498, strayimage.MAX_RINGS + 50, replace=False)
-    ys, xs = np.divmod(spots, 498)
-    pixels[ys + 1, xs + 1] = 255
+    # One site in three along each axis, so that no two flagged pixels touch and isolation keeps
+    # every one: 100 rows and 166 columns of them.
+    sites = rg.choice(100 * 166, strayimage.MAX_RINGS + 50, replace=False)
+    ys, xs = np.divmod(sites, 166)
+    pixels[1 + 3 * ys, 1 + 3 * xs] = 255
     test = write_npy(tmp_path / "t.npy", pixels)
     png = tmp_path / "s.png"
     drawn = drawn_text(monkeypatch)
@@ -935,13 +972,20 @@ def test_a_picture_without_a_full_window_writes_no_stray_map_and_says_why(tmp_pa
     )
 
 
-def test_the_stray_map_describes_the_test_picture_alone_also_with_a_reference(tmp_path):
+def test_the_stray_map_with_a_reference_shows_the_pixels_added_and_the_title_says_so(
+    tmp_path, monkeypatch
+):
     test, _ = stray_picture(tmp_path / "t.npy")
     ref = write_npy(tmp_path / "r.npy", eight_bit(np.full((120, 160), 100.0)))
     a, b = tmp_path / "a.png", tmp_path / "b.png"
+    drawn = drawn_text(monkeypatch)
     assert main([test, "--stray-map", str(a)]) == 0
+    alone = [s for s in drawn if s.startswith("stray pixels")]
+    drawn.clear()
     assert main([test, "--reference", ref, "--stray-map", str(b)]) == 0
-    assert a.read_bytes() == b.read_bytes()
+    with_reference = [s for s in drawn if s.startswith("stray pixels")]
+    assert alone and not any("added" in s for s in alone)
+    assert len(with_reference) == 1 and "stray pixels added to the reference: " in with_reference[0]
 
 
 # ---------- speed ----------
@@ -964,12 +1008,13 @@ def test_a_coarse_grid_of_stored_steps_has_more_honest_flags_than_the_page_says(
     # Noise of 0.7 of a step: residuals are whole numbers and the bar of 3.8 steps lets |r| = 4
     # through, a bar of 3.5 for a smooth density, so honest noise is flagged 1.7 times as often as
     # the formula says. The number expected at the bar says so and the check does not call it
-    # strays: 75 flagged of 10 million pixels, over the 63 the page's number allows.
+    # strays: 71 pixels pass the page's test among 10 million, over the 63 the page's number
+    # allows, and 29 of them are isolated.
     pixels = eight_bit(128 + 0.7 * np.random.default_rng(31).standard_normal((3200, 3200)))
     _, found, reading = analysed(pixels)
-    nominal = found.expected
-    assert found.flagged > nominal + 3 * math.sqrt(nominal)  # more than the page's number gives
-    assert found.expected_at_bar > 4 * nominal
+    nominal = found.expected_page
+    assert found.page_flagged > nominal + 3 * math.sqrt(nominal)  # more than the page's number
+    assert found.page_expected_at_bar > 4 * nominal
     assert not check(reading, "more_than_noise_alone").passed
 
 
@@ -1024,3 +1069,444 @@ def test_the_rings_stay_clear_of_the_enlarged_pixel_they_mark_at_every_zoom(tmp_
     middle = 25 * zoom + zoom // 2
     assert (row[middle + half] == np.rint(HIGH)).all()
     assert (row[middle + half - 2] == 255).all()
+
+
+# ---------- isolation: single, pair, and what is lost, worked by hand on small windows ----------
+#
+# Every picture below is flat at 0 or 8 with a few planted values, read with sigma 1 (the bar of
+# the page's test is 5 x 0.9715 = 4.8575). A pixel on its own side has v, its eight neighbours
+# put in order on that side have the most extreme t and the second s, and the window's median is
+# m, which is the fifth of the eight neighbours when v is above them all.
+
+
+def hand(size=(7, 7), base=0.0, **planted_values):
+    """A flat array with values put in at (row, column), keys written `p33=10` for (3, 3)."""
+    a = np.full(size, float(base))
+    for key, value in planted_values.items():
+        a[int(key[1]), int(key[2])] = value
+    return a
+
+
+def read_by_hand(a, sigma=1.0, invalid=None, isolate=True):
+    invalid = np.zeros(a.shape, bool) if invalid is None else invalid
+    return find_strays(a, invalid, sigma, None, None, 1.0, isolate=isolate)
+
+
+def test_a_lone_pixel_is_single_and_a_dark_one_is_turned_round_to_the_same_rule():
+    # v = 10 on zeros: m = 0, r = 10 > 4.8575; t = s = 0, so v - t = 10 > 3 and v - s = 10 > 0.
+    found = read_by_hand(hand(p33=10))
+    assert spots(found) == {(3, 3)} and found.page_only == 0
+    assert found.residual.tolist() == [10.0] and found.bright == 1
+    # The same pixel at -10 is, on its own side, v = 10 over neighbours at 0.
+    found = read_by_hand(hand(p33=-10))
+    assert spots(found) == {(3, 3)} and found.residual.tolist() == [-10.0] and found.dark == 1
+
+
+def test_a_bright_and_a_dark_pixel_side_by_side_are_two_singles_not_a_pair():
+    # On the bright pixel's side the dark neighbour (-9) is the lowest, so t = s = 0 and
+    # v - t = 10. On the dark pixel's side it is v = 9 and the bright one is at -10.
+    found = read_by_hand(hand(p33=10, p34=-9))
+    assert spots(found) == {(3, 3), (3, 4)} and found.page_only == 0
+    assert (found.bright, found.dark) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("t", "flagged"), [(8.0, True), (9.0, True), (9.5, True), (10.0, False), (11.0, False)]
+)
+def test_a_single_pixel_must_stand_more_than_3_sigma_above_its_nearest_neighbour(t, flagged):
+    # Neighbours at 8 and one at t; v = 13: the median of nine is 8, r = 5 > 4.8575. The gap is
+    # v - t = 13 - t, over 3 for t = 8, 9 and 9.5 and exactly 3 at t = 10 (not over). The neighbour
+    # at t has r = t - 8, at most 3, under the bar, so it is no partner either.
+    found = read_by_hand(hand(base=8.0, p33=13, p34=t))
+    assert (spots(found) == {(3, 3)}) is flagged
+    assert found.page_only == (0 if flagged else 1)
+
+
+@pytest.mark.parametrize(("t", "flagged"), [(13.0, True), (14.0, False), (15.0, False)])
+def test_the_3_sigma_is_in_the_sigma_of_the_picture(t, flagged):
+    # Sigma 2: the bar is 9.715 and the gap 6. v = 20 over 8: r = 12. v - t = 20 - t is over 6
+    # at t = 13 (7) and not at 14 (exactly 6) or 15.
+    found = read_by_hand(hand(base=8.0, p33=20, p34=t), sigma=2.0)
+    assert (spots(found) == {(3, 3)}) is flagged
+
+
+def test_a_pixel_under_the_page_s_bar_is_not_looked_at_whatever_its_neighbours_are():
+    found = read_by_hand(hand(base=8.0, p33=12))  # r = 4 is under 4.8575
+    assert found.flagged == 0 and found.page_only == 0
+
+
+@pytest.mark.parametrize(
+    ("second", "flagged"), [(0.0, True), (3.0, True), (3.9, True), (4.0, False), (6.0, False)]
+)
+def test_the_second_nearest_neighbour_must_be_under_a_third_of_the_way_up(second, flagged):
+    # v = 12 on zeros with two neighbours at `second`: t = s, the window's median is 0 and
+    # r = 12. The gap v - s = 12 - s must pass 2 (s - m) = 2 s, which it does only under 4.
+    # (v - t > 3 sigma holds all the way.) A pixel on the slope of an edge or in a corner of
+    # the scene has company on its own side.
+    found = read_by_hand(hand(p33=12, p32=second, p34=second))
+    assert (spots(found) == {(3, 3)}) is flagged
+    assert (found.page_only == 0) is flagged
+
+
+@pytest.mark.parametrize(
+    ("v", "flagged"), [(20.0, False), (30.0, False), (31.0, True), (40.0, True)]
+)
+def test_a_bump_at_the_foot_of_a_step_has_to_clear_twice_the_step_to_count(v, flagged):
+    # A step of 10 with the pixel on the low side beside it: five neighbours at 0, three at 10.
+    # m = 0 (five of nine are at or under it), t = s = 10, so v - s = v - 10 must pass
+    # 2 (s - m) = 20: v over 30.
+    a = np.zeros((7, 9))
+    a[:, 4:] = 10
+    a[3, 3] = v
+    found = read_by_hand(a)
+    assert (spots(found) == {(3, 3)}) is flagged
+    assert found.page_only == (0 if flagged else 1)
+
+
+def test_a_pair_is_two_touching_pixels_each_the_other_s_most_extreme_neighbour():
+    # v = 10 beside p = 9 on zeros. For v: t = 9, v - t = 1 (not single); s = 0, v - s = 10 > 3
+    # and > 2 (0 - 0). For p: t = 10, s = 0, v - s = 9. Each is near and the other's top.
+    found = read_by_hand(hand(p33=10, p34=9))
+    assert spots(found) == {(3, 3), (3, 4)} and found.page_only == 0
+    assert sorted(found.residual.tolist()) == [9.0, 10.0]
+    assert found.touching == 2
+
+
+def test_a_row_of_three_has_a_middle_that_is_not_near_and_all_three_are_lost():
+    # The middle pixel has two neighbours at its own height: s = 9, v - s = 0. The end pixels
+    # are near (s = 0) but their top neighbour is the middle one, which is not near. The page's
+    # test passes all three (three of nine at most are up, so the median is 0).
+    found = read_by_hand(hand(size=(7, 9), p33=10, p34=9, p35=9))
+    assert found.flagged == 0 and found.page_only == 3
+
+
+def test_the_page_s_test_alone_flags_the_row_of_three_when_isolation_is_off():
+    found = read_by_hand(hand(size=(7, 9), p33=10, p34=9, p35=9), isolate=False)
+    assert spots(found) == {(3, 3), (3, 4), (3, 5)} and found.page_only == 0
+    assert found.isolated is False
+    # Without isolation the share kept is 1 and the expected count is the page's.
+    assert found.expected == pytest.approx(found.expected_page)
+
+
+def test_a_square_of_four_and_the_corners_of_a_block_of_nine_are_lost():
+    # Four up in a window of nine: the median is 0 and r = 10 for each of the four; each has three
+    # neighbours as high, so v - s = 0. A block of nine: the corners have four up in their
+    # window (r = 10), the sides six (r = 0) and the centre nine (r = 0).
+    found = read_by_hand(hand(p33=10, p34=10, p43=10, p44=10))
+    assert found.flagged == 0 and found.page_only == 4
+    block = hand(size=(9, 9))
+    block[3:6, 3:6] = 10
+    found = read_by_hand(block)
+    assert found.flagged == 0 and found.page_only == 4
+
+
+def test_a_pair_whose_partner_is_not_tested_is_not_a_pair():
+    # v = 10 at (3, 3) with p = 9 at (3, 4) and a hole at (3, 5): the hole is in p's window
+    # (columns 3 to 5) but not in v's (2 to 4), so p is not tested, is not near, and v, whose top
+    # neighbour is p, is lost; it still passes the page's test.
+    a = hand(size=(7, 9), p33=10, p34=9)
+    hole = np.zeros(a.shape, bool)
+    hole[3, 5] = True
+    found = read_by_hand(a, invalid=hole)
+    assert found.flagged == 0 and found.page_only == 1
+    # A partner in the first row is not tested either: v = 10 at (1, 1) and 9 at (0, 1).
+    found = read_by_hand(hand(p11=10, p01=9))
+    assert found.flagged == 0 and found.page_only == 1
+
+
+# ---------- the expected number for the new rule ----------
+
+
+def test_the_isolated_share_is_the_integral_of_the_rule_over_the_pixel():
+    # P(the page's test and the isolation) = 2 integral of phi(v) P(... | v) dv, found by drawing
+    # the eight neighbours at each of 111 values of v, 40,000 draws each; the 2 is the mirror
+    # case, and a pair needs two such pixels side by side (about 1e-11) and is left out.
+    rg = np.random.default_rng(2)
+    vs = np.linspace(3.5, 9.0, 111)
+    phi = np.exp(-vs * vs / 2) / math.sqrt(2 * math.pi)
+    page = np.empty(vs.size)
+    both = np.empty(vs.size)
+    for i, v in enumerate(vs):
+        around = np.sort(rg.standard_normal((40_000, 8)), axis=1)
+        window = np.sort(np.concatenate([around, np.full((40_000, 1), v)], axis=1), axis=1)
+        m = window[:, 4]
+        t, s = around[:, -1], around[:, -2]
+        passes = v - m > 5 * RESIDUAL_SPREAD
+        page[i] = passes.mean()
+        both[i] = (passes & (v - t > 3) & (v - s > 2 * (s - m))).mean()
+    step = vs[1] - vs[0]
+    page_rate = 2 * float(np.sum(phi * page) * step)
+    rate = 2 * float(np.sum(phi * both) * step)
+    assert page_rate == pytest.approx(4.2e-6, rel=0.05)  # the page's simulation; the formula 4.26
+    assert rate / page_rate == pytest.approx(ISOLATED_SHARE, rel=0.03)
+    assert rate == pytest.approx(2.8e-6, rel=0.05)
+
+
+def test_one_window_through_the_rule_and_through_the_code_agree_on_random_neighbours():
+    rg = np.random.default_rng(8)
+    seen = 0
+    for _ in range(400):
+        around = np.round(rg.standard_normal(8) * 2.5, 1)
+        v = float(np.round(rg.uniform(4.0, 12.0), 1))
+        a = np.zeros((5, 5))
+        a[1:4, 1:4] = np.insert(around, 4, v).reshape(3, 3)
+        found = find_strays(a, np.zeros(a.shape, bool), 1.0, None, None, 1.0)
+        ordered = np.sort(around)
+        m = np.sort(np.append(around, v))[4]
+        t, s = ordered[-1], ordered[-2]
+        page = v - m > 5 * RESIDUAL_SPREAD
+        near = page and v - s > 3 and v - s > 2 * (s - m)
+        single = near and v - t > 3
+        flagged = (2, 2) in spots(found)
+        seen += single
+        assert flagged or not single  # a single pixel is always flagged
+        assert flagged <= near  # and a pixel that is not even near never is
+    assert seen > 20
+
+
+def test_white_noise_gives_the_new_rule_about_two_thirds_of_the_page_s_flags():
+    rg = np.random.default_rng(11)
+    shape = (2000, 2000)
+    flagged = page = tested = 0
+    for _ in range(6):
+        found = find_strays(rg.standard_normal(shape), np.zeros(shape, bool), 1.0)
+        flagged, page, tested = (
+            flagged + found.flagged,
+            page + found.page_flagged,
+            tested + found.tested,
+        )
+    assert tested == 6 * 1998 * 1998
+    want_page = tested * chance_rate(5)
+    assert abs(page - want_page) < POISSON * math.sqrt(want_page)
+    want = tested * chance_rate(5) * ISOLATED_SHARE
+    assert abs(flagged - want) < POISSON * math.sqrt(want)
+    assert found.expected == pytest.approx(found.tested * chance_rate(5) * ISOLATED_SHARE)
+
+
+# ---------- the check on detail one pixel wide ----------
+
+
+@pytest.mark.parametrize(
+    ("flagged", "page_only", "passes"),
+    [
+        (0, 10, True),
+        (0, 11, False),
+        (10, 11, False),
+        (11, 11, True),
+        (12, 11, True),
+        (20, 10, True),
+    ],
+)
+def test_pixels_past_only_the_page_s_test_fail_the_check_when_they_outnumber_the_strays_and_chance(
+    flagged, page_only, passes
+):
+    # A million pixels tested: the page's number is 1e6 x 4.2563e-6 = 4.2563, its root 2.063, and
+    # three roots more is 10.446, so 11 pixels past only the page's test are beyond chance and 10
+    # are not. They must outnumber the flagged ones too: 11 against 10 fails, 11 against 11 not.
+    base = find_strays(np.zeros((6, 6)), np.zeros((6, 6), bool), 1.0)
+    found = replace(
+        base,
+        ys=np.arange(flagged),
+        xs=np.arange(flagged),
+        residual=np.ones(flagged),
+        sigma=np.ones(flagged),
+        page_only=page_only,
+        tested=1_000_000,
+        page_expected_at_bar=0.0,
+    )
+    image = from_array(np.zeros((6, 6)), transfer="linear", white=1.0)
+    c = check(stray_module.stray_reading(found, image), "no_detail_one_pixel_wide")
+    assert c.passed is passes and c.value == page_only
+    assert "10.4" in c.note and "one pixel wide" in c.note
+
+
+def test_a_scene_of_one_pixel_lines_fails_the_check_and_marks_none_of_them():
+    shape = (256, 256)
+    rg = np.random.default_rng(4)
+    base = 100 + 3 * rg.standard_normal(shape)
+    base[16:250:16, :] += 80  # one pixel lines, as mortar: 15 of them, 256 pixels each
+    _, found, reading = analysed(eight_bit(base))
+    c = check(reading, "no_detail_one_pixel_wide")
+    # Each line pixel has two neighbours on the line, so none is single or a pair; 254 of each
+    # line pass the page's test (not the two at the borders). Chance gives about 0.7.
+    assert not c.passed and found.page_only >= 15 * 254 - 5
+    assert reading.details["pixels_passing_only_the_page_test"] == found.page_only
+    assert found.flagged <= 4
+    # Marked, listed and counted are the same pixels: the others are in the details alone.
+    block = stray_block(found, from_array(eight_bit(base), transfer="srgb"))
+    assert block["flagged"] == found.flagged == len(block["pixels"])
+    assert block["pixels_passing_only_the_page_test"] == found.page_only
+
+
+def test_planted_pictures_and_white_noise_pass_the_check_on_one_pixel_detail():
+    for density in (0.01, 0.05):
+        _, pixels, _ = salt_and_pepper(density, seed=15, shape=(512, 512))
+        _, found, reading = analysed(pixels)
+        assert check(reading, "no_detail_one_pixel_wide").passed, (density, found.page_only)
+    noise = np.random.default_rng(3).standard_normal((1500, 1500)) * 4 + 100
+    assert check(analysed(noise)[2], "no_detail_one_pixel_wide").passed
+
+
+# ---------- with a reference: the page's test on the aligned difference ----------
+
+
+def textured(shape=(120, 160), seed=3):
+    """A scene with texture to align on, in 8-bit steps."""
+    yy, xx = np.mgrid[: shape[0], : shape[1]]
+    rg = np.random.default_rng(seed)
+    scene = 110 + 40 * np.sin(xx / 7.0) * np.cos(yy / 5.0) + 6 * rg.standard_normal(shape)
+    return scene
+
+
+def compared(added_values, seed=5, shape=(120, 160), noise=2.0):
+    """A reference, and a test picture that is the reference plus noise of `noise` levels and the
+    values of `added_values` ({(row, column): value}) put in; both in 8 bits."""
+    from noise_analyzer.compare import compare_all
+
+    scene = textured(shape)
+    reference = eight_bit(scene)
+    test = scene + noise * np.random.default_rng(seed).standard_normal(shape)
+    test = eight_bit(test).astype(np.float64)
+    for (y, x), value in added_values.items():
+        test[y, x] = value
+    pictures = (test.astype(np.uint8), reference)
+    images = [from_array(p, transfer="srgb") for p in pictures]
+    return compare_all(images[0], images[1]), images
+
+
+def test_the_page_s_test_on_the_difference_flags_what_the_test_added_and_needs_no_isolation():
+    spots_added = {(40, 50): 255, (80, 100): 0}
+    row = {(60, 30): 255, (60, 31): 255, (60, 32): 255}  # three in a row: lost by isolation
+    both, images = compared({**spots_added, **row})
+    found = both.difference_map.strays
+    # The aligned difference y - g x_s - b has the spots as its only large values: gain 1,
+    # offset 0 and no shift, up to the noise of 2 levels, so the bar is 4.8575 x about 2.8.
+    assert found is not None and found.isolated is False
+    assert found.page_only == 0
+    want = set(spots_added) | set(row)
+    result = next(r for r in both.results if r.name == "stray_pixels_added")
+    assert result.value == pytest.approx(found.flagged / found.tested)
+    assert result.unit == "fraction" and result.version == 1 and result.use == "judge"
+    # In the test picture's own places: the difference starts where the resampling kernel's
+    # margin ends, so its own places are that many rows and columns less.
+    in_picture = both.difference_map.strays_in_picture()
+    assert in_picture is not None and want <= spots(in_picture)
+    assert found.flagged <= len(want) + 2
+    assert spots(in_picture) == {
+        (y + both.difference_map.row0, x + both.difference_map.column0) for y, x in spots(found)
+    }
+    # The same row, seen as the test picture alone, is not stray: it has company.
+    analysis = analyze_all(images[0])
+    assert not set(row) & spots(analysis.stray)
+
+
+def test_the_added_reading_carries_the_checks_that_make_the_difference_valid_and_its_blind_spots():
+    both, _ = compared({(40, 50): 255})
+    result = next(r for r in both.results if r.name == "stray_pixels_added")
+    names = [c.name for c in result.checks]
+    assert [n for n in names if n in ("few_pixels_left_out", "shift_measured", "gain_known")] == [
+        "few_pixels_left_out",
+        "shift_measured",
+        "gain_known",
+    ]
+    assert "has_3x3_window" in names and "more_than_noise_alone" in names
+    assert "no_detail_one_pixel_wide" not in names  # there is no isolation to lose detail by
+    text = " ".join(result.blind_spots)
+    for word in ("shift", "moved", "noise in the reference", "clipping"):
+        assert word in text
+    # They are the checks under the three parts of the difference, first and unchanged.
+    part = next(r for r in both.results if r.name == "difference_unrelated")
+    assert names[: len(part.checks)] == [c.name for c in part.checks]
+
+
+def test_an_unchanged_copy_has_no_added_pixels_and_a_reading_of_zero():
+    both, _ = compared({}, noise=0.0)
+    result = next(r for r in both.results if r.name == "stray_pixels_added")
+    assert result.value == 0 and both.difference_map.strays.flagged == 0
+
+
+def test_the_report_lists_the_added_pixels_in_the_test_pictures_places_and_the_reading_by_name(
+    tmp_path,
+):
+    scene = textured()
+    ref = write_npy(tmp_path / "r.npy", eight_bit(scene))
+    test = eight_bit(scene + 2 * np.random.default_rng(5).standard_normal(scene.shape))
+    test[40, 50], test[80, 100] = 255, 0
+    path = write_npy(tmp_path / "t.npy", test)
+    out = tmp_path / "r.json"
+    assert main([path, "--reference", ref, "--out", str(out)]) == 0
+    report = json.loads(out.read_text())
+    block = report["comparison"]["difference_map"]["stray_pixels_added"]
+    places_listed = {(p["x"], p["y"]) for p in block["pixels"]}
+    assert {(50, 40), (100, 80)} <= places_listed
+    assert block["flagged"] == len(block["pixels"]) and block["in_8bit_factor"] == 255
+    names = [r["name"] for r in report["comparison"]["results"]]
+    assert "stray_pixels_added" in names
+    entry = report["comparison"]["results"][names.index("stray_pixels_added")]
+    assert entry["version"] == 1 and entry["value"] == block["flagged"] / block["pixels_tested"]
+    assert READINGS["stray_pixels_added"].version == 1
+
+
+def test_pairs_with_a_reference_carry_the_added_pixels_too():
+    from noise_analyzer.pairs import analyze_pairs
+
+    scene = textured()
+    test = eight_bit(scene + 2 * np.random.default_rng(5).standard_normal(scene.shape))
+    test[40, 50] = 255
+    reports = list(analyze_pairs([(test, eight_bit(scene))]))
+    block = reports[0].report["comparison"]["difference_map"]["stray_pixels_added"]
+    assert (50, 40) in {(p["x"], p["y"]) for p in block["pixels"]}
+
+
+def test_the_expected_number_at_the_bar_is_the_page_s_times_the_isolated_share():
+    flat = np.random.default_rng(1).standard_normal((300, 300))
+    none = np.zeros(flat.shape, bool)
+    found = find_strays(flat, none, 1.0)
+    plain = find_strays(flat, none, 1.0, isolate=False)
+    # Sigma 1 for the whole picture and no scatter of a window's reading: the bar is 4.8575 and the
+    # number expected is the chance of the formula for each pixel tested.
+    assert found.page_expected_at_bar == pytest.approx(found.tested * chance_rate(5))
+    assert found.expected_at_bar == pytest.approx(found.page_expected_at_bar * ISOLATED_SHARE)
+    assert plain.expected_at_bar == pytest.approx(plain.page_expected_at_bar)
+    assert plain.expected == pytest.approx(plain.expected_page)
+
+
+def test_the_title_says_how_many_more_pass_only_the_page_s_test(tmp_path, monkeypatch):
+    pixels = eight_bit(100 + 3 * np.random.default_rng(2).standard_normal((120, 160)))
+    pixels[60, 20:140] = 200  # a line: 118 of its pixels have a full window and pass the test
+    path = write_npy(tmp_path / "t.npy", pixels)
+    _, found, _ = analysed(pixels)
+    drawn = drawn_text(monkeypatch)
+    assert main([path, "--stray-map", str(tmp_path / "s.png")]) == 0
+    want = f"{found.page_only} more pass only the page's test and are not marked"
+    assert found.page_only >= 100 and any(want in s for s in drawn)
+
+
+def test_a_pixel_with_no_value_in_the_test_picture_is_no_difference_and_is_not_flagged():
+    from noise_analyzer.compare import compare_all
+
+    scene = textured()
+    test = np.rint(scene + 2 * np.random.default_rng(5).standard_normal(scene.shape))
+    test[60, 70] = np.nan
+    both = compare_all(
+        from_array(test, transfer="srgb", white=255.0),
+        from_array(eight_bit(scene), transfer="srgb"),
+    )
+    found = both.difference_map.strays
+    # The hole is not a pixel of the difference; the nine pixels whose window holds it are left out.
+    assert found is not None and found.left_out_invalid == 9
+    row, column = both.difference_map.row0, both.difference_map.column0
+    assert not {(y, x) for y in range(59, 62) for x in range(69, 72)} & {
+        (y + row, x + column) for y, x in spots(found)
+    }
+
+
+def test_with_an_identical_reference_the_map_shows_no_pixel_though_the_picture_has_strays(
+    tmp_path, monkeypatch
+):
+    test, pixels = stray_picture(tmp_path / "t.npy")
+    same = write_npy(tmp_path / "r.npy", pixels)
+    drawn = drawn_text(monkeypatch)
+    assert main([test, "--reference", same, "--stray-map", str(tmp_path / "s.png")]) == 0
+    titles = [s for s in drawn if s.startswith("stray pixels added")]
+    assert len(titles) == 1 and "0 pixels flagged" in titles[0]

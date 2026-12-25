@@ -1,19 +1,20 @@
-"""Stray pixels of one picture: pixels that do not fit among their eight neighbours.
+"""Stray pixels of one picture: pixels that do not fit among their eight neighbours, alone.
 
 The math is in section 5 of docs/math-walkthrough.html. The functions take arrays, no files.
 The picture is never changed and no cleaned copy is made: the pixels are counted and listed.
 
 The residual of a pixel is r = y - m, m the median of the 3 x 3 window around it, the pixel
 included. In a flat area with Gaussian noise of standard deviation s the residual has a spread of
-0.9715 s, and it is flagged when |r| > k x 0.9715 sigma, with k = 5. The residual is not a
-Gaussian: a flag on the high side needs the pixel to lie above the median of the nine, which
-is the fifth smallest of the other eight, m8, with mean 0.1525 s and variance 0.187 s^2 and
-independent of the pixel. Treating m8 as Gaussian, r = y - m8 has mean -0.1525 s and spread
-sqrt(1.187) s = 1.0896 s, and honest noise is flagged with probability
+0.9715 s, and a pixel passes the page's test when |r| > k x 0.9715 sigma, with k = 5. The
+residual is not a Gaussian: passing on the high side needs the pixel to lie above the median of
+the nine, which is the fifth smallest of the other eight, m8, with mean 0.1525 s and variance
+0.187 s^2 and independent of the pixel. Treating m8 as Gaussian, r = y - m8 has mean -0.1525 s and
+spread sqrt(1.187) s = 1.0896 s, and honest noise passes the test with probability
 
     2 (1 - Phi((0.9715 k + 0.1525) / 1.0896)),   4.3e-6 at k = 5,
 
 where the factor 2 is the mirror case. The page's simulation of 40 million windows gave 4.2e-6.
+Honest noise passing the test is the chance number; a flag needs more, as follows.
 
 The sigma of a pixel is the largest of three numbers: the noise level of the whole picture, the
 noise reading of the 32 x 32 window of the local noise map the pixel lies in (a window marked as
@@ -21,6 +22,31 @@ scene detail too, so a busy window raises its own bar), and half a stored step o
 below which a noise-free picture would have every rounding step flagged. With one number for the
 picture, noise that is twice as strong in one half would have every honest pixel of that half
 flagged.
+
+The page's test alone passes mortar, grass and text of a detailed scene (on one render 23,543 of
+25,021 pixels that pass are scene), because a corner or a line has neighbours that agree with it.
+A stray pixel has to be isolated as well. Take v, the pixel on its own side (the sign of r taken
+out, so that a dark pixel is turned round), its eight neighbours put in order on that side, t the
+most extreme, s the second and m the median of the window. A pixel that passes the page's test is
+stray when
+
+    single:  v - t > 3 sigma  and  v - s > 2 (s - m)
+    pair:    v - s > 3 sigma  and  v - s > 2 (s - m), and its most extreme neighbour passes
+             the page's test and the same pair condition, on the same side.
+
+The second condition keeps a pixel off a slope or a step: there the second neighbour is already
+part of the way up, so s - m is large against v - s. A pair is two touching strays, each the
+other's most extreme neighbour; without the pair part a stuck pair is missed and 1% planted
+impulses are found at 96.2%, under the plan's 97%. Pixels that pass the page's test and are
+neither single nor in a pair are not counted, marked or listed: their number is in the details
+and in a check, which fails when they outnumber the strays and chance.
+
+With white noise the page's test passes 4.19 per million pixels (4.2 on the page), and the new
+rule 2.79 per million, a share of 0.665 (ISOLATED_SHARE). That is the integral over v of
+2 phi(v) P(A and the isolation | v), with P found from 400,000 draws of the eight neighbours at
+each of 601 values of v from 3 to 9, the pair part being at chance squared, about 1e-11, and
+left out. A grid of stored steps and a window's own sigma move the number as they move the
+page's, so the share multiplies the page's chance at the bar used.
 
 Which pixels are tested: those with a full 3 x 3 window of valid values. The first and last row
 and column have no such window and are not tested; a pixel with an invalid pixel (not a number,
@@ -30,15 +56,15 @@ very thing looked for, and a window of pinned values has no residual to flag.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import NormalDist
 from typing import Any
 
 import numpy as np
 
-from noise_analyzer.image import WorkingImage
-from noise_analyzer.localmap import LocalNoise
-from noise_analyzer.measure import SCATTER
+from noise_analyzer.image import WorkingImage, from_array
+from noise_analyzer.localmap import LocalNoise, analyze_local
+from noise_analyzer.measure import SCATTER, compute_bands, noise_level
 from noise_analyzer.result import Check, Result
 
 # The spread of the residual in units of sigma, in a flat area with Gaussian noise.
@@ -49,6 +75,14 @@ OTHER_MEAN, OTHER_SPREAD = 0.1525, math.sqrt(1 + 0.187)
 K = 5.0
 # Above this share of pixels flagged the method breaks down: the page puts it at 8%.
 MAX_SHARE = 0.08
+# How far, in sigmas, a stray pixel stands above its nearest neighbour on its side (the second
+# nearest for a pair), and how many times its distance from the second nearest neighbour must
+# exceed the distance of that neighbour from the window's median.
+GAP = 3.0
+LEAN = 2.0
+# The share of the pixels that pass the page's test in honest noise that are isolated as well,
+# measured at k = 5 (the module text).
+ISOLATED_SHARE = 0.665
 # Pixels listed in the report, strongest first; the full count stands beside them.
 MAX_LISTED = 1000
 # The bell curve check looks at the share of pixels beyond this many residual spreads.
@@ -64,13 +98,18 @@ _NETWORK = (
     (5, 8), (4, 7), (3, 6), (1, 4), (2, 5), (4, 7), (4, 2), (6, 4), (4, 2),
 )  # fmt: skip
 _NORMAL = NormalDist()
+# The eight neighbours as offsets into a 3 x 3 window.
+_AROUND = tuple((dy, dx) for dy in range(3) for dx in range(3) if (dy, dx) != (1, 1))
 
 STRAY_BLIND_SPOTS = (
-    "a star, a glint, a corner of the scene, a one pixel line and small text have fewer than "
-    "four similar neighbours and look the same as a stuck pixel: one picture cannot tell them "
-    "apart, so the count is an upper bound on stuck pixels",
-    "a blob of two pixels is flagged when both stand out, but a blob of five or more agrees with "
-    "itself and is missed, as are impulses smeared by resizing or demosaicing",
+    "a star, a glint or a lone dot of the scene stands alone like a stuck pixel: one picture "
+    "cannot tell them apart, so the count is an upper bound on stuck pixels; corners, one pixel "
+    "lines and small text mostly have a neighbour that agrees and are not counted, but only the "
+    "isolation test says so, and the number of pixels it dropped is in the details",
+    "a blob of two pixels is counted when both stand out and lean the same way, but isolation "
+    "loses three or more touching pixels, which agree with each other, and a stray pixel beside "
+    "an edge or beside any neighbour within 3 sigma of it; impulses smeared by resizing or "
+    "demosaicing are lost the same way",
     "a pixel stuck at white in an area that is already white, or at black in a black area, "
     "changed nothing and is not flagged",
     "smoothed noise has a smaller residual than the noise level of the picture says, so the "
@@ -83,6 +122,9 @@ STRAY_BLIND_SPOTS = (
     "the first and last row and column and the pixels beside an invalid pixel are not tested",
     "a picture on a coarse grid of stored steps has a residual on the same grid, and the chance "
     "number is the one for a smooth density",
+    "the check on detail one pixel wide compares counts only: a scene with such detail and a "
+    "few real strays among it shows the check and the strays together, and the strays are not "
+    "told apart from the detail",
 )
 
 
@@ -123,6 +165,42 @@ def residuals(luma: np.ndarray) -> np.ndarray:
 def chance_rate(k: float = K) -> float:
     """The share of honest pixels with |r| > k x 0.9715 sigma, the formula of the module text."""
     return 2 * (1 - _NORMAL.cdf((RESIDUAL_SPREAD * k + OTHER_MEAN) / OTHER_SPREAD))
+
+
+def _isolated(
+    luma: np.ndarray, r: np.ndarray, ys: np.ndarray, xs: np.ndarray, sigma: np.ndarray
+) -> np.ndarray:
+    """For the pixels that pass the page's test, which of them are single or one of a pair.
+
+    `ys` and `xs` are their places in `r` (the place in `luma` is one row and column more) and
+    `sigma` the sigma at each. Each pixel is put on its own side, so that a dark one is turned
+    round, and its eight neighbours are put in order on that side: t is the most extreme, s the
+    second. The gaps are v - t and v - s, and s - m, with m the window's median, is |r| - (v - s).
+    A pixel is single when v - t > GAP sigma, and near (single, or what a pair needs of one) when
+    v - s > GAP sigma; both need v - s > LEAN (s - m). A near pixel that is not single is one of
+    a pair when its most extreme neighbour is near too, on the same side. A neighbour that was
+    not tested, or lies in the first or last row or column, is not near.
+    """
+    height, width = r.shape
+    side = np.where(r[ys, xs] > 0, 1.0, -1.0)
+    around = np.stack([luma[ys + dy, xs + dx] for dy, dx in _AROUND], axis=1).astype(np.float64)
+    around *= side[:, None]
+    v = luma[ys + 1, xs + 1].astype(np.float64) * side
+    ordered = np.sort(around, axis=1)
+    gap_t, gap_s = v - ordered[:, -1], v - ordered[:, -2]
+    bar = GAP * sigma
+    leans = gap_s > LEAN * (np.abs(r[ys, xs]) - gap_s)
+    near = leans & (gap_s > bar)
+    single = near & (gap_t > bar)
+    near_map = np.zeros(r.shape, dtype=bool)
+    near_map[ys[near], xs[near]] = True
+    top = np.argmax(around, axis=1)
+    ny = ys + np.array([dy - 1 for dy, _ in _AROUND])[top]
+    nx = xs + np.array([dx - 1 for _, dx in _AROUND])[top]
+    inside = (ny >= 0) & (ny < height) & (nx >= 0) & (nx < width)
+    ny, nx = np.where(inside, ny, 0), np.where(inside, nx, 0)
+    partner = inside & near_map[ny, nx] & (np.sign(r[ny, nx]) == side)
+    return single | (near & partner)
 
 
 def _window_of(edges: np.ndarray, size: int) -> np.ndarray:
@@ -199,12 +277,14 @@ class StrayPixels:
 
     `ys` and `xs` are the flagged pixels' places in the picture, `residual` their r in file units
     (positive: brighter than its neighbours) and `sigma` the sigma used at each. `tested` is the
-    number of pixels with a full window of valid values. `expected_at_bar` is what honest noise
-    gives when each window's reading is its true sigma, with the reading's own scatter, and the
-    bar is the one used (which the picture's noise level and half a step can raise, and a grid of
-    stored steps lowers or raises). `bell_tested` is the number of pixels in windows the local
-    noise map kept and `bell_beyond` how many of them lie beyond BELL_K spreads of their
-    window's reading.
+    number of pixels with a full window of valid values. `page_only` is how many more pass the
+    page's test without being isolated: they are not flagged and have no place here. `isolated`
+    says whether the isolation test was made. `expected_at_bar` is what honest noise gives of the
+    flagged ones when each window's reading is its true sigma, with the reading's own scatter, and
+    the bar is the one used (which the picture's noise level and half a step can raise, and a
+    grid of stored steps lowers or raises); `page_expected_at_bar` is the same for the page's test
+    alone. `bell_tested` is the number of pixels in windows the local noise map kept and
+    `bell_beyond` how many of them lie beyond BELL_K spreads of their window's reading.
     """
 
     height: int
@@ -223,6 +303,9 @@ class StrayPixels:
     expected_at_bar: float
     bell_tested: int
     bell_beyond: int
+    page_only: int = 0
+    isolated: bool = True
+    page_expected_at_bar: float = 0.0
 
     @property
     def flagged(self) -> int:
@@ -242,9 +325,24 @@ class StrayPixels:
         return np.abs(self.residual) / self.sigma
 
     @property
-    def expected(self) -> float:
-        """The flags honest noise alone would give among the pixels tested: 4.3e-6 of each."""
+    def isolated_share(self) -> float:
+        """The share of honest pixels past the page's test that the isolation test keeps."""
+        return ISOLATED_SHARE if self.isolated else 1.0
+
+    @property
+    def page_flagged(self) -> int:
+        """The pixels that pass the page's test: those flagged and those only passing it."""
+        return self.flagged + self.page_only
+
+    @property
+    def expected_page(self) -> float:
+        """What honest noise alone would give past the page's test among the pixels tested."""
         return self.tested * chance_rate(self.k)
+
+    @property
+    def expected(self) -> float:
+        """The flags honest noise alone would give among the pixels tested: 2.9e-6 of each."""
+        return self.expected_page * self.isolated_share
 
 
 def find_strays(
@@ -256,8 +354,12 @@ def find_strays(
     white: float = 1.0,
     k: float = K,
     cell: float | None = None,
+    isolate: bool = True,
 ) -> StrayPixels:
-    """Flags the pixels of `luma` whose |residual| passes k x 0.9715 sigma, as the module text says.
+    """Flags the pixels of `luma` that pass the page's test and are isolated, as the module says.
+
+    The page's test is |residual| > k x 0.9715 sigma. With `isolate` False every pixel that
+    passes it is flagged, as on a difference picture, where the scene is gone.
 
     `invalid` marks pixels that hold no value; `picture_sigma` is the noise level of the whole
     picture (None when none could be read, then 0); `local` the local noise map; `step` the
@@ -274,7 +376,7 @@ def find_strays(
     if interior == 0:
         return StrayPixels(
             height, width, k, empty, empty, np.empty(0), np.empty(0), 0, border, 0, 0, floor,
-            picture_sigma, 0.0, 0, 0,
+            picture_sigma, 0.0, 0, 0, 0, isolate, 0.0,
         )  # fmt: skip
     r = residuals(luma)
     near_invalid = np.zeros((height - 2, width - 2), dtype=bool)
@@ -303,12 +405,18 @@ def find_strays(
         reading = np.where(local.read, window_sigma, picture_sigma or 0.0)
         scatter = np.where(local.read, SCATTER / np.sqrt(np.maximum(local.used, 1)), 0.0)
         kept_windows = local.kept
-    flagged = ok & (np.abs(r) > k * RESIDUAL_SPREAD * sigma)
-    ys, xs = np.nonzero(flagged)
+    page = ok & (np.abs(r) > k * RESIDUAL_SPREAD * sigma)
+    ys, xs = np.nonzero(page)
     used = np.broadcast_to(sigma, r.shape)[ys, xs]
+    page_only = 0
+    if isolate:
+        kept = _isolated(luma, r, ys, xs, used)
+        page_only = int(kept.size - np.count_nonzero(kept))
+        ys, xs, used = ys[kept], xs[kept], used[kept]
 
     counts = _per_window(ok, iy, ix, shape)
-    expected_at_bar = float((counts * _window_chance(reading, scatter, whole, k, cell)).sum())
+    page_expected = float((counts * _window_chance(reading, scatter, whole, k, cell)).sum())
+    expected_at_bar = page_expected * (ISOLATED_SHARE if isolate else 1.0)
     bell_tested = bell_beyond = 0
     if local is not None:
         judged_windows = kept_windows & (reading > 0)
@@ -329,28 +437,113 @@ def find_strays(
     return StrayPixels(
         height, width, k, ys + 1, xs + 1, r[ys, xs], np.asarray(used, dtype=np.float64),
         tested, border, int(np.count_nonzero(near_invalid)), touching, floor, picture_sigma,
-        expected_at_bar, bell_tested, bell_beyond,
+        expected_at_bar, bell_tested, bell_beyond, page_only, isolate, page_expected,
     )  # fmt: skip
 
 
 def analyze_strays(
-    image: WorkingImage, noise_level: Result | None, local: LocalNoise | None
+    image: WorkingImage,
+    noise_level: Result | None,
+    local: LocalNoise | None,
+    isolate: bool = True,
 ) -> StrayPixels:
     """The stray pixels of a working image, with the picture's noise level and local noise map."""
     level = None if noise_level is None else noise_level.value
     gridded = local is not None and local.step is not None
     return find_strays(
         image.luma, image.invalid, level, local, image.step, image.white, K,
-        image.step if gridded else None,
+        image.step if gridded else None, isolate,
     )  # fmt: skip
+
+
+def added_strays(difference: np.ndarray, usable: np.ndarray) -> StrayPixels:
+    """The page's test, with no isolation, on the aligned difference y - g x_s - b.
+
+    The scene is gone from the difference, so a pixel that stands out of it needs no company
+    check. `usable` marks the pixels that hold a difference. The difference is held in a working
+    image (moved up by one half so that it lies between 0 and 1 where it is small) and goes
+    through the readings of a picture: the noise level of the whole difference, the local noise
+    map and the bar of each window, so sigma comes from the difference in the same way.
+    """
+    image = from_array(
+        np.where(usable, difference + 0.5, np.nan),
+        transfer="linear",
+        white=1.0,
+        source="difference",
+    )
+    level = noise_level(compute_bands(image), image)
+    return analyze_strays(image, level, analyze_local(image), isolate=False)
 
 
 def _in_levels(image: WorkingImage) -> float | None:
     return None if (image.white_assumed and image.above_white) else 255 / image.white
 
 
-def stray_reading(found: StrayPixels, image: WorkingImage) -> Result:
-    """The reading `stray_pixels`: the share of pixels tested that are flagged.
+def _one_pixel_detail(found: StrayPixels) -> Check:
+    """Whether the pixels that pass only the page's test are more than strays and chance.
+
+    They fail it when they outnumber the flagged pixels and exceed the number honest noise gives
+    past the page's test by three of its roots. Then the scene holds detail one pixel wide, and
+    the pixels flagged may be corners, dots or text of it.
+    """
+    chance = max(found.expected_page, found.page_expected_at_bar)
+    beyond = chance + 3 * math.sqrt(chance)
+    only, flagged = found.page_only, found.flagged
+    many = only > flagged and only > beyond
+    return Check(
+        "no_detail_one_pixel_wide",
+        not many,
+        f"{only} pixels pass only the page's test and {flagged} are stray; it fails when they "
+        f"outnumber the stray ones and are more than {beyond:.3g} (honest noise gives about "
+        f"{chance:.2g} past the page's test, and three roots of that by chance), which says the "
+        "scene holds detail one pixel wide and the marks may be corners, dots or text",
+        only,
+    )
+
+
+def _count_checks(found: StrayPixels, expected: float) -> list[Check]:
+    """The checks on the count: more than noise alone, detail one pixel wide, and breakdown."""
+    flagged, share = found.flagged, found.flagged / found.tested
+    beyond = expected + 3 * math.sqrt(expected)
+    checks = [
+        Check(
+            "more_than_noise_alone",
+            flagged == 0 or flagged > beyond,
+            "no pixel is flagged"
+            if flagged == 0
+            else f"{flagged} flagged, honest noise alone gives about {expected:.2g} "
+            f"(and up to {beyond:.2g} by chance); "
+            + (
+                "more than that, so some are strays"
+                if flagged > beyond
+                else "that many may all be honest pixels"
+            ),
+            flagged,
+        )
+    ]
+    if found.isolated:
+        checks.append(_one_pixel_detail(found))
+    checks.append(
+        Check(
+            "share_under_breakdown",
+            share <= MAX_SHARE,
+            f"{share:.2%} flagged; above {MAX_SHARE:.0%} the noise level rises with the strays "
+            "and the method breaks down",
+            share,
+        )
+    )
+    return checks
+
+
+def _reading(
+    name: str,
+    found: StrayPixels,
+    factor: float | None,
+    first: tuple[Check, ...],
+    rule: str,
+    blind_spots: tuple[str, ...],
+) -> Result:
+    """The reading `name`: the share of pixels tested that are flagged, with its details.
 
     Its scatter is that of the count, whose standard deviation is the root of the larger of the
     count and the count honest noise alone would give, over the pixels tested. A count of 0 is a
@@ -360,7 +553,6 @@ def stray_reading(found: StrayPixels, image: WorkingImage) -> Result:
     # The larger of the page's number and the one for the bar used (a grid of stored steps can
     # put the second above the first), so that a picture of honest noise is not called strayed.
     expected = max(found.expected, found.expected_at_bar)
-    factor = _in_levels(image)
     details: dict[str, float | int | str | None] = {
         "pixels_tested": tested,
         "flagged": flagged,
@@ -368,7 +560,7 @@ def stray_reading(found: StrayPixels, image: WorkingImage) -> Result:
         "dark": found.dark,
         "expected_from_noise_alone": found.expected,
         "expected_at_the_bar_used": found.expected_at_bar,
-        "chance_rate_per_pixel": chance_rate(found.k),
+        "chance_rate_per_pixel": chance_rate(found.k) * found.isolated_share,
         "touching_another_flagged_pixel": found.touching,
         "k": found.k,
         "threshold_in_sigmas": found.k * RESIDUAL_SPREAD,
@@ -377,12 +569,16 @@ def stray_reading(found: StrayPixels, image: WorkingImage) -> Result:
         "picture_noise_level": found.picture_sigma,
         "sigma_floor": found.floor,
         "sigma_floor_in_8bit_levels": None if factor is None else found.floor * factor,
-        "rule": (
-            "a pixel is flagged when |y - median of its 3 x 3 window| exceeds "
-            f"{found.k:g} x {RESIDUAL_SPREAD} x sigma, sigma the largest of the picture's noise "
-            "level, the reading of its 32 x 32 window and half a stored step"
-        ),
+        "rule": rule,
     }
+    if found.isolated:
+        details |= {
+            "pixels_passing_only_the_page_test": found.page_only,
+            "expected_past_the_page_test_from_noise_alone": found.expected_page,
+            "isolation_share_of_honest_pixels": ISOLATED_SHARE,
+            "isolation_gap_in_sigmas": GAP,
+            "isolation_lean": LEAN,
+        }
     checks = [
         Check(
             "has_3x3_window",
@@ -399,41 +595,69 @@ def stray_reading(found: StrayPixels, image: WorkingImage) -> Result:
     ]
     if tested == 0:
         details["reason"] = "no pixel has a full 3 x 3 window of valid values"
-        return Result(
-            "stray_pixels", None, "fraction", None, tuple(checks), details, STRAY_BLIND_SPOTS
-        )
+        return Result(name, None, "fraction", None, (*first, *checks), details, blind_spots)
     share = flagged / tested
     spread = math.sqrt(max(flagged, expected)) / tested
-    beyond = expected + 3 * math.sqrt(expected)
-    checks.append(
-        Check(
-            "more_than_noise_alone",
-            flagged == 0 or flagged > beyond,
-            "no pixel is flagged"
-            if flagged == 0
-            else f"{flagged} flagged, honest noise alone gives about {expected:.2g} "
-            f"(and up to {beyond:.2g} by chance); "
-            + (
-                "more than that, so some are strays"
-                if flagged > beyond
-                else "that many may all be honest pixels"
-            ),
-            flagged,
-        )
+    checks += _count_checks(found, expected)
+    return Result(name, share, "fraction", spread, (*first, *checks), details, blind_spots)
+
+
+_RULE = (
+    "a pixel is flagged when |y - median of its 3 x 3 window| exceeds {k:g} x {spread} x sigma, "
+    "sigma the largest of the picture's noise level, the reading of its 32 x 32 window and half "
+    "a stored step, and it is single (more than 3 sigma above its nearest neighbour on its own "
+    "side) or one of a pair, both also more than twice as far from its second nearest neighbour "
+    "as that neighbour is from the window's median"
+)
+
+
+def stray_reading(found: StrayPixels, image: WorkingImage) -> Result:
+    """The reading `stray_pixels`: the share of pixels tested that are flagged and isolated."""
+    result = _reading(
+        "stray_pixels",
+        found,
+        _in_levels(image),
+        (),
+        _RULE.format(k=found.k, spread=RESIDUAL_SPREAD),
+        STRAY_BLIND_SPOTS,
     )
-    checks.append(
-        Check(
-            "share_under_breakdown",
-            share <= MAX_SHARE,
-            f"{share:.2%} flagged; above {MAX_SHARE:.0%} the noise level rises with the strays "
-            "and the method breaks down",
-            share,
-        )
+    if found.tested == 0:
+        return result
+    return replace(
+        result, checks=(*result.checks, _bell_check(found, found.flagged / found.tested))
     )
-    checks.append(_bell_check(found, share))
-    return Result(
-        "stray_pixels", share, "fraction", spread, tuple(checks), details, STRAY_BLIND_SPOTS
+
+
+ADDED_BLIND_SPOTS = (
+    "a shift the alignment did not take out, a part of the picture that moved or an object that "
+    "was redrawn leaves edges in the difference, and a pixel on such an edge stands out of its "
+    "neighbours as an added stray does",
+    "noise in the reference is in the difference: a pixel of the reference that was a spike "
+    "shows as a hole in the test picture, and a noisy reference raises the bar of the whole "
+    "difference and hides weak strays",
+    "clipping hides spikes: a pixel at a limit holds the limit and not the scene, so a stray "
+    "that clips, or lies where the picture is already black or white, shows less than it is or "
+    "not at all in the difference",
+    "no isolation is asked here, since the scene is gone: a blob of five or more pixels that "
+    "differs from the reference agrees with itself and is not flagged, and two touching pixels "
+    "are both counted",
+    "the gain and offset of the fit are those of the whole picture, so a region that differs in "
+    "brightness over a large area shows only at its edges",
+    "the first and last row and column of the part both pictures share, the margin of the "
+    "resampling kernel and the pixels beside a pixel with no value are not tested",
+)
+
+
+def added_reading(found: StrayPixels, checks: tuple[Check, ...], factor: float | None) -> Result:
+    """The reading `stray_pixels_added`: the share of pixels of the aligned difference y - g x_s - b
+    that the page's test flags, with the checks that make the difference valid first."""
+    rule = (
+        f"a pixel of the aligned difference y - g x_s - b is flagged when |d - median of its "
+        f"3 x 3 window| exceeds {found.k:g} x {RESIDUAL_SPREAD} x sigma, sigma the largest of the "
+        "difference's own noise level, the reading of its 32 x 32 window and half a stored step; "
+        "no isolation is asked, since the scene is gone"
     )
+    return _reading("stray_pixels_added", found, factor, checks, rule, ADDED_BLIND_SPOTS)
 
 
 def _bell_check(found: StrayPixels, stray_share: float) -> Check:
@@ -470,14 +694,13 @@ def _bell_check(found: StrayPixels, stray_share: float) -> Check:
     )
 
 
-def stray_block(found: StrayPixels, image: WorkingImage) -> dict[str, Any]:
-    """The `stray_pixels` entry of the report: the strongest flagged pixels, `MAX_LISTED` at most.
+def _listed(found: StrayPixels, factor: float | None, row0: int, column0: int) -> dict[str, Any]:
+    """The strongest flagged pixels, `MAX_LISTED` at most, with the counts that go beside them.
 
-    Each has its place (x, y), the residual in file units and, when levels mean something, in
-    8-bit levels, the sigma used there and its height, |r| over that sigma. The full count of
-    flagged pixels is beside the list.
+    Each has its place (x, y) in the picture, `column0` and `row0` more than in the array that
+    was tested, the residual in file units and, when levels mean something, in 8-bit levels, the
+    sigma used there and its height, |r| over that sigma.
     """
-    factor = _in_levels(image)
     order = np.lexsort((found.xs, found.ys, -found.heights))[:MAX_LISTED]
     return {
         "k": found.k,
@@ -493,8 +716,8 @@ def stray_block(found: StrayPixels, image: WorkingImage) -> dict[str, Any]:
         "list_cap": MAX_LISTED,
         "pixels": [
             {
-                "x": int(found.xs[i]),
-                "y": int(found.ys[i]),
+                "x": int(found.xs[i]) + column0,
+                "y": int(found.ys[i]) + row0,
                 "side": "bright" if found.residual[i] > 0 else "dark",
                 "residual": float(found.residual[i]),
                 "residual_in_8bit_levels": None
@@ -505,6 +728,35 @@ def stray_block(found: StrayPixels, image: WorkingImage) -> dict[str, Any]:
             }
             for i in order
         ],
+    }
+
+
+def stray_block(found: StrayPixels, image: WorkingImage) -> dict[str, Any]:
+    """The `stray_pixels` entry of the report: the strongest flagged pixels, `MAX_LISTED` at most.
+
+    The full count of flagged pixels is beside the list, and the number of pixels that passed
+    only the page's test, which are neither flagged nor listed.
+    """
+    return {
+        **_listed(found, _in_levels(image), 0, 0),
+        "pixels_passing_only_the_page_test": found.page_only,
+        "isolation": _RULE.format(k=found.k, spread=RESIDUAL_SPREAD),
         "note": "the picture is never changed; a stray pixel here is a pixel that does not fit "
-        "among its neighbours, which a star, a glint or a corner of the scene does too",
+        "among its neighbours and has no neighbour that agrees with it, which a star, a glint or "
+        "a lone dot of the scene does too",
+    }
+
+
+def added_block(
+    found: StrayPixels, factor: float | None, row0: int, column0: int
+) -> dict[str, Any]:
+    """The `stray_pixels_added` entry of the difference map: the pixels of the aligned
+    difference that stand out, in the places of the test picture (`row0` and `column0` are those
+    of the difference's first pixel)."""
+    return {
+        **_listed(found, factor, row0, column0),
+        "unit": "fraction of full scale",
+        "note": "pixels of the aligned difference y - g x_s - b that do not fit among their "
+        "neighbours, with no isolation asked, since the scene is gone; an edge the alignment "
+        "left, a moved object and the noise of the reference stand out too",
     }
