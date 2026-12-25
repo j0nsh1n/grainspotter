@@ -695,6 +695,29 @@ def test_the_picture_scale_ends_at_the_98th_percentile_of_the_windows_kept_not_t
     assert "hatched: scene detail" in text and "98th percentile of the windows kept" in text
 
 
+def test_the_picture_says_no_window_could_be_read_instead_of_a_scale_when_none_is_kept(
+    monkeypatch,
+):
+    from noise_analyzer import mapimage
+
+    sigma = np.full((2, 3), 4.0)
+    local = _synthetic(sigma, np.ones(sigma.shape, bool))
+    drawn = []
+    original = ImageDraw.ImageDraw.text
+    monkeypatch.setattr(
+        ImageDraw.ImageDraw,
+        "text",
+        lambda self, xy, string, *a, **k: (
+            drawn.append(string),
+            original(self, xy, string, *a, **k),
+        )[1],
+    )
+    mapimage.render_noise_map(np.full((64, 96), 100, np.uint8), local, 1.0, "x.png")
+    text = " ".join(drawn)
+    assert "no window could be read as noise" in text
+    assert "levels;" not in text and "largest" not in text and "percentile" not in text
+
+
 def test_the_picture_paints_unread_windows_grey_and_scales_wide_pictures_with_the_windows():
     from noise_analyzer import mapimage
 

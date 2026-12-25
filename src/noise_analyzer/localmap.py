@@ -23,7 +23,8 @@ s sqrt(2 / pi) has relative variance (pi / 2 - 1) / (2n). The denominator sigma_
 alone, which is independent of LH and HL, with relative variance SCATTER^2 / n. The two add:
 (pi / 2 - 1) / 2 + SCATTER^2 = 0.2854 + 1.3605 = 1.6459, a scatter of 1.283 / sqrt(n) for D.
 A window is marked when D exceeds 1 + 4 x 1.283 / sqrt(n): four scatters, which chance alone
-reaches for about 1 window in 30,000.
+reaches for about 1 window in 30,000 if D were normal. D is a ratio with a skewed
+denominator (skew 0.33), so measured it is about 1 window in 2,200.
 """
 
 import math

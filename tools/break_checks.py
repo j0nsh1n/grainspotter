@@ -590,7 +590,7 @@ BREAKS = [
     ('local: picture shows unread windows as noise', [(MI, '                local.marked,\n                ~local.read,\n', '                local.marked,\n                np.zeros_like(local.marked),\n')]),
     ('local: picture scale at the largest', [(MI, '    top, largest = _top(kept, floor)\n', '    top, largest = float(np.nanmax(local.sigma)), float(np.nanmax(local.sigma))\n')]),
     ('local: picture scale from all windows read', [(MI, '    kept = local.sigma[local.kept]\n    floor = MIN_UNRELATED_LEVELS', '    kept = local.sigma[local.read]\n    floor = MIN_UNRELATED_LEVELS')]),
-    ('local: picture says nothing of the hatch', [(MI, '; hatched: scene detail, not noise",', '",')]),
+    ('local: picture says nothing of the hatch', [(MI, '{unit}; hatched: scene detail, not noise"', '{unit}"')]),
     ('local: a bare window with detail not marked as infinite', [(LM, '    scene = np.where(read & (sigma == 0) & (detail > 0), np.inf, scene)\n', '')]),
     ('local: spread without the second order term', [(LM, '4 * true_z2 * r2 + 2 * r2**2', '4 * true_z2 * r2')]),
     ('local: spread without the first order term', [(LM, '4 * true_z2 * r2 + 2 * r2**2', '2 * r2**2')]),
@@ -603,6 +603,7 @@ BREAKS = [
     ('local: chance term with the full n', [(LM, '    chance = float(np.mean(SCATTER**2 / n_w))\n', '    chance = SCATTER**2 / 256\n')]),
     ('local: picture columns not scaled with the picture', [(MI, '        np.clip(np.rint(local.columns * shrink), 0, out_w).astype(np.int64),\n', '        np.clip(np.rint(local.columns), 0, out_w).astype(np.int64),\n')]),
     ('local: picture rows not scaled with the picture', [(MI, '        np.clip(np.rint(local.rows * shrink), 0, out_h).astype(np.int64),\n', '        np.clip(np.rint(local.rows), 0, out_h).astype(np.int64),\n')]),
+    ('local: picture keeps a scale when nothing is kept', [(MI, '    if kept.size:\n        second', '    if True:\n        second')]),
 ]  # fmt: skip
 
 

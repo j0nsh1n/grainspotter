@@ -262,12 +262,20 @@ def render_noise_map(
     floor = MIN_UNRELATED_LEVELS / scale if level else 1e-6
     top, largest = _top(kept, floor)
     unit = "levels" if level else "file units"
+    if kept.size:
+        second = f"0 to {_number(top, scale)} {unit}; hatched: scene detail, not noise"
+        third = (
+            f"{SCALE_PERCENTILE}th percentile of the windows kept; "
+            f"largest: {_number(largest, scale)}"
+        )
+    else:
+        second = "no window could be read as noise; hatched: scene detail, not noise"
+        third = "there is no scale, as no window was kept"
     shown = [
         (
             f"noise level per window, {unit}",
-            f"0 to {_number(top, scale)} {unit}; hatched: scene detail, not noise",
-            f"{SCALE_PERCENTILE}th percentile of the windows kept; "
-            f"largest: {_number(largest, scale)}",
+            second,
+            third,
             _panel(
                 (out_h, out_w),
                 edges,
