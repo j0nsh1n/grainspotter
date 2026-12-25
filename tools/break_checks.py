@@ -453,7 +453,7 @@ BREAKS = [
     ("readings: noise_level may steer", [(RD, '        1, "judge", f"a median of block values', '        1, "steer", f"a median of block values')]),
     ("readings: difference_mean may steer", [(RD, '        1, "judge", "it is smooth, but a wrong picture', '        1, "steer", "it is smooth, but a wrong picture')]),
     ("readings: difference_rms only judges", [(RD, '        1,\n        "steer",\n        "a smooth sum of squares of the pixel differences', '        1,\n        "judge",\n        "a smooth sum of squares of the pixel differences')]),
-    ("readings: difference_unrelated only judges", [(RD, '"difference_unrelated": Reading(1, "steer", _PART)', '"difference_unrelated": Reading(1, "judge", _PART)')]),
+    ("readings: difference_unrelated only judges", [(RD, '"difference_unrelated": Reading(2, "steer", _PART)', '"difference_unrelated": Reading(2, "judge", _PART)')]),
     ("readings: use left out of the report", [(RS, '            "use": self.use,\n', "")]),
     ("readings: reason left out of the report", [(RS, '            "use_reason": self.use_reason,\n', "")]),
     ("readings: use taken from the reason", [(RS, "        return None if entry is None else entry.use\n", "        return None if entry is None else entry.reason\n")]),

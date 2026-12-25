@@ -67,7 +67,7 @@ READINGS: dict[str, Reading] = {
     "unrelated_noise": Reading(
         1, "judge", "which rings count switches, and smoothing everything lowers it"
     ),
-    "difference_brightness": Reading(1, "steer", _PART),
-    "difference_detail": Reading(1, "steer", _PART),
-    "difference_unrelated": Reading(1, "steer", _PART),
+    "difference_brightness": Reading(2, "steer", _PART),
+    "difference_detail": Reading(2, "steer", _PART),
+    "difference_unrelated": Reading(2, "steer", _PART),
 }

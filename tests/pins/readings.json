@@ -22,11 +22,11 @@
     },
     "blurred_and_moved/difference_brightness": {
       "value": 0.0003964114046171436,
-      "version": 1
+      "version": 2
     },
     "blurred_and_moved/difference_detail": {
       "value": 0.03306871009466743,
-      "version": 1
+      "version": 2
     },
     "blurred_and_moved/difference_mean": {
       "value": -0.029914407169117647,
@@ -38,7 +38,7 @@
     },
     "blurred_and_moved/difference_unrelated": {
       "value": 0.008267356695367906,
-      "version": 1
+      "version": 2
     },
     "blurred_and_moved/gain": {
       "value": 0.8994593948517511,
@@ -82,11 +82,11 @@
     },
     "noisy_copy/difference_brightness": {
       "value": 0.0005043507417804575,
-      "version": 1
+      "version": 2
     },
     "noisy_copy/difference_detail": {
       "value": 0.0009240026452396606,
-      "version": 1
+      "version": 2
     },
     "noisy_copy/difference_mean": {
       "value": 0.0001732919730392154,
@@ -98,7 +98,7 @@
     },
     "noisy_copy/difference_unrelated": {
       "value": 0.01575427512863431,
-      "version": 1
+      "version": 2
     },
     "noisy_copy/gain": {
       "value": 1.0054676801072973,
@@ -142,11 +142,11 @@
     },
     "unrelated/difference_brightness": {
       "value": 0.09571451324629231,
-      "version": 1
+      "version": 2
     },
     "unrelated/difference_detail": {
       "value": 0.1079444438241207,
-      "version": 1
+      "version": 2
     },
     "unrelated/difference_mean": {
       "value": -1.1967677696084894e-06,
@@ -158,7 +158,7 @@
     },
     "unrelated/difference_unrelated": {
       "value": 0.10793776138555757,
-      "version": 1
+      "version": 2
     },
     "unrelated/gain": {
       "value": null,
