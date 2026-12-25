@@ -1364,3 +1364,69 @@ def test_no_title_runs_into_the_next_column_however_narrow_the_picture(monkeypat
         column = int(left) // pitch
         end = image.shape[1] if column == 3 else (column + 1) * pitch
         assert left + length <= end, (width, string, left + length, end)
+
+
+def test_the_curvature_of_the_detail_part_in_the_gain_is_what_the_second_difference_gives():
+    shape = (192, 192)
+    x = scene(shape, seed=3)
+    y = noisy(x, 4, 8)
+    usable = np.ones(shape, bool)
+    e = 0.01
+    up, mid, down = (split_tiles(x, y, usable, 1.0 + k) for k in (e, 0.0, -e))
+    # D(g + e) = D(g) - 2 e S + e^2 K, so the second difference over e^2 is the curvature K.
+    second = (up.part_ss("detail") + down.part_ss("detail") - 2 * mid.part_ss("detail")) / (
+        2 * e**2
+    )
+    assert mid.curvature is not None and mid.curvature.sum() > 0
+    assert second == pytest.approx(float(mid.curvature.sum()), rel=1e-6)
+    # With all three directions held it is the tile's variance of x.
+    held = mid.rank == 3
+    assert held.all() and np.allclose(mid.curvature, mid.sxx, rtol=1e-6)
+
+
+def test_the_gains_scatter_adds_its_two_terms_to_the_variance_of_the_detail_part():
+    shape = (192, 192)
+    x = scene(shape, seed=3)
+    y = noisy(x, 4, 8)
+    usable = np.ones(shape, bool)
+    plain = split_tiles(x, y, usable)
+    sg = 0.003
+    with_gain = split_tiles(x, y, usable, gain_spread=sg)
+    assert plain.spread("detail") is not None and with_gain.spread("detail") is not None
+    scale = 2 * math.sqrt(plain.mean_square("detail")) * plain.total_pixels
+    added = (with_gain.spread("detail") * scale) ** 2 - (plain.spread("detail") * scale) ** 2
+    bend = float(plain.curvature.sum())
+    first = 4 * sg**2 * float((np.nan_to_num(plain.variance) * plain.curvature).sum())
+    assert added == pytest.approx(first + 2 * bend**2 * sg**4, rel=1e-6)
+    # The other two parts do not take the gain's scatter.
+    for part in ("brightness", "unrelated"):
+        assert with_gain.spread(part) == plain.spread(part)
+    # A gain that is not scattered adds nothing.
+    assert split_tiles(x, y, usable, gain_spread=0.0).spread("detail") == plain.spread("detail")
+
+
+def test_the_stated_scatter_of_the_detail_part_matches_the_real_one_through_the_whole_path():
+    shape = (256, 256)
+    x = scene(shape, seed=5)
+    reference = from_array(x, transfer="srgb")
+    values, stated = [], []
+    for k in range(100):
+        test = from_array(noisy(x, 4, 90000 + k), transfer="srgb")
+        detail = {r.name: r for r in compare_all(test, reference).results}["difference_detail"]
+        assert detail.value is not None and detail.spread is not None
+        values.append(detail.value)
+        stated.append(detail.spread)
+    ratio = float(np.mean(stated)) / float(np.std(values, ddof=1))
+    # Without the gain's scatter the same run reads 0.5 (measured in 200 draws: 0.48).
+    assert 0.75 <= ratio <= 1.25, ratio
+
+
+def test_a_tile_that_is_only_rounding_has_no_curvature():
+    shape = (96, 96)
+    x = scene(shape, seed=3)
+    y = x.copy()
+    y[:32, :32] = noisy(x, 4, 5)[:32, :32]  # one tile with a difference, the rest a copy
+    split = split_tiles(x, y, np.ones(shape, bool))
+    assert split.curvature is not None
+    assert (split.curvature > 0).tolist() == (split.detail_ss > 0).tolist()
+    assert split.curvature[0, 0] > 0 and np.count_nonzero(split.curvature) == 1

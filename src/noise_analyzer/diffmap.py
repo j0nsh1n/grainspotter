@@ -303,6 +303,9 @@ class TileSplit:
     `slope` is the overall slope t, or g where the tile could not be read (`readable` False).
     `rank` is the number of band directions fitted (0 where the tile was not read) and
     `band_slope` the three band slopes (3, tile rows, tile columns), NaN where one is not given.
+    `curvature` is, in each fitted tile, how much its detail sum of squares bends when the gain
+    moves (0 elsewhere), and `gain_spread` the scatter of the gain the split used; `spread` needs
+    both to state the scatter the gain's own error gives the detail part.
     The `*_ss` grids are the three sums of squares of the identity, so their sum over all tiles
     is sum (y - g x_s - b)^2.
     """
@@ -323,6 +326,8 @@ class TileSplit:
     variance: np.ndarray
     rank: np.ndarray
     band_slope: np.ndarray
+    curvature: np.ndarray | None = None
+    gain_spread: float = 0.0
 
     @property
     def total_pixels(self) -> int:
@@ -375,6 +380,15 @@ class TileSplit:
         k, which is 0 on average for noise alone, so it is not cut at 0. The sum of r^2 has
         n - 1 - rank degrees of freedom. The variances add over tiles and the delta rule
         turns the mean square's scatter into the root's.
+
+        The gain is one number for every tile, so an error e in it moves the detail parts
+        together and the sum D over tiles carries it. D(g + e) = D(g) - 2 e S + e^2 K exactly,
+        where K is the sum over fitted tiles of the curvature (the tile's variance of x when all
+        three directions are held) and S the sum of the fitted detail part times x, which
+        chance alone gives a variance of sum(u^2 curvature). With sigma_g the gain's scatter
+        and e not correlated with the tiles' chance, the variance of D grows by
+        4 sigma_g^2 sum(u^2 curvature) + 2 K^2 sigma_g^4. Its mean grows by K sigma_g^2, which
+        the excess lambda above already holds.
         """
         n_total = self.total_pixels
         value = self.mean_square(part)
@@ -392,7 +406,14 @@ class TileSplit:
             lam = np.divide(q, s2, out=np.zeros_like(q), where=s2 > 0) - k
             counted = self.readable if part == "detail" else self.pixels > 0
             var = np.where(counted, s2**2 * (2 * k + 4 * lam), 0.0)
-        return float(math.sqrt(max(float(var.sum()), 0.0)) / n_total / (2 * math.sqrt(value)))
+        shared = 0.0
+        if part == "detail" and self.curvature is not None:
+            g2 = self.gain_spread**2
+            bend = float(self.curvature.sum())
+            shared = 4 * g2 * float((s2 * self.curvature).sum()) + 2 * bend**2 * g2**2
+        return float(
+            math.sqrt(max(float(var.sum()) + shared, 0.0)) / n_total / (2 * math.sqrt(value))
+        )
 
 
 def split_tiles(
@@ -402,6 +423,7 @@ def split_tiles(
     gain: float = 1.0,
     offset: float = 0.0,
     size: int = TILE,
+    gain_spread: float = 0.0,
 ) -> TileSplit:
     """Cuts the pictures into tiles and splits the difference into its three parts in each."""
     rows, columns = tile_edges(y.shape[0], size), tile_edges(y.shape[1], size)
@@ -458,6 +480,10 @@ def split_tiles(
         covariance = np.einsum("...ji,...i->...j", vectors**2, inverse)
         used_rank = np.where(readable, rank, 0)
         detail_ss = np.where(fitted, detail, 0.0)
+        # How much the detail sum of squares of a tile bends when the gain moves: b' C+ b, with
+        # b the covariance of x with each band, at most the tile's variance of x.
+        along_x = np.einsum("...ji,...j->...i", vectors, c_band.sum(-1))
+        curvature = np.where(fitted, (along_x**2 * inverse).sum(-1), 0.0)
         unrelated_ss = np.where(
             rounding,
             0.0,
@@ -495,6 +521,8 @@ def split_tiles(
         np.where(n >= 2, variance, np.nan),
         np.where(nothing, 0, used_rank).astype(np.int64),
         np.moveaxis(band_slope, -1, 0),
+        np.where(nothing, 0.0, curvature),
+        gain_spread,
     )
 
 

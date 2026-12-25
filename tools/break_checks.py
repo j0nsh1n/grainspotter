@@ -505,6 +505,15 @@ BREAKS = [
     ("map picture column ignores the file name", [(MI, "for text in first + [line", "for text in first[1:] + [line")]),
     ("map picture column ignores the scale lines", [(MI, "for line in panel[:3]]", "for line in panel[:1]]")]),
     ("map picture columns too narrow by a third", [(MI, "    column = max(out_w, int(np.ceil(longest)) + 4)\n", "    column = max(out_w, int(np.ceil(longest * 0.66)))\n")]),
+    ("gain scatter: first term left out", [(DM, "shared = 4 * g2 * float((s2 * self.curvature).sum()) + 2 * bend**2 * g2**2", "shared = 2 * bend**2 * g2**2")]),
+    ("gain scatter: second term left out", [(DM, "shared = 4 * g2 * float((s2 * self.curvature).sum()) + 2 * bend**2 * g2**2", "shared = 4 * g2 * float((s2 * self.curvature).sum())")]),
+    ("gain scatter: second term not squared twice", [(DM, "2 * bend**2 * g2**2", "2 * bend**2 * g2")]),
+    ("gain scatter: left out of the detail spread", [(DM, "        if part == \"detail\" and self.curvature is not None:\n", "        if False:\n")]),
+    ("gain scatter: put on the unrelated part too", [(DM, "        if part == \"detail\" and self.curvature is not None:\n", "        if part != \"brightness\" and self.curvature is not None:\n")]),
+    ("gain scatter: not passed from the fit", [(CMP, "gain_spread=(gain.spread or 0.0) if gain_known else 0.0", "gain_spread=0.0")]),
+    ("gain scatter: curvature is the tile's own detail", [(DM, "curvature = np.where(fitted, (along_x**2 * inverse).sum(-1), 0.0)", "curvature = np.where(fitted, detail, 0.0)")]),
+    ("gain scatter: curvature taken from a tile that is not fitted", [(DM, "curvature = np.where(fitted, (along_x**2 * inverse).sum(-1), 0.0)", "curvature = np.where(readable, (along_x**2 * inverse).sum(-1), 0.0)")]),
+    ("gain scatter: curvature doubled", [(DM, "curvature = np.where(fitted, (along_x**2 * inverse).sum(-1), 0.0)", "curvature = np.where(fitted, 2 * (along_x**2 * inverse).sum(-1), 0.0)")]),
 ]  # fmt: skip
 
 
