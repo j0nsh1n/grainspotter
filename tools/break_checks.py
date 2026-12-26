@@ -457,7 +457,7 @@ BREAKS = [
     ("readings: noise_level may steer", [(RD, '        1, "judge", f"a median of block values', '        1, "steer", f"a median of block values')]),
     ("readings: difference_mean may steer", [(RD, '        1, "judge", "it is smooth, but a wrong picture', '        1, "steer", "it is smooth, but a wrong picture')]),
     ("readings: difference_rms only judges", [(RD, '        1,\n        "steer",\n        "a smooth sum of squares of the pixel differences', '        1,\n        "judge",\n        "a smooth sum of squares of the pixel differences')]),
-    ("readings: difference_unrelated only judges", [(RD, '"difference_unrelated": Reading(4, "steer", _PART)', '"difference_unrelated": Reading(4, "judge", _PART)')]),
+    ("readings: difference_unrelated only judges", [(RD, '"difference_unrelated": Reading(3, "steer", _PART)', '"difference_unrelated": Reading(3, "judge", _PART)')]),
     ("readings: use left out of the report", [(RS, '            "use": self.use,\n', "")]),
     ("readings: reason left out of the report", [(RS, '            "use_reason": self.use_reason,\n', "")]),
     ("readings: use taken from the reason", [(RS, "        return None if entry is None else entry.use\n", "        return None if entry is None else entry.reason\n")]),
@@ -1110,7 +1110,7 @@ BREAKS = [
     ('added: block places not moved into the picture', [(CMP, 'found.strays, None if _scale_unknown(pair) else 255.0, found.row0, found.column0\n', 'found.strays, None if _scale_unknown(pair) else 255.0, 0, 0\n')]),
     ('added: the command draws its own strays with a reference', [(C, '            strays if reference is None else (None if found is None else found.strays_in_picture())\n', '            strays\n')]),
     ('added: the title does not say so', [(SI, '    what = "stray pixels added to the reference" if added else "stray pixels"\n', '    what = "stray pixels"\n')]),
-    ('added: table entry missing', [(RD, '    "stray_pixels_added": Reading(\n        3,\n        "judge",', '    "stray_pixels_added": Reading(\n        3,\n        "steer",')]),
+    ('added: table entry missing', [(RD, '    "stray_pixels_added": Reading(\n        2,\n        "judge",', '    "stray_pixels_added": Reading(\n        2,\n        "steer",')]),
     ('added: the step not set on the working difference', [(ST, '    image = replace(image, step=step)\n', '')]),
     ('added: a step read from two levels believed', [(CMP, '    return image.step if np.unique(sample).size >= 4 else 1.0\n', '    return image.step\n')]),
     ('added: the smaller of the two steps', [(CMP, '    return max(steps, default=None)\n', '    return min(steps, default=None)\n')]),
@@ -1308,8 +1308,8 @@ BREAKS = [
     ('bands: the scatter along a direction uses the window factor of the window', [(CMP, '            _direction_bandwidth(spectra, unit) * max(', '            spectra.bandwidth * max(')]),
     ('bands: the window factor along a direction leaves out the slope along y', [(CMP, '    g2 = (direction[0] * np.gradient(x, axis=1) + direction[1] * np.gradient(x, axis=0)) ** 2\n', '    g2 = (direction[0] * np.gradient(x, axis=1)) ** 2\n')]),
     ('bands: the second moments are not weighted', [(CMP, '    moments = (f * w[:, None]).T @ f / float(w.sum())\n', '    moments = f.T @ f / m\n')]),
-    ('bands: shift_x keeps version 2', [(RD, '    "shift_x": Reading(3,', '    "shift_x": Reading(2,')]),
-    ('bands: difference_unrelated keeps version 3', [(RD, '"difference_unrelated": Reading(4,', '"difference_unrelated": Reading(3,')]),
+    ('bands: shift_x keeps version 1', [(RD, '    "shift_x": Reading(2,', '    "shift_x": Reading(1,')]),
+    ('bands: difference_unrelated keeps version 2', [(RD, '"difference_unrelated": Reading(3,', '"difference_unrelated": Reading(2,')]),
 ]  # fmt: skip
 
 

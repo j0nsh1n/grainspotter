@@ -1389,7 +1389,7 @@ def test_the_page_s_test_on_the_difference_flags_what_the_test_added_and_needs_n
     want = set(spots_added) | set(row)
     result = next(r for r in both.results if r.name == "stray_pixels_added")
     assert result.value == pytest.approx(found.flagged / found.tested)
-    assert result.unit == "fraction" and result.version == 3 and result.use == "judge"
+    assert result.unit == "fraction" and result.version == 2 and result.use == "judge"
     # In the test picture's own places: the difference starts where the resampling kernel's
     # margin ends, so its own places are that many rows and columns less.
     in_picture = both.difference_map.strays_in_picture()
@@ -1446,8 +1446,8 @@ def test_the_report_lists_the_added_pixels_in_the_test_pictures_places_and_the_r
     names = [r["name"] for r in report["comparison"]["results"]]
     assert "stray_pixels_added" in names
     entry = report["comparison"]["results"][names.index("stray_pixels_added")]
-    assert entry["version"] == 3 and entry["value"] == block["flagged"] / block["pixels_tested"]
-    assert READINGS["stray_pixels_added"].version == 3
+    assert entry["version"] == 2 and entry["value"] == block["flagged"] / block["pixels_tested"]
+    assert READINGS["stray_pixels_added"].version == 2
 
 
 def test_pairs_with_a_reference_carry_the_added_pixels_too():
