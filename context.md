@@ -32,8 +32,8 @@
   bands give no shift_x or shift_y, only the movement across; the readings after it use the shortest shift,
   unless moving the shift 3 and 6 pixels along the bands makes the fit worse by a score of 20 (a texture or
   a second set is there): then both shifts are given.
-- The blind share of the stray reading is asked at 40 levels of 255 (a person's measure), not at 10 times
-  the noise, so it can be tested against planted strays; a side within 40 levels of a limit is left out.
+- The blind share of the stray reading is asked at 40 levels of 255 added to a pixel as it is (a person's
+  measure), not at 10 times the noise, so it can be tested against planted strays; a side within 40 levels of a limit is left out.
 - Repeating patterns and stray pixels are listed, never called faults, and no picture is changed.
 - Only numpy and Pillow at run time. 16-bit colour PNG is decoded here, because Pillow cuts it to 8 bits.
 - Nothing from a closed upscaler enters the code, the tests or the tuning.

@@ -191,12 +191,11 @@ Known limits, for the next round:
   pixel of the unknown shift along the bands.
 - Waves of more than 10 pixels at the noise or more are found less often than
   finer ones: 83% in set A and 75% in set B, against 98% and 96%.
-- The blind share is asked at 40 levels of 255. Where the noise is about 8 levels, the bar of 4.9
-  times it reaches 40 and the share swings from nothing to all of it over a 1% change of the noise level
-  read (one picture of small marks: 0.49 stated, 0 of 40 found). Over 120 pictures of grain, clouds,
-  shapes and small marks at noise 1 to 8, the share found of 40 planted strays of 40 levels differed
-  from 1 minus the share stated by 0.8 points under on average (3.5 points in size; grain alone 0.5
-  points over and 3.7 in size).
+- The blind share is asked at 40 levels of 255 on every pixel as it is. Over 400 pictures with 40
+  strays each (40 added to a pixel), the share found is 0.3 points under the share stated on average;
+  picture by picture the gap is 2.9 points (grain 4.0, noise 6 5.1), which is the spread that 40
+  draws leave (2.9, 4.0 and 5.2 from chance alone). With a reference, on 60 pictures: 0.2 points over
+  and 1.8 in size.
 - `no_strong_peak_turned_away` and `strays_would_show` also fail on pictures
   without a fault: they say that something could be hidden, not that it is.
 - In film grain and clouds the second noise reading is wrong without a warning

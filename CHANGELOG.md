@@ -33,9 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Where a wrong pixel would not show is now asked for a pixel 40 levels too bright or too dark (levels of
   255, scaled with the file's full scale), not 10 times the noise. A side within 40 levels of a limit of
   the range is left out of the count and the report says how many. With an unknown full scale there is no
-  share. The same share and check now stand on the comparison with a reference. On 120 pictures with 40
-  planted strays of 40 levels each (two sets of 60), the share found was 1.2 and 0.4 points under the
-  share stated on average, and 3.7 and 3.3 points away from it in size. No value moves.
+  share. The share takes every pixel as it is (its own noise included) and asks whether it would be
+  flagged with 40 added or taken away. The same share and check stand on the comparison with a
+  reference. On 400 pictures with 40 strays made by adding 40 to a pixel, the share found was 0.3 points
+  under the share stated (grain 0.0, noise 6 0.1); with a reference, on 60 pictures, 0.2 points over.
+  No value moves.
 
 ### Fixed
 - Pictures made of parallel bands that are neither upright nor level were lined up tens of pixels off along

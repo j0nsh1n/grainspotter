@@ -1715,41 +1715,53 @@ def window_of(neighbours, value=None):
     return pic
 
 
-def blind_of(neighbours, sigma=1.0):
-    pic = window_of(neighbours)
-    # the reach is 10 sigma, in the units of the picture, so these cases are those of 10 sigma
+def blind_of(neighbours, sigma=1.0, value=0.0):
+    pic = window_of(neighbours, value=value)
+    # the height asked about is 10 sigma, in the units of the picture, over the pixel as it is
     return stray_module.blind_sides(pic, np.ones((1, 1), bool), sigma, reach=10 * sigma)[0]
 
 
 @pytest.mark.parametrize(
-    "neighbours, sigma, blind_sides_expected",
+    "neighbours, sigma, value, blind_sides_expected",
     [
         # flat: h = max(4.8575, 0 + 3, 0) = 4.86 sigma on both sides, far under 10
-        ([0, 0, 0, 0, 0, 0, 0, 0], 1.0, 0),
+        ([0, 0, 0, 0, 0, 0, 0, 0], 1.0, 0.0, 0),
         # one neighbour 9 up: bright t - m + 3 = 12 > 10; dark side is flat, h = 4.86
-        ([0, 0, 0, 0, 0, 0, 0, 9], 1.0, 1),
+        ([0, 0, 0, 0, 0, 0, 0, 9], 1.0, 0.0, 1),
         # the same neighbour 7 up: t - m + 3 = 10, which is not over 10
-        ([0, 0, 0, 0, 0, 0, 0, 7], 1.0, 0),
-        ([0, 0, 0, 0, 0, 0, 0, 7.01], 1.0, 1),
+        ([0, 0, 0, 0, 0, 0, 0, 7], 1.0, 0.0, 0),
+        ([0, 0, 0, 0, 0, 0, 0, 7.01], 1.0, 0.0, 1),
         # three neighbours 3.5 up: s = n7 = 3.5, m = n5 = 0, 3 (s - m) = 10.5 > 10 bright only
-        ([0, 0, 0, 0, 0, 3.5, 3.5, 3.5], 1.0, 1),
-        # a mirror of it on the dark side: m = n4 = 3.5, s = n2 = 0, 3 (m - s) = 10.5
-        ([0, 0, 0, 3.5, 3.5, 3.5, 3.5, 3.5], 1.0, 1),
-        # a ramp 1 .. 8: both sides need 6 sigma; blind when sigma is 0.5 (6 > 5), not at 1
-        ([1, 2, 3, 4, 5, 6, 7, 8], 1.0, 0),
-        ([1, 2, 3, 4, 5, 6, 7, 8], 0.5, 2),
-        # a ramp of step 1.5: both sides need max(4.5 + 3, 3 x 3) = 9 sigma, which is not blind;
-        # taking m one place off on either side would give 13.5
-        ([1.5, 3, 4.5, 6, 7.5, 9, 10.5, 12], 1.0, 0),
+        ([0, 0, 0, 0, 0, 3.5, 3.5, 3.5], 1.0, 0.0, 1),
+        # a mirror of it on the dark side, the pixel at 3.5: m = n4 = 3.5, s = n2 = 0, and
+        # 3 (m - s) = 10.5 over the 10 that the pixel has to fall
+        ([0, 0, 0, 3.5, 3.5, 3.5, 3.5, 3.5], 1.0, 3.5, 1),
+        # a ramp 1 .. 8, the pixel at 5: both sides need 6 sigma, 10 is asked; blind when sigma
+        # is 0.5 (6 > 5 on the bright side, 6 > 4 on the dark side), not at 1
+        ([1, 2, 3, 4, 5, 6, 7, 8], 1.0, 5.0, 0),
+        ([1, 2, 3, 4, 5, 6, 7, 8], 0.5, 5.0, 2),
+        # a ramp of step 1.5, the pixel half way between m = 7.5 and 6: both sides need
+        # max(4.5 + 3, 3 x 3) = 9 sigma against 9.25 asked, which is not blind; taking m one
+        # place off on either side would give 13.5
+        ([1.5, 3, 4.5, 6, 7.5, 9, 10.5, 12], 1.0, 6.75, 0),
         # the gap is 3 sigma, not 3: t - m = 14.01 at sigma 2 gives 14.01 + 6 = 20.01 > 20
-        ([0, 0, 0, 0, 0, 0, 0, 14.01], 2.0, 1),
-        ([0, 0, 0, 0, 0, 0, 0, 13.99], 2.0, 0),
+        ([0, 0, 0, 0, 0, 0, 0, 14.01], 2.0, 0.0, 1),
+        ([0, 0, 0, 0, 0, 0, 0, 13.99], 2.0, 0.0, 0),
+        # the pixel's own value enters: the same neighbours, the pixel 3 up needs 13 over m
+        # to be 10 higher, which h = 12 does not reach, and 3 down needs 7, which it does
+        ([0, 0, 0, 0, 0, 0, 0, 9], 1.0, 3.0, 0),
+        ([0, 0, 0, 0, 0, 0, 0, 9], 1.0, -3.0, 1),
+        # in flat neighbours a pixel already 5.2 over m cannot fall 10 and land 4.86 under it:
+        # the dark side is hidden (10 - 5.2 = 4.8 < 4.8575), at 5.1 it is not (4.9)
+        ([0, 0, 0, 0, 0, 0, 0, 0], 1.0, 5.2, 1),
+        ([0, 0, 0, 0, 0, 0, 0, 0], 1.0, 5.1, 0),
+        ([0, 0, 0, 0, 0, 0, 0, 0], 1.0, -5.2, 1),
     ],
 )
 def test_a_stray_has_to_stand_h_above_the_median_and_h_over_the_reach_is_blind(
-    neighbours, sigma, blind_sides_expected
+    neighbours, sigma, value, blind_sides_expected
 ):
-    assert blind_of(neighbours, sigma) == blind_sides_expected
+    assert blind_of(neighbours, sigma, value) == blind_sides_expected
 
 
 @pytest.mark.parametrize(
@@ -1882,11 +1894,13 @@ def test_a_pair_of_unknown_full_scale_has_no_blind_share_in_the_difference_readi
 
 def test_the_difference_reading_has_the_check_and_the_block_the_share_from_the_pages_bar():
     # a difference in fractions of full scale: noise of 10 levels of 255 puts the bar at 48.6
-    # levels, over 40, so a pixel 40 levels off would not show anywhere
-    noise = np.random.default_rng(1).standard_normal((60, 60))
-    usable = np.ones((60, 60), bool)
+    # levels. A pixel is hidden when its own residual e plus 40 is under that, e < 8.6; e is the
+    # pixel less the 5th smallest of its 8 neighbours (mean 0.15 sigma under, sd 1.08 sigma),
+    # so the share hidden is Phi((8.6 + 1.5) / 10.8) = 0.825
+    noise = np.random.default_rng(1).standard_normal((120, 120))
+    usable = np.ones((120, 120), bool)
     loud = stray_module.added_strays(noise * 10 / 255, usable)
-    assert loud.blind_share == pytest.approx(1.0, abs=0.01)
+    assert loud.blind_share == pytest.approx(0.825, abs=0.02)
     result = stray_module.added_reading(loud, (), 255.0)
     check_ = check(result, "strays_would_show")
     assert not check_.passed and "40 levels too bright or too dark" in check_.note
@@ -1976,16 +1990,17 @@ def test_the_blind_share_is_in_the_block_and_the_blind_spot_says_where_a_stray_c
     assert "where a stray cannot show" in spots
 
 
-def test_a_stray_planted_40_levels_above_its_windows_median_is_found_where_the_blind_share_says():
-    # The scene has 50 level edges every 24 and 18 pixels and a wave on a noise of 2, so a few
-    # percent of the (pixel, side) pairs are blind at 40 levels. A pixel set 40 levels above the
-    # fifth smallest of its eight neighbours (what its window's median is with it on top) is
-    # found unless h is over 40 levels: the share found is 1 - blind.
+def test_a_stray_made_by_adding_40_to_a_pixel_is_found_where_the_blind_share_says():
+    # The scene has 50 level edges every 24 and 18 pixels and a wave, on a noise of 8 levels, so
+    # the bar of 38.9 levels is close to 40 and a pixel's own noise decides: it is hidden when
+    # its own value over the window's median e plus 40 is under h. 40 is added to a pixel as it
+    # is, up on every other place and down on the rest, and the share found is 1 - blind, the share
+    # stated for the picture with its strays in (they nudge the noise level read by a little).
     rg = np.random.default_rng(11)
     n = 360
     yy, xx = np.mgrid[:n, :n]
     scene = 100 + 50 * ((xx // 24 + yy // 18) % 2) + 20 * np.sin(xx / 5.0) * np.cos(yy / 7.0)
-    y = eight_bit(scene + 2 * rg.standard_normal(scene.shape))
+    y = eight_bit(scene + 8 * rg.standard_normal(scene.shape))
     _, found, _ = analysed(y)
     # one place in every 12 x 12 cell, at random in the cell, so no lattice meets the scene's own
     places_ = [
@@ -1994,14 +2009,31 @@ def test_a_stray_planted_40_levels_above_its_windows_median_is_found_where_the_b
         for c in range(20, n - 32, 12)
     ]
     z = y.astype(float)
-    for r, c in places_:
-        ring = np.sort([y[r + dy - 1, c + dx - 1] for dy, dx in stray_module._AROUND])
-        z[r, c] = ring[4] + 40
+    for k, (r, c) in enumerate(places_):
+        z[r, c] += 40 if k % 2 == 0 else -40
     _, after, _ = analysed(np.clip(np.rint(z), 0, 255).astype(np.uint8))
     seen = set(zip(after.ys.tolist(), after.xs.tolist(), strict=True))
     share_found = sum(p in seen for p in places_) / len(places_)
-    assert found.blind_share > 0.02
-    assert share_found == pytest.approx(1 - found.blind_share, abs=0.04)
+    assert 0.3 < found.blind_share < 0.8
+    assert share_found == pytest.approx(1 - after.blind_share, abs=0.05)
+
+
+def test_the_blind_pairs_of_a_planted_picture_are_the_ones_counted_by_hand():
+    # Flat zeros with sigma 1, so h = 4.8575 on both sides, and 10 asked. A pixel 6 over its
+    # neighbours has its dark side hidden (needs 10 - 6 = 4 under m, less than 4.86), one 6 under
+    # its bright side; one 4 over is not (needs 6 under); every other pair, among them those of
+    # the neighbours, which see a 6 as t (h = 6 + 3 = 9 < 10), is found. 3 up and 2 down: 5.
+    pic = np.zeros((20, 20))
+    for y, x in ((4, 4), (4, 10), (4, 16)):
+        pic[y, x] = 6.0
+    for y, x in ((12, 5), (12, 14)):
+        pic[y, x] = -6.0
+    pic[16, 10] = 4.0
+    ok = np.ones((18, 18), bool)
+    assert stray_module.blind_sides(pic, ok, 1.0, reach=10.0) == (5, 0)
+    # and with the reach 4.5 over the one at 4 (needs 0.5 under m): a pixel 4 over is hidden
+    # only where 4.5 - 4 < 4.86, and so is every pixel of the flat ground
+    assert stray_module.blind_sides(pic, ok, 1.0, reach=4.5)[0] > 5
 
 
 def test_the_number_expected_is_the_larger_of_the_pages_and_the_one_at_the_bar_used():

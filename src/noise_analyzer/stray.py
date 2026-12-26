@@ -56,12 +56,15 @@ side (the pixel is above all of them, so it is the top of the nine and the media
 of the others) and the fourth on the dark side. Beside a stray a second one is found as its
 pair, whose gap is to the second neighbour: where the most extreme neighbour is itself near on
 that side, s takes the place of t in the gap term, h = max(k 0.9715 sigma, (s - m) + 3 sigma,
-3 (s - m)), and the pixel is counted blind only if that h is over the reach too. Where h is over
-BLIND_LEVELS levels of 255 (scaled with the file's full scale; no share when that is unknown) a
-stray of that many levels would be missed. h is worked out with the noise the tool read and is
-not changed; only the height it is held against is in levels, since a noise read too high, as in
-grain, would make a height in sigmas call too many strays visible. The share of such (pixel,
-side) pairs is the blind share, and the check strays_would_show fails above BLIND_MAX. A pixel
+3 (s - m)), and the pixel is counted blind only if that h is over the height asked too.
+Every pixel is taken as it is, y, with the side of a wrong value: BLIND_LEVELS levels of 255
+(scaled with the file's full scale; no share when that is unknown) added to it, or taken from
+it, would stand y + BLIND_LEVELS - m over the median of its window (m as above, the raised pixel
+being in it), and it is hidden when that is under h. The pixel's own noise is in y - m, so no
+bell curve and no assumption about the noise of a real wrong pixel is needed, and the share
+moves smoothly with the noise. h is worked out with the noise the tool read and is not changed.
+The share of such (pixel, side) pairs is the blind share, and the check strays_would_show
+fails above BLIND_MAX. A pixel
 within BLIND_LEVELS of a limit of the range cannot be that many too bright (or too dark), so
 that side of it is left out of the count and the details say how many were. On a difference
 with no isolation asked h is the page's bar alone, and it has no limits of its own. With more
@@ -153,17 +156,17 @@ STRAY_BLIND_SPOTS = (
     "a part keeps the bar of the whole picture, so a stray under about 4.9 times the picture's "
     "noise level is missed there",
     "the first and last row and column and the pixels beside an invalid pixel are not tested",
-    "in fine texture a stray pixel cannot be told from the scene: where it would have to stand "
-    f"more than {BLIND_LEVELS:g} levels (of 255) above its window's median to pass the rule, a "
-    "stray of that many levels is missed, and a picture with none flagged there is not clear of "
-    "them; the share of such (pixel, side) pairs is in the details and the check "
+    "in fine texture a stray pixel cannot be told from the scene: where a pixel, with its own "
+    f"noise, would still stand less than the rule asks over its window's median after "
+    f"{BLIND_LEVELS:g} levels (of 255) are added to it or taken from it, a stray of that many "
+    "levels is missed, and a picture with none flagged there is not clear of them; the share of "
+    "such (pixel, side) pairs is in the details and the check "
     f"strays_would_show fails above {BLIND_MAX:.0%}, which says where a stray cannot show and "
     "not that there is one; how high a pixel has to stand is worked out with the noise the "
     "tool read, which fine texture raises, but it is held against levels and not against that "
     "noise; a pixel within that many levels of a limit cannot be that much too bright or too "
-    "dark, and that side is not counted; where the noise is about 8 levels the bar of 4.9 "
-    "times it reaches 40, and the share swings from nothing to all of it over a change of 1% "
-    "in the noise level read",
+    "dark, and that side is not counted; with 40 strays in a picture the share found is "
+    "within 3 points of the share stated on average, which is as near as 40 draws allow",
     "a picture on a coarse grid of stored steps has a residual on the same grid, and the chance "
     "number is the one for a smooth density",
     "the check strays_outnumber_other_marks compares counts only: a scene with corners, thin "
@@ -287,17 +290,20 @@ def blind_sides(
     limits: tuple[float, float] | None = None,
     isolate: bool = True,
 ) -> tuple[int, int]:
-    """How many (pixel, side) pairs among the pixels tested need a stray to stand more than
-    `reach` above the window's median, as the module text says, and how many were left out.
+    """How many (pixel, side) pairs among the pixels tested would stay unflagged if `reach` were
+    added to the pixel as it is (bright side) or taken from it (dark side), as the module text
+    says, and how many pairs were left out.
 
-    `reach` is the height asked about, in the units of `luma`. `ok` marks the pixels with a
+    `reach` is the change asked about, in the units of `luma`: the changed pixel stands
+    `luma + reach - m` over the window's median, and the pair is blind when h is over that.
+    `ok` marks the pixels with a
     full window of valid values (two rows and columns fewer than `luma`, as `residuals` gives)
     and `sigma` the sigma at each (or one for all). On the bright side the eight neighbours
     sorted up are n1 .. n8 and m = n5, s = n7, t = n8; on the dark side m = n4, s = n2, t = n1,
     with the distances taken the other way. Where the most extreme neighbour is itself near on
     that side, the pixel can be one of a pair, whose gap is to s and not to t: v - s > GAP
     sigma, so h = max(k 0.9715 sigma, (s - m) + GAP sigma, (1 + LEAN) (s - m)); the pair stray
-    is blind only if that h is over the reach too. With `isolate` False h is the page's bar
+    is blind only if that h is over the height too. With `isolate` False h is the page's bar
     alone. `rows` are the rows of `ok` to look at (all when None), as `blind_rows` gives them,
     and `counted` the pixels to count (those of `ok` when None); a pixel not in `ok` is no one's
     partner. `limits` are the least and greatest value of the range: a side of a pixel that a
@@ -328,20 +334,23 @@ def blind_sides(
             )
         else:
             bright = dark = page * sig
-        for single, side, near, far, past in (
+        # A stray of `reach` on the pixel as it is stands `need` over the window's median.
+        for single, side, near, far, past, need in (
             (
-                valid & (bright > reach),
+                valid & (bright > centre + reach - n[4]),
                 1.0,
                 n[4],
                 n[6],
                 None if limits is None else centre + reach > limits[1],
+                centre + reach - n[4],
             ),
             (
-                valid & (dark > reach),
+                valid & (dark > n[3] - centre + reach),
                 -1.0,
                 n[3],
                 n[1],
                 None if limits is None else centre - reach < limits[0],
+                n[3] - centre + reach,
             ),
         ):
             if past is not None:
@@ -357,7 +366,7 @@ def blind_sides(
             lean = np.abs(far[rr, cc] - near[rr, cc])
             sg = sig[rr, cc]
             pair_h = np.maximum.reduce([page * sg, lean + GAP * sg, (1 + LEAN) * lean])
-            total += int(np.count_nonzero(~partner | (pair_h > reach)))
+            total += int(np.count_nonzero(~partner | (pair_h > need[rr, cc])))
     return total, left_out
 
 
@@ -1039,9 +1048,9 @@ def _blind_check(found: StrayPixels) -> Check:
         "strays_would_show",
         share <= BLIND_MAX,
         f"a pixel {BLIND_LEVELS:g} levels too bright or too dark (levels of 255) would be hidden "
-        f"in {share:.2%} of this picture: at that share of (pixel, side) pairs the pixel would "
-        f"have to stand more than {BLIND_LEVELS:g} levels from its window's median (the pixel's "
-        f"own value out of it) to pass the rule.{left} {BLIND_MAX:.0%} is allowed. It says "
+        f"in {share:.2%} of this picture: at that share of (pixel, side) pairs the pixel as it is, "
+        f"with {BLIND_LEVELS:g} levels added or taken away, would stand less over (under) its "
+        f"window's median than the rule asks.{left} {BLIND_MAX:.0%} is allowed. It says "
         "where a stray cannot show, not that one is there",
         share,
     )
