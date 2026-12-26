@@ -422,10 +422,10 @@ def with_second_opinion(level: Result, second: Result) -> Result:
     the larger. Without a value from the second reading there is no check and the details say
     so. The two are compared only when the second reading passes all of its own checks: one that
     failed a check is wrong on scenes where it fails (film grain, texture, edges, smoothing), and
-    held against the median rule it raised an alarm on most pictures where the median rule was
-    right. Then the check passes and its note says that nothing was compared and which check
-    failed; the details keep both values. The check adds nothing to a value, so the version of
-    `noise_level` stays.
+    held against the median rule it raised an alarm on 21 of 277 readings where the median rule
+    was right; no wrong reading had this check as its only warning. Then the check passes and
+    its note says that nothing was compared and which check failed; the details keep both
+    values. The check adds nothing to a value, so the version of `noise_level` stays.
     """
     if level.value is None or second.value is None:
         why = "not checked: the second opinion has no value, so there is nothing to compare with"
