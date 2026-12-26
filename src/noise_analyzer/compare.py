@@ -109,6 +109,8 @@ LINED_UP_SCATTERS = 3.0
 # Upscales by 2x to 4x (bilinear, bicubic, Lanczos, noise 0 and 2, two kinds of scene) read at
 # most 0.08 at 1920 x 1080 and 0.30 at 512 x 384, and 0.68 at 192 x 144 (6 of 288, the 4x ones of
 # a scene of discs and boxes); a zoom of 0.4% and a turn of 0.25 degree read 1.0 at 512 x 384.
+# Known limit: a sky gradient with no noise at all whose brightness was changed (gain 0.95)
+# read a false strain and failed in 16 of 40; its enlarged copies did in none of 40.
 LINED_UP_EDGE = 0.5
 # A low correlation of the rings does not count when the correlation of all the bins below BAND,
 # each weighted by its power, is this or more: the broad brightness then follows.
@@ -1450,7 +1452,8 @@ def _lined_up_check(
     LINED_UP_SCATTERS of its own scatters (for parallel bands, the movement across them); when
     the strain of the shift times half the longer side of the picture `shape`, how far apart the
     pictures are at the edge (a zoom or a turn about the centre has a mean shift of 0), is over
-    LINED_UP_EDGE, where the rings correlate (else the strain is scatter); or when the pictures'
+    LINED_UP_EDGE, where the rings correlate and both shifts are read (else the strain is
+    scatter); or when the pictures'
     detail does not follow each other, unless the broad brightness still does (`_broad_agreement`
     of the `spectra` at no shift is LINED_UP_BROAD or more), as two roundings of a very smooth
     picture do not. It passes, and says so, when no shift could be measured. The value is the
@@ -1485,7 +1488,10 @@ def _lined_up_check(
     ]
     sizes_seen = [size for _, size, _ in cases]
     strain = next((c.value for c in measured.plane if c.name == "plane_fits"), None)
-    if strain is not None and shape is not None and followed:
+    # The strain compares the shifts of the four quarters. Where the whole picture is too smooth
+    # for a shift along both axes its quarters are more so, and what they read is the rounding.
+    whole_read = measured.x is not None and measured.y is not None
+    if strain is not None and shape is not None and followed and whole_read:
         edge = strain * max(shape) / 2
         if edge > LINED_UP_EDGE:
             sizes_seen.append(edge)

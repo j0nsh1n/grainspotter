@@ -619,6 +619,28 @@ def test_a_strain_read_where_the_rings_do_not_correlate_is_scatter_and_says_noth
     assert check.passed and "drift" not in check.note and BROAD_AGREES in check.note
 
 
+def test_the_quarters_are_not_believed_where_the_whole_picture_has_no_shift():
+    rings = Check("pictures_correlate", True, "x", 0.6)
+    strain = Check("plane_fits", False, "x", 0.01)
+    for x, y in ((None, None), (0.0, None), (None, 0.0)):
+        check = _lined_up_check(by_hand(x, y, 0.0, 0.0, plane=[strain, rings]), (400, 400))
+        assert check.passed and "drift" not in check.note, (x, y)
+    assert not _lined_up_check(
+        by_hand(0.0, 0.0, 0.0, 0.0, plane=[strain, rings]), (400, 400)
+    ).passed
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_a_smooth_8_bit_picture_without_noise_is_not_taken_for_a_zoomed_one(seed):
+    # Its spread is 10 levels and the test picture has a gain of 0.95 and no noise: the quarters
+    # differ by up to 0.02 pixel per pixel in their roundings alone (3 pixels at the edge).
+    y, x = smooth_8bit(10.0, seed)
+    for name, result in read(y, x, True).items():
+        if name in AFTER_THE_SHIFT:
+            (check,) = named(result, NAME)
+            assert "drift" not in check.note, (name, check.note)
+
+
 # ---------- very smooth pictures: two roundings, same broad brightness ----------
 
 

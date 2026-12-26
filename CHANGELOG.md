@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when the measured shift says otherwise, and the report's comparison says `aligned_by_the_user`. It also
   fails when the pictures drift apart by more than half a pixel at the edge (the measured strain times half
   the longer side), which a zoom of 0.4% or a turn of 0.25 degrees about the centre does with a mean shift
-  of 0. A low correlation of the pictures' fine detail does not fail it when the broad brightness of the
+  of 0; this is asked only where a shift can be measured along both axes. A low correlation of the pictures' fine detail does not fail it when the broad brightness of the
   two still agrees (correlation 0.9 or more below 0.25 cycles per pixel), as with two roundings of a very
   smooth picture; the note then says that the fine detail could not be compared. The command's line prints
   a shift as `x -0.001 (scatter 0.0012)` and says why the check failed, or that no shift could be measured,
