@@ -91,6 +91,17 @@ MAX_HOLE_SHARE = 0.002
 SAME_FRACTION = 1e-6
 # A shift scatter above a quarter pixel cannot tell a half-pixel shift from none.
 MAX_SHIFT_SPREAD = 0.25
+# The direction in which the pictures say least about the shift counts as an axis when it
+# lies within this many degrees of one; the checks of the two axes then say what is wanted.
+# Upright and level bands lean 0.0 to 0.1 degree in the planted pictures; a lean of this
+# size moves a reading on the other axis by 0.09 pixel for every 10 pixels of the step along
+# the bands.
+AXIS_LEAN = 0.5
+MOVES = (3.0, 6.0)
+PIN_SNR = 1.5
+PIN_MIN_NOISE = 1.2 / 255
+ZONE = 3.0
+MIN_PIN_SCORE = 20.0
 # After the whole pixel part, the rest must lie within this. A larger rest means
 # the whole pixel part was probably taken wrong.
 MAX_FRACTION = 0.75
@@ -175,6 +186,28 @@ SHIFT_BLIND_SPOTS = (
     "a picture whose content was resampled or warped can pass with a shift that is "
     "a blend of different local shifts",
     "the scatter assumes the pictures differ by noise only; unrelated detail is not seen",
+    "parallel bands that are neither upright nor level (the scene varies in one direction only) "
+    "fix the shift across them and nothing along them: shift_x and shift_y have no value, "
+    "fixed_in_both_directions fails, and the details give the movement across (shift_across) "
+    "and its direction, to within 0.06 pixel in 54 planted pictures (0.011 on average, noise of 1 "
+    "to 8 levels); the readings that follow use the shortest shift with that movement, which is "
+    "right when the bands run the whole picture",
+    "bands within 0.5 degree of upright or level are read by the checks of the two axes: the axis "
+    "along them has no value, and the other is moved by about 0.009 pixel for every pixel of "
+    "shift along the bands, which is unknown",
+    "a second direction counts only when it is strong enough: the weakest direction of the "
+    "weights the fit uses must reach 2 bins, so a second set of bands is taken as none when it "
+    "is weak against the first set (at 0.3 of its amplitude it failed and at 0.5 it passed, "
+    "with the first set at 6 bins), and the picture is then read as bands, unless the pictures "
+    "pin the shift along the bands: moved 3 pixels along them either way the fit is worse by a "
+    "score of 20 or more (the worse fit over the fit found, less 1, times the independent bins) "
+    "in the rings that lie off the bands' own line and where the reference stands 1.5 times over "
+    "the noise. Then both shifts are given, with a scatter along the bands of 3 pixels over the "
+    "root of the score. A texture of 3.7 levels under a noise of 8 scored 540 to 1,040 and one of "
+    "2.5 levels 19 to 46 (too coarse a scatter, 0.55 pixel, for either axis); no plain bands "
+    "scored over 5 in 130 pictures. A texture too faint for that, or any picture with noise "
+    "under 1.2 levels (the aliased copies of sharp bands stand over such noise and look like "
+    "texture), leaves the shift unknown",
     "content that repeats with a short period can give a whole pixel part off by one period: "
     "the candidates are tried in the order of what each leaves of y after a gain and offset, the "
     "first whose pictures correlate by MIN_CORRELATION is the step, and no check reports how "
@@ -664,6 +697,23 @@ class Alignment:
     spectra: Spectra | None
     details: dict[str, float | int | str | None]
     plane: tuple[Check, ...] = ()
+    # The shortest shift (x, y) that has the movement across the bands that was read, when
+    # only that part is known (parallel bands, a shift along them changes nothing). The
+    # readers of the pictures use it where x and y are None; the shift readings do not.
+    across_step: tuple[float, float] | None = None
+
+    @property
+    def read_x(self) -> float | None:
+        """The shift along x that the pictures are read with: x, else the shortest one."""
+        if self.x is None and self.across_step is not None:
+            return self.across_step[0]
+        return self.x
+
+    @property
+    def read_y(self) -> float | None:
+        if self.y is None and self.across_step is not None:
+            return self.across_step[1]
+        return self.y
 
     def leak(self) -> float | None:
         """Standard deviation, in full-scale units, of the HH values the shift leaves in y - x.
@@ -680,8 +730,8 @@ class Alignment:
         if self.spectra is None:
             return None
         sp = self.spectra
-        theta = 2 * np.pi * (sp.fx * (self.x or 0.0) + sp.fy * (self.y or 0.0))
-        unknown = ((self.x is None) & (sp.fx != 0)) | ((self.y is None) & (sp.fy != 0))
+        theta = 2 * np.pi * (sp.fx * (self.read_x or 0.0) + sp.fy * (self.read_y or 0.0))
+        unknown = ((self.read_x is None) & (sp.fx != 0)) | ((self.read_y is None) & (sp.fy != 0))
         h2 = 4 * np.sin(np.pi * sp.fx) ** 2 * np.sin(np.pi * sp.fy) ** 2
         weight = sp.power * sp.multiplicity
         leak = float((weight * np.where(unknown, 4.0, 2 * (1 - np.cos(theta))) * h2).sum())
@@ -689,7 +739,12 @@ class Alignment:
 
 
 def _axis_bandwidth(sp: Spectra, axis: int) -> float:
-    """The window factor for a shift along `axis`, from where the reference has detail.
+    """The window factor for a shift along `axis`, from where the reference has detail."""
+    return _direction_bandwidth(sp, (1.0, 0.0) if axis == 1 else (0.0, 1.0))
+
+
+def _direction_bandwidth(sp: Spectra, direction: tuple[float, float]) -> float:
+    """The window factor for a shift along `direction` (x, y; a unit vector).
 
     A shift is read from the detail the window lets through, so noise at a pixel
     counts by (w g)^2 with g the reference's slope along the axis: the scatter is
@@ -697,7 +752,8 @@ def _axis_bandwidth(sp: Spectra, axis: int) -> float:
     for independent bins. Their ratio N sum(w^4 g^2) / (E sum(w^2 g^2)) is 3.78 where
     detail is spread evenly and larger for a subject in the middle of a plain ground.
     The slope is taken from the reference smoothed over 3 pixels, as the plane is
-    fitted below 0.25 cycles per pixel.
+    fitted below 0.25 cycles per pixel. Along a slanted direction g is the slope along it,
+    the sum of the slopes along the axes by the two components of the direction.
     """
     x = sp.reference.astype(np.float32)
     if min(x.shape) < 3:
@@ -710,7 +766,7 @@ def _axis_bandwidth(sp: Spectra, axis: int) -> float:
             + np.take(pad, range(1, n + 1), ax)
             + np.take(pad, range(2, n + 2), ax)
         ) / 3
-    g2 = np.gradient(x, axis=axis) ** 2
+    g2 = (direction[0] * np.gradient(x, axis=1) + direction[1] * np.gradient(x, axis=0)) ** 2
     rows, columns = sp.shape
     w2 = (np.outer(_hann(rows), _hann(columns)) * sp.mask) ** 2
     denominator = float((w2 * g2).sum())
@@ -808,15 +864,17 @@ def _correlation(sp: Spectra, fraction_x: float, fraction_y: float, sigma: float
     return sum(rings) / len(rings) if rings else None
 
 
-def _fit_plane(
-    spectra: Spectra, sigma: float
-) -> tuple[np.ndarray, np.ndarray, float, int, tuple[float, float]] | None:
+_Fit = tuple[np.ndarray, np.ndarray, float, int, tuple[float, float], np.ndarray]
+
+
+def _fit_plane(spectra: Spectra, sigma: float) -> _Fit | None:
     """Weighted least squares of phase = -2 pi (fx dx + fy dy) over the low band.
 
     Returns the shift, its covariance, the misfit, the bin count and the reach
-    along each axis; None when too few bins qualify. A bin's phase variance is
-    sigma^2 E / (2 |X|^2) for noise of level sigma in y, so the weights are the
-    inverse of that. The misfit is sqrt(sum(r^2 / var) / (m - 2)), 1 when the
+    along each axis and the second moments of the frequencies the fit rests on (2 x 2, in
+    cycles per pixel squared, weighted as the fit weighs them); None when too few bins
+    qualify. A bin's phase variance is sigma^2 E / (2 |X|^2) for noise of level sigma in y,
+    so the weights are the inverse of that. The misfit is sqrt(sum(r^2 / var) / (m - 2)), 1 when the
     straight line explains the phases as well as the noise says. The reach along
     an axis is the weighted root mean square bin index there.
     """
@@ -849,7 +907,9 @@ def _fit_plane(
         spectra.fy[inside] * spectra.shape[0],
     )
     reach = tuple(math.sqrt(float((w * k * k).sum() / w.sum())) for k in index)
-    return shift, cov, misfit, m, (reach[0], reach[1])
+    f = np.stack([spectra.fx[inside], spectra.fy[inside]], axis=1)
+    moments = (f * w[:, None]).T @ f / float(w.sum())
+    return shift, cov, misfit, m, (reach[0], reach[1]), moments
 
 
 @dataclass(frozen=True)
@@ -859,7 +919,7 @@ class _Attempt:
     whole: tuple[int, int]
     spectra: Spectra
     sigma: float
-    fit: tuple[np.ndarray, np.ndarray, float, int, tuple[float, float]] | None
+    fit: _Fit | None
 
 
 def _attempt(pair: Pair, whole: tuple[int, int], first: Spectra) -> _Attempt | None:
@@ -891,7 +951,7 @@ class _Settled:
     whole: tuple[int, int]
     spectra: Spectra
     sigma: float
-    fit: tuple[np.ndarray, np.ndarray, float, int, tuple[float, float]] | None
+    fit: _Fit | None
     refits: int
     correlation: float | None
 
@@ -955,6 +1015,134 @@ def _first_that_correlates(
     return _settle(pair, (0, 0), first, refit=False), tried + ((0, 0) not in steps)
 
 
+@dataclass(frozen=True)
+class _Direction:
+    """How well the pictures read the shift along one direction (a unit vector x, y)."""
+
+    vector: tuple[float, float]
+    reach: float
+    spread: float
+
+    @property
+    def measurable(self) -> bool:
+        return (
+            math.isfinite(self.spread)
+            and self.spread <= MAX_SHIFT_SPREAD
+            and (self.reach >= MIN_REACH)
+        )
+
+
+def _along(
+    direction: np.ndarray,
+    moments: np.ndarray,
+    cov: np.ndarray,
+    misfit: float,
+    spectra: Spectra,
+    fractions: tuple[float, float],
+) -> _Direction:
+    """The reach and the scatter of the shift along `direction`, as the axes have them.
+
+    The reach is the root mean square of the frequencies along it, in bins: a bin is the
+    inverse of the picture's size along the direction, 1 / sqrt((ux / columns)^2 + (uy / rows)^2)
+    cycles per pixel apart, which for an axis is the reach in bins as before. The scatter is the
+    axes' formula with the covariance along the direction and the window factor of that
+    direction.
+    """
+    rows, columns = spectra.shape
+    unit = (float(direction[0]), float(direction[1]))
+    extent = math.hypot(unit[0] / columns, unit[1] / rows)
+    reach = math.sqrt(max(float(direction @ moments @ direction), 0.0)) / extent
+    holes = 1.0 - float(spectra.mask.mean())
+    fraction = fractions[0] * unit[0] + fractions[1] * unit[1]
+    spread = math.hypot(
+        misfit
+        * math.sqrt(
+            _direction_bandwidth(spectra, unit) * max(float(direction @ cov @ direction), 0.0)
+        ),
+        HOLE_PULL * holes * abs(fraction),
+    )
+    return _Direction(unit, reach, spread)
+
+
+def _pinned_scores(
+    spectra: Spectra, sigma: float, fractions: tuple[float, float], vector: tuple[float, float]
+) -> list[float]:
+    """How much worse the pictures fit when the shift is moved along `vector`, by each of
+    MOVES pixels both ways, than at `fractions`: (R_moved / R_found - 1) x the independent bins.
+
+    R is what is left of y, once a gain is fitted, in the bins that lie more than ZONE bins
+    of `vector` away from the line through the origin across `vector` (the bins of bands that
+    run along `vector` lie on that line, and a move along them leaves their phase as it is),
+    in the rings below BAND where the reference stands RING_SNR times over the noise there.
+    The reference's window moves with the shift.
+    """
+    if sigma < PIN_MIN_NOISE:
+        return []
+    rows, columns = spectra.shape
+    radius = np.hypot(spectra.fx, spectra.fy)
+    half = (radius > 0) & ((spectra.fx > 0) | (spectra.fy > 0)) & (radius <= BAND)
+    extent = math.hypot(vector[0] / columns, vector[1] / rows)
+    away = np.abs(spectra.fx * vector[0] + spectra.fy * vector[1]) > ZONE * extent
+    noise = sigma**2 * spectra.energy
+    _, power0, _ = _moved_reference(spectra, *fractions)
+    bins = np.zeros_like(half)
+    for k in range(4):
+        ring = half & away & (radius > k * BAND / 4) & (radius <= (k + 1) * BAND / 4)
+        if np.any(ring) and float(power0[ring].mean()) >= PIN_SNR * noise:
+            bins |= ring
+    count = int(np.count_nonzero(bins))
+    if count == 0:
+        return []
+    own = float((np.abs(spectra.test[bins]) ** 2).sum())
+
+    def left(fx: float, fy: float) -> float:
+        _, power, cross = _moved_reference(spectra, fx, fy)
+        turn = np.exp(2j * np.pi * (spectra.fx * fx + spectra.fy * fy))
+        along = float((cross * turn).real[bins].sum())
+        reference = float(power[bins].sum())
+        return own - along**2 / reference if reference > 0 else own
+
+    found = left(*fractions)
+    if found <= 0:
+        return []
+    independent = count / spectra.bandwidth
+    return [
+        (left(fractions[0] + sign * d * vector[0], fractions[1] + sign * d * vector[1]) / found - 1)
+        * independent
+        for d in MOVES
+        for sign in (-1.0, 1.0)
+    ]
+
+
+def _cropped_spectra(pair: Pair, whole: tuple[int, int], first: Spectra) -> Spectra:
+    """The spectra of the pictures cropped to what they share after `whole`."""
+    if whole == (0, 0):
+        return first
+    return _spectra(
+        _crop(pair.x, whole, False),
+        _crop(pair.y, whole, True),
+        _crop(pair.usable, whole, True) & _crop(pair.usable, whole, False),
+    )
+
+
+def _across_part(
+    strong: _Direction, total: tuple[float, float], details: dict
+) -> tuple[float, float]:
+    """The shortest shift that has the movement across the bands that `total` has.
+
+    The direction across points towards +x (towards +y when it is along y). The movement, its
+    direction in degrees from the x axis towards the y axis and its scatter go into `details`.
+    """
+    vector = strong.vector
+    sign = 1.0 if vector[0] > 0 or (vector[0] == 0 and vector[1] > 0) else -1.0
+    unit = (sign * vector[0], sign * vector[1])
+    across = total[0] * unit[0] + total[1] * unit[1]
+    details["shift_across"] = across
+    details["shift_across_spread"] = strong.spread
+    details["direction_across_degrees"] = math.degrees(math.atan2(unit[1], unit[0]))
+    return across * unit[0], across * unit[1]
+
+
 def align(pair: Pair) -> Alignment:
     """Whole pixel part from the whitened cross-spectrum, then a plane fit for the rest.
 
@@ -1005,9 +1193,6 @@ def align(pair: Pair) -> Alignment:
     }
     if fit is None:
         none = Check("has_structure", False, "too few bins rise above the noise to fit a shift")
-        # No shift is read on either axis, so no step is known: the step that was a pick among
-        # candidates would crop the pictures for whatever reads them after this.
-        details["whole_pixels_x"] = details["whole_pixels_y"] = 0
         return replace(
             empty,
             spectra=first,
@@ -1015,7 +1200,7 @@ def align(pair: Pair) -> Alignment:
             checks_y=base_checks + (none,),
             details=details,
         )
-    shift, cov, misfit, bins, reach = fit
+    shift, cov, misfit, bins, reach, moments = fit
     # The misfit rescales the model's noise to what the phases show, so noise taken too
     # high, by scene detail the shift leaves in HH, does not carry into the spread.
     fractions = (float(shift[0]), float(shift[1]))
@@ -1061,6 +1246,36 @@ def align(pair: Pair) -> Alignment:
             correlation,
         ),
     )
+    # The pictures say least about the shift along one direction, the weaker eigenvector of the
+    # second moments of the frequencies. Parallel bands that are neither upright nor level leave
+    # it between the axes: each axis then looks measured (the bands' frequencies reach along
+    # both), but a shift along the bands changes nothing, so only the movement across is known.
+    _, vectors = np.linalg.eigh(moments)
+    weak = _along(vectors[:, 0], moments, cov, misfit, spectra, fractions)
+    strong = _along(vectors[:, 1], moments, cov, misfit, spectra, fractions)
+    lean = math.degrees(math.atan2(min(map(abs, weak.vector)), max(map(abs, weak.vector))))
+    details["direction_weakest_degrees"] = math.degrees(math.atan2(weak.vector[1], weak.vector[0]))
+    details["reach_weakest"] = weak.reach
+    details["spread_weakest"] = weak.spread if math.isfinite(weak.spread) else None
+    only_across = (
+        weak.reach < MIN_REACH
+        and strong.measurable
+        and lean > AXIS_LEAN
+        and all(check.passed for check in plane)
+    )
+    if only_across:
+        scores = _pinned_scores(spectra, sigma, fractions, (-strong.vector[1], strong.vector[0]))
+        details["pinned_score_least"] = min(scores) if scores else None
+        if scores and min(scores) >= MIN_PIN_SCORE:
+            # The pictures themselves pin the shift along the weak direction: moved off by 3
+            # pixels they fit worse by MIN_PIN_SCORE or more. The scatter along it is the move
+            # over the root of the score, since the score is how many scatters off the move is,
+            # squared.
+            along = MOVES[0] / math.sqrt(min(scores[:2]))
+            details["spread_pinned_along_weak"] = along
+            for i in range(2):
+                spreads[i] = max(spreads[i], abs(weak.vector[i]) * along)
+            only_across = False
     out: list[tuple[float | None, float | None, tuple[Check, ...]]] = []
     for axis in range(2):
         name = "xy"[axis]
@@ -1090,6 +1305,40 @@ def align(pair: Pair) -> Alignment:
                 base_checks + (structure, rest, *plane),
             )
         )
+    if only_across:
+        step = _across_part(strong, (fractions[0] + whole[1], fractions[1] + whole[0]), details)
+        moved = _attempt(pair, (round(step[1]), round(step[0])), first)
+        # With too little shared after the shortest step no step is known to the readers.
+        whole, spectra = (0, 0), first
+        if moved is not None:
+            whole, spectra = moved.whole, moved.spectra
+        details["whole_pixels_x"], details["whole_pixels_y"] = whole[1], whole[0]
+        fixed = Check(
+            "fixed_in_both_directions",
+            False,
+            "the pictures show detail that varies in one direction only (parallel bands that "
+            "are neither upright nor level), so the shift along the bands cannot be read: "
+            "shift_x and shift_y need it. Only the movement across the bands is known, "
+            "shift_across pixels in the direction direction_across_degrees (from the x axis "
+            "towards the y axis), and the readings of the pictures after this use the shortest "
+            "shift that has it",
+            weak.reach,
+        )
+        return Alignment(
+            None,
+            None,
+            None,
+            None,
+            whole,
+            bins,
+            misfit,
+            (*out[0][2], fixed),
+            (*out[1][2], fixed),
+            spectra,
+            details,
+            plane,
+            step if moved is not None else None,
+        )
     # A step along an axis whose shift is unknown is not known either: whatever crops the
     # pictures after this reads them with no step on that axis. Any step there was a pick
     # among steps that fit equally well, and the crop it made could drop one side of the picture.
@@ -1097,14 +1346,7 @@ def align(pair: Pair) -> Alignment:
     if final != whole:
         whole = final
         details["whole_pixels_x"], details["whole_pixels_y"] = whole[1], whole[0]
-        if whole == (0, 0):
-            spectra = first
-        else:
-            spectra = _spectra(
-                _crop(pair.x, whole, False),
-                _crop(pair.y, whole, True),
-                _crop(pair.usable, whole, True) & _crop(pair.usable, whole, False),
-            )
+        spectra = _cropped_spectra(pair, whole, first)
     return Alignment(
         out[0][0],
         out[1][0],
@@ -1176,8 +1418,8 @@ def fit_transfer(alignment: Alignment) -> Transfer:
     none = Transfer(None, None, None, None, 0, 0.0, 0.0)
     if sp is None:
         return none
-    fraction_x = 0.0 if alignment.x is None else alignment.x - alignment.whole[1]
-    fraction_y = 0.0 if alignment.y is None else alignment.y - alignment.whole[0]
+    fraction_x = 0.0 if alignment.read_x is None else alignment.read_x - alignment.whole[1]
+    fraction_y = 0.0 if alignment.read_y is None else alignment.read_y - alignment.whole[0]
     power, cross = sp.power, sp.cross
     rows, columns = sp.shape
     window = np.outer(_hann(rows), _hann(columns)) * sp.mask
@@ -1198,9 +1440,9 @@ def fit_transfer(alignment: Alignment) -> Transfer:
     # the whole pixel step is found from the peak. Bins within one step of 1/N on that
     # axis, which Hann leakage fills even for stripes, carry a phase error of at most
     # 2 pi (1/2) / N from it, under 0.03 rad for 100 pixels. Bins further out are left out.
-    if alignment.x is None:
+    if alignment.read_x is None:
         usable &= np.abs(sp.fx) <= 1.01 / columns
-    if alignment.y is None:
+    if alignment.read_y is None:
         usable &= np.abs(sp.fy) <= 1.01 / rows
     total = float(power[band].sum())
     left_out = 0.0 if total == 0 else float(power[band & ~usable].sum()) / total
@@ -1256,14 +1498,14 @@ def _unknown_fraction_error(alignment: Alignment) -> float:
     offset then takes up (OFFSET_BLIND_SPOTS has a case where it is off by 0.9 level).
     """
     sp = alignment.spectra
-    if sp is None or (alignment.x is not None and alignment.y is not None):
+    if sp is None or (alignment.read_x is not None and alignment.read_y is not None):
         return 0.0
     window = np.outer(_hann(sp.shape[0]), _hann(sp.shape[1])) * sp.mask
     weight_sum = float(window.sum())
     if weight_sum <= 0 or min(sp.shape) < 2:
         return 0.0
     total = 0.0
-    for axis, known in ((1, alignment.x), (0, alignment.y)):
+    for axis, known in ((1, alignment.read_x), (0, alignment.read_y)):
         if known is None:
             slope = float((window * np.gradient(sp.reference, axis=axis)).sum()) / weight_sum
             total += (slope / math.sqrt(12)) ** 2
@@ -1551,13 +1793,13 @@ def _detail_rings(pair: Pair, alignment: Alignment, scale: float) -> _DetailRing
     if sp is None:
         return None
     flat = float(sp.reference[sp.mask].std()) <= SIGMA_FLOOR
-    shift_read = (alignment.x is not None and alignment.y is not None) or flat
+    shift_read = (alignment.read_x is not None and alignment.read_y is not None) or flat
     energy, bandwidth = _noise_window(pair, alignment)
     if energy <= 0:
         return _DetailRings([], 0.0, bandwidth, shift_read)
     # A reference with no detail needs no shift: nothing of it is taken out of the phase.
-    fraction_x = 0.0 if alignment.x is None else alignment.x - alignment.whole[1]
-    fraction_y = 0.0 if alignment.y is None else alignment.y - alignment.whole[0]
+    fraction_x = 0.0 if alignment.read_x is None else alignment.read_x - alignment.whole[1]
+    fraction_y = 0.0 if alignment.read_y is None else alignment.read_y - alignment.whole[0]
     _, shifted = _moved_spectrum(sp, fraction_x, fraction_y)
     # The phase is separable, so two short exponentials and an outer product do the work
     # of one over the whole plane.
@@ -1841,8 +2083,8 @@ def _aligned_map_inputs(
     missing data.
     """
     whole = alignment.whole
-    fraction_rows = 0.0 if alignment.y is None else alignment.y - whole[0]
-    fraction_columns = 0.0 if alignment.x is None else alignment.x - whole[1]
+    fraction_rows = 0.0 if alignment.read_y is None else alignment.read_y - whole[0]
+    fraction_columns = 0.0 if alignment.read_x is None else alignment.read_x - whole[1]
     y = _crop(pair.y, whole, True)
     x = _crop(pair.x, whole, False)
     test_ok = ~_crop(pair.test.invalid, whole, True)
@@ -1910,7 +2152,7 @@ def difference_map(
     g = float(gain.value) if gain_known and gain.value is not None else 1.0
     b = float(offset.value) if gain_known and offset.value is not None else 0.0
     flat = float(pair.x[pair.usable].std()) <= SIGMA_FLOOR if pair.usable.any() else True
-    shift_read = (alignment.x is not None and alignment.y is not None) or flat
+    shift_read = (alignment.read_x is not None and alignment.read_y is not None) or flat
     inputs = _aligned_map_inputs(pair, alignment)
     n = 0
     split = None
@@ -1928,7 +2170,7 @@ def difference_map(
             )
             difference = y - g * x_s - b
             step = _difference_step(pair, g)
-            added = added_strays(difference, usable, step)
+            added = added_strays(difference, usable, step, not _scale_unknown(pair))
             if shift_read:
                 patterns = added_waves(difference, usable, step)
     # The kernel's margin is a known crop, stated in the details; only the pixels inside the area

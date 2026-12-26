@@ -823,8 +823,8 @@ def test_a_rest_that_never_settles_is_refitted_three_times_and_flagged(monkeypat
 
     def always_one_pixel(spectra, sigma):
         fit = real(spectra, sigma)
-        shift, cov, misfit, bins, reach = fit
-        return np.array([1.0, 0.0]), cov, misfit, bins, reach
+        shift, cov, misfit, bins, reach, moments = fit
+        return np.array([1.0, 0.0]), cov, misfit, bins, reach, moments
 
     monkeypatch.setattr(module, "_fit_plane", always_one_pixel)
     monkeypatch.setattr(module, "_correlation", lambda *_: 1.0)

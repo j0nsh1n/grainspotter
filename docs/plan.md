@@ -180,10 +180,22 @@ Known limits, for the next round:
 - The rule for scenes that repeat every 16, 24 or 32 pixels also refuses the
   second direction of a JPEG whose first direction shows the 8, so one crop
   offset stays open more often.
-- A picture of parallel bands cannot be lined up along the bands. The shift
-  given there can be 25 pixels off with no failed check.
+- A picture of parallel bands cannot be lined up along the bands, unless a texture or a second set
+  of bands in it is seen over the noise (a texture of 3.7 levels under noise of 8 is; one of 1 level
+  is not, and with noise under 1.2 levels nothing is asked of the texture).
+  Bands that are
+  neither upright nor level (more than 0.5 degree off) now give no shift_x and
+  shift_y, a failed check `fixed_in_both_directions`, and the movement across
+  the bands in the details; bands within 0.5 degree of an axis are read by the
+  checks of the axes, where the other axis moves by about 0.009 pixel for each
+  pixel of the unknown shift along the bands.
 - Waves of more than 10 pixels at the noise or more are found less often than
   finer ones: 83% in set A and 75% in set B, against 98% and 96%.
+- The blind share is asked at 40 levels of 255 on every pixel as it is. Over 400 pictures with 40
+  strays each (40 added to a pixel), the share found is 0.3 points under the share stated on average;
+  picture by picture the gap is 2.9 points (grain 4.0, noise 6 5.1), which is the spread that 40
+  draws leave (2.9, 4.0 and 5.2 from chance alone). With a reference, on 60 pictures: 0.2 points over
+  and 1.8 in size.
 - `no_strong_peak_turned_away` and `strays_would_show` also fail on pictures
   without a fault: they say that something could be hidden, not that it is.
 - In film grain and clouds the second noise reading is wrong without a warning

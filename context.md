@@ -25,8 +25,15 @@
 ## Non-Obvious Decisions
 - No single quality score: a score hides which assumption broke.
 - No more hardening against exotic pictures. Limits are written down and the miss rate gets measured.
-- The median rule stays the main noise number. The second way only warns.
+- The median rule stays the main noise number. The second way only warns, and only when it passes its own
+  checks (owner's decision); when it fails one, the check passes and says the two were not compared.
 - The tool is judged by its silent misses: a miss with a warning is accepted, one without is counted.
+- The line-up asks the same of the direction the pictures say least about as of each axis. Slanted parallel
+  bands give no shift_x or shift_y, only the movement across; the readings after it use the shortest shift,
+  unless moving the shift 3 and 6 pixels along the bands makes the fit worse by a score of 20 (a texture or
+  a second set is there): then both shifts are given.
+- The blind share of the stray reading is asked at 40 levels of 255 added to a pixel as it is (a person's
+  measure), not at 10 times the noise, so it can be tested against planted strays; a side within 40 levels of a limit is left out.
 - Repeating patterns and stray pixels are listed, never called faults, and no picture is changed.
 - Only numpy and Pillow at run time. 16-bit colour PNG is decoded here, because Pillow cuts it to 8 bits.
 - Nothing from a closed upscaler enters the code, the tests or the tuning.
@@ -37,7 +44,8 @@
   `run/second-measurement` (the version measured last)
 - Done: the first wave of `docs/plan.md` (steps 1 to 7) and the fixes of its weak checks, each with tests, one
   review and its maths on the page; measured twice on new pictures, by this project and by a separate agent.
-- Next: the owner decides on merging into `main`, on when the second noise reading may warn, and on what
-  comes after (the limits listed in the plan, second wave, viewer app, or Rust for the slow parts).
+- Next: the owner decides on merging into `main` and on what comes after (the limits listed in the plan,
+  second wave, viewer app, or Rust for the slow parts).
 - Full run of the deliberate breaks at `run/second-measurement`: 1,134 of 1,136 turn a test red. The other two
-  change a line in `compare.py` that has no effect since the line-up fix (step already (0, 0)); it can go.
+  changed a line in `compare.py` that had no effect since the line-up fix (step already (0, 0)); the line and
+  both entries are gone.

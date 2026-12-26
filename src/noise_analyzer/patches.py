@@ -420,7 +420,12 @@ def with_second_opinion(level: Result, second: Result) -> Result:
 
     The two may differ by AGREEMENT_SCATTERS of their combined scatters plus AGREEMENT_SHARE of
     the larger. Without a value from the second reading there is no check and the details say
-    so. The check adds nothing to a value, so the version of `noise_level` stays.
+    so. The two are compared only when the second reading passes all of its own checks: one that
+    failed a check is wrong on scenes where it fails (film grain, texture, edges, smoothing), and
+    held against the median rule it raised an alarm on 21 of 277 readings where the median rule
+    was right; no wrong reading had this check as its only warning. Then the check passes and
+    its note says that nothing was compared and which check failed; the details keep both
+    values. The check adds nothing to a value, so the version of `noise_level` stays.
     """
     if level.value is None or second.value is None:
         why = "not checked: the second opinion has no value, so there is nothing to compare with"
@@ -444,8 +449,18 @@ def with_second_opinion(level: Result, second: Result) -> Result:
         f"the {larger} reading is the larger, and the likely reason, from the checks of the "
         f"patches, is that {reason}. The value is the difference in units of what is allowed"
     )
+    compared = not failed
+    if not compared:
+        note = (
+            "not compared: the second reading (noise_level_second_opinion) failed "
+            f"{', '.join(failed)}, so it is not held against the median rule and this check "
+            f"passes whatever the difference. {note}"
+        )
     check = Check(
-        "agrees_with_second_opinion", abs(difference) <= allowed, note, difference / allowed
+        "agrees_with_second_opinion",
+        abs(difference) <= allowed or not compared,
+        note,
+        difference / allowed,
     )
     return replace(
         level,
@@ -455,6 +470,7 @@ def with_second_opinion(level: Result, second: Result) -> Result:
             "larger_of_median_and_patches": larger,
             "likely_reason_they_differ": reason,
             "second_opinion": second.value,
+            "agreement_compared": compared,
         },
     )
 
@@ -468,7 +484,10 @@ def patches_block(found: Patches, level: Result, second: Result, image: WorkingI
         "median_rule_spread": level.spread,
         "patches": second.value,
         "patches_spread": second.spread,
-        "agree": None if agree is None else agree.passed,
+        "agree": None
+        if agree is None or level.details.get("agreement_compared") is False
+        else agree.passed,
+        "compared": level.details.get("agreement_compared"),
         "larger": level.details.get("larger_of_median_and_patches"),
         "eigenvalues": list(found.eigenvalues),
         "eigenvalues_kept": found.kept if found.sigma is not None else None,
@@ -477,7 +496,9 @@ def patches_block(found: Patches, level: Result, second: Result, image: WorkingI
             "noise_level is the median rule and stays the main number; this is a second way to "
             "measure the same quantity, the eigenvalues of the covariance of 5 x 5 patches by "
             "the rule of Chen, Zhu and Heng. Both include the rounding of whole-step data. When "
-            "they disagree beyond their scatters noise_level carries a failed check "
-            "agrees_with_second_opinion and both are shown"
+            "this reading passes all of its own checks and they disagree beyond their scatters, "
+            "noise_level carries a failed check agrees_with_second_opinion and both are shown; "
+            "when this reading failed a check the two are not compared, that check passes and "
+            "says so"
         ),
     }

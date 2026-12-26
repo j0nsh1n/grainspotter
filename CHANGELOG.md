@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repeating patterns: stripes and waves with period, direction and strength, and the block grid that
   JPEG leaves, also behind another repetition. Each stripe says whether it is even over the picture.
 - JPEG grid by the DCT comb: the block grid also finds a JPEG's tiles from the rounding of the coefficients, with the crop in both directions, and says whether the borders, the comb or both found it. The comb judges the column and the row each by itself, leaves out pictures of a few repeated tiles, and is the only way past a repeat of 16, 24 or 32 pixels in the scene. A grid it finds where the borders show no excess has no strength (none, with the reason), not 0. `block_grid` is now version 4.
-- A second noise reading from patch eigenvalues, with a check on the noise level when the two disagree.
+- A second noise reading from patch eigenvalues, with a check on the noise level when the two disagree and
+  the second reading passed all of its own checks.
 - Comparison with a clean reference (`--reference`): shift, gain, offset, added noise, detail kept per
   scale, noise that is not in the reference, and a map of where the pictures differ (`--map`).
 - 16-bit colour PNG files.
@@ -25,7 +26,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Warnings where a reading cannot see: the share of the picture where a wrong pixel would not show, strong
   peaks turned away as the streak of an edge, small marks that fool the second noise reading.
 
+### Changed
+- The two noise readings are compared only when the second one passes all of its own checks. When it fails
+  one, `agrees_with_second_opinion` passes and its text says that nothing was compared and which check
+  failed. Over 670 test readings the alarm fell from 211 of 393 wrong readings and 21 of 277 right ones to
+  4 and 0, and no wrong reading lost its only warning. No value moves.
+- Where a wrong pixel would not show is now asked for a pixel 40 levels too bright or too dark (levels of
+  255, scaled with the file's full scale), not 10 times the noise. A side within 40 levels of a limit of
+  the range is left out of the count and the report says how many. With an unknown full scale there is no
+  share. The share takes every pixel as it is (its own noise included) and asks whether it would be
+  flagged with 40 added or taken away. The same share and check stand on the comparison with a
+  reference. On 400 pictures with 40 strays made by adding 40 to a pixel, the share found was 0.3 points
+  under the share stated (grain 0.0, noise 6 0.1); with a reference, on 60 pictures, 0.2 points over.
+  No value moves.
+
 ### Fixed
+- Pictures made of parallel bands that are neither upright nor level were lined up tens of pixels off along
+  the bands with no failed check. They now give no shift_x or shift_y, fail `fixed_in_both_directions`, and
+  give the movement across the bands (`shift_across`, `direction_across_degrees`); gain, added noise and
+  the difference map use the shortest shift that has it.
+- Bands that carry a faint fine texture, or a second set of bands, keep both shifts. Before the shift is
+  called unknown the pictures are asked: moved 3 and 6 pixels along the bands either way, they must fit
+  worse by a score of 20 or more in the rings off the bands' own line where the reference stands over the
+  noise; both shifts are then given, with a scatter along the bands (`spread_pinned_along_weak`). Of 133
+  pictures with detail in both directions, none that was right before the bands rule is now unknown; on
+  200 band pictures (all angles, noise 0 to 8) there was no wrong shift without a failed check.
 - Very smooth pictures with single wrong pixels were lined up tens of pixels off. A shift is now taken only
   when the two pictures agree there.
 - Scenes that repeat every 16, 24 or 32 pixels were called a JPEG grid.
