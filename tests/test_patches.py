@@ -345,8 +345,37 @@ def test_hard_edged_shapes_read_high_at_low_noise_and_the_flat_tail_check_says_s
     assert second.value > 1.4 * level.value
     assert "flat_tail_long_enough" in failed(second)
     assert not agrees(level)
+    # at noise 25 the reading is right and the two agree, yet the edges still fail the bell
+    # check for 4 of 30 seeds (the first of them is 0): the blind spot of that check says so
     level, second, _ = both(noisy(shapes(256), 25, 0))
+    assert second.value == pytest.approx(25, rel=0.05) and agrees(level)
+    assert failed(second) == ["tail_follows_a_bell_curve"]
+    level, second, _ = both(noisy(shapes(256), 25, 2))
     assert second.value == pytest.approx(25, rel=0.05) and not failed(second)
+
+
+def test_shapes_at_noise_25_fail_the_bell_check_for_4_of_30_seeds_with_the_reading_right():
+    fails = 0
+    for seed in range(30):
+        level, second, _ = both(noisy(shapes(256), 25, seed))
+        assert second.value == pytest.approx(25, rel=0.05)
+        fails += "tail_follows_a_bell_curve" in failed(second)
+    assert fails == 4
+    spots = " ".join(patches_module.PATCHES_BLIND_SPOTS)
+    assert "at 20 19 and at 25 4" in spots and "30 seeds" in spots
+
+
+def test_the_ratio_on_noise_alone_is_stated_for_the_picture_sizes_it_was_measured_on():
+    spots = " ".join(patches_module.PATCHES_BLIND_SPOTS)
+    assert "0.998 to 1.002 on noise alone at 300 x 300 and 0.98 to 1.01 at 60 x 60" in spots
+    rg = np.random.default_rng(55)
+    for side, low, high in ((300, 0.997, 1.003), (60, 0.97, 1.015)):
+        ratios = []
+        for sigma in (1, 5, 25):
+            for _ in range(8):
+                pic = np.clip(np.rint(120 + sigma * rg.standard_normal((side, side))), 1, 254)
+                ratios.append(analyze_patches(working(pic)).tail_ratio)
+        assert low < min(ratios) and max(ratios) < high
 
 
 def test_uneven_noise_lifts_the_patches_above_the_median_and_the_agreement_check_fails():
@@ -356,6 +385,7 @@ def test_uneven_noise_lifts_the_patches_above_the_median_and_the_agreement_check
     level, second, _ = both(np.rint(ramp(n) + sigma * rg.standard_normal((n, n))))
     assert second.value > 1.15 * level.value
     assert not agrees(level)
+    assert "tail_follows_a_bell_curve" in failed(second)
     check = next(c for c in level.checks if c.name == "agrees_with_second_opinion")
     assert level.details["larger_of_median_and_patches"] == "patches"
     assert "the patches reading is the larger" in check.note
@@ -374,6 +404,7 @@ def test_stray_pixels_lift_the_patches_which_take_a_mean_and_the_median_rule_ign
     assert second.value > 1.5 * truth
     assert not agrees(level)
     assert level.details["larger_of_median_and_patches"] == "patches"
+    assert "tail_follows_a_bell_curve" in failed(second)
 
 
 def test_smoothed_noise_is_read_low_by_both_and_the_patches_mark_their_unequal_eigenvalues():
@@ -492,6 +523,16 @@ def second_with(*failed_names):
         (5.0, 9.0, ("tail_is_white",), "patches", "WHY_SMOOTHED"),
         (5.0, 9.0, (), "patches", "WHY_UNEVEN"),
         (5.0, 9.0, ("enough_patches",), "patches", "WHY_UNEVEN"),
+        (5.0, 9.0, ("tail_follows_a_bell_curve",), "patches", "WHY_MARKS"),
+        (
+            5.0,
+            9.0,
+            ("flat_tail_long_enough", "tail_follows_a_bell_curve"),
+            "patches",
+            "WHY_TEXTURE",
+        ),
+        (5.0, 9.0, ("tail_is_white", "tail_follows_a_bell_curve"), "patches", "WHY_SMOOTHED"),
+        (9.0, 5.0, ("tail_follows_a_bell_curve",), "median rule", "WHY_MEDIAN_HIGH"),
         # the median rule is the larger
         (9.0, 5.0, (), "median rule", "WHY_MEDIAN_HIGH"),
         (9.0, 5.0, ("tail_is_white",), "median rule", "WHY_SMOOTHED"),
@@ -538,23 +579,23 @@ def gaussian_smoothed(sigma_px, seed=1, n=256):
 def test_lightly_smoothed_noise_is_called_smoothing_when_the_patches_read_higher():
     level, second, _ = both(np.clip(np.rint(gaussian_smoothed(0.5)), 0, 255))
     assert second.value > level.value and not agrees(level)
-    assert failed(second) == ["tail_is_white"]
+    assert failed(second) == ["tail_is_white", "tail_follows_a_bell_curve"]
     assert level.details["likely_reason_they_differ"] == patches_module.WHY_SMOOTHED
     assert "smoothed" in " ".join(patches_module.PATCHES_BLIND_SPOTS)
     # 0.4 pixel already fails the tail check although the two still agree
     _, second, _ = both(np.clip(np.rint(gaussian_smoothed(0.4)), 0, 255))
-    assert failed(second) == ["tail_is_white"]
+    assert "tail_is_white" in failed(second)
 
 
-def test_stray_pixels_are_called_uneven_or_wild_and_a_weave_is_called_texture_of_the_median():
+def test_stray_pixels_are_called_marks_or_wild_and_a_weave_is_called_texture_of_the_median():
     n = 256
     rg = np.random.default_rng(16)
     y = ramp(n) + 5 * rg.standard_normal((n, n))
     hit = rg.random((n, n)) < 0.01
     y = np.where(hit, np.where(rg.random((n, n)) < 0.5, 10, 245), y)
     level, second, _ = both(np.clip(np.rint(y), 1, 254))
-    assert not failed(second)
-    assert level.details["likely_reason_they_differ"] == patches_module.WHY_UNEVEN
+    assert failed(second) == ["tail_follows_a_bell_curve"]
+    assert level.details["likely_reason_they_differ"] == patches_module.WHY_MARKS
     level, second, _ = both(noisy(weave(256), 5, 1))
     assert level.details["likely_reason_they_differ"] == patches_module.WHY_MEDIAN_HIGH
 
@@ -741,6 +782,59 @@ def test_noise_under_half_a_step_is_not_read_with_its_rounding_alike_and_the_bli
     assert "at least about half a stored step" in patches_module.__doc__.replace("\n", " ")
 
 
+def flat_grey_with_noise(sigma, seed=1, side=300):
+    y = 120 + sigma * np.random.default_rng(seed).standard_normal((side, side))
+    return np.clip(np.rint(y), 1, 254)
+
+
+@pytest.mark.parametrize("sigma", [0.3, 0.4])
+def test_under_half_a_step_the_reason_is_the_rounding_in_the_note_the_line_and_the_blind_spot(
+    sigma,
+):
+    pic = flat_grey_with_noise(sigma)
+    level, second, found = both(pic)
+    assert second.details["noise_under_half_a_stored_step"] is True
+    assert "tail_follows_a_bell_curve" in failed(second)
+    words = patches_module.WHY_ROUNDING
+    assert level.details["likely_reason_they_differ"] == words
+    note = next(c.note for c in level.checks if c.name == "agrees_with_second_opinion")
+    assert words in note and "uneven noise" not in note
+    line = second_opinion_line(found, level, second)
+    assert sigma != 0.3 or not agrees(level)
+    assert agrees(level) or words in line
+    spots = " ".join(patches_module.PATCHES_BLIND_SPOTS)
+    assert "the reason given is the rounding, not marks or edges" in spots
+    assert "marks" in patches_module.WHY_MARKS and "rounding" not in patches_module.WHY_MARKS
+
+
+def test_the_rounding_is_the_reason_whichever_reading_is_larger():
+    assert patches_module.why_they_differ("patches", ["tail_follows_a_bell_curve"], True) == (
+        patches_module.WHY_ROUNDING
+    )
+    assert patches_module.why_they_differ("median rule", [], True) == patches_module.WHY_ROUNDING
+    assert patches_module.why_they_differ("patches", ["tail_follows_a_bell_curve"]) == (
+        patches_module.WHY_MARKS
+    )
+
+
+def test_from_half_a_step_up_the_reason_is_not_the_rounding_and_the_bell_check_holds():
+    level, second, _ = both(flat_grey_with_noise(1.0))
+    assert second.details["noise_under_half_a_stored_step"] is False
+    assert not failed(second) and agrees(level)
+    _, second, _ = both(flat_grey_with_noise(0.7))
+    assert second.details["noise_under_half_a_stored_step"] is False
+    # a picture of marks at noise 1 keeps its own reason
+    level, second, _ = both(noisy(shapes(256), 1, 0))
+    assert second.details["noise_under_half_a_stored_step"] is False
+    assert level.details["likely_reason_they_differ"] == patches_module.WHY_TEXTURE
+
+
+def test_noise_on_data_with_no_stored_step_makes_no_claim_of_rounding():
+    level, second, _ = both(120 + 0.3 * np.random.default_rng(1).standard_normal((300, 300)))
+    assert "noise_under_half_a_stored_step" not in second.details
+    assert level.details.get("likely_reason_they_differ") != patches_module.WHY_ROUNDING
+
+
 def test_on_a_strip_5_rows_high_the_stated_scatter_is_wider_than_the_measured_one():
     rg = np.random.default_rng(41)
     ratio, printed = [], []
@@ -753,3 +847,138 @@ def test_on_a_strip_5_rows_high_the_stated_scatter_is_wider_than_the_measured_on
     assert "narrow strips (5 to 7 rows high) the stated scatter is up to twice too wide" in (
         " ".join(patches_module.PATCHES_BLIND_SPOTS)
     )
+
+
+# --- the tail follows a bell curve ---------------------------------------------------------------
+
+
+def mixture_ratio(share, factor):
+    """The ratio the check forms for normal values of scale 1, `share` of them with scale
+    `factor`, from the mathematics: rms = sqrt(1 - share + share factor^2); the median x of the
+    absolute values solves (1 - share) erf(x / sqrt 2) + share erf(x / (factor sqrt 2)) = 1/2."""
+    rms = math.sqrt(1 - share + share * factor**2)
+    low, high = 0.0, 10.0 * factor
+    for _ in range(80):
+        mid = (low + high) / 2
+        cdf = (1 - share) * math.erf(mid / math.sqrt(2)) + share * math.erf(
+            mid / (factor * math.sqrt(2))
+        )
+        low, high = (mid, high) if cdf < 0.5 else (low, mid)
+    return rms / ((low + high) / 2 / 0.6744897501960817)
+
+
+@pytest.mark.parametrize(
+    "share, factor", [(0.0, 1.0), (0.05, 4.0), (0.2, 3.0), (0.5, 2.0), (0.02, 10.0)]
+)
+def test_the_ratio_of_the_tail_is_1_for_normal_values_and_follows_the_mathematics_for_a_mixture(
+    share, factor
+):
+    rg = np.random.default_rng(41)
+    rows, tail = 60_000, 3
+    scale = np.where(rg.random(rows) < share, factor, 1.0)[:, None]
+    chosen = np.zeros((rows, DIM))
+    chosen[:, :tail] = scale * rg.standard_normal((rows, tail))
+    got = patches_module._tail_ratio(chosen, np.eye(DIM)[:, :tail])
+    assert got == pytest.approx(mixture_ratio(share, factor), rel=0.02)
+    if share == 0.0:
+        assert mixture_ratio(0.0, 1.0) == pytest.approx(1.0, abs=1e-12)
+
+
+def test_the_ratio_of_a_tail_with_a_median_of_zero_is_infinite_and_of_an_empty_one_is_1():
+    chosen = np.zeros((500, DIM))
+    chosen[::100, 0] = 7.0
+    chosen[50::100, 0] = -7.0
+    assert patches_module._tail_ratio(chosen, np.eye(DIM)[:, :1]) == math.inf
+    assert patches_module._tail_ratio(np.zeros((500, DIM)), np.eye(DIM)[:, :1]) == 1.0
+
+
+def check_of(result, name):
+    return next(c for c in result.checks if c.name == name)
+
+
+@pytest.mark.parametrize("sigma", [1, 2, 5, 25])
+@pytest.mark.parametrize("scene", ["flat", "ramp", "blobs"])
+def test_noise_alone_on_a_plain_scene_passes_the_bell_check_and_reads_a_ratio_of_1(scene, sigma):
+    clean = {"flat": np.full((300, 300), 100.0), "ramp": ramp(300), "blobs": blobs(300, 5)}[scene]
+    for seed in range(4):
+        _, second, found = both(noisy(clean, sigma, seed))
+        assert "tail_follows_a_bell_curve" not in failed(second)
+        assert found.tail_ratio == pytest.approx(1.0, abs=0.006)
+
+
+def test_data_16_levels_apart_passes_the_bell_check_as_the_rounding_is_in_its_allowance():
+    rg = np.random.default_rng(42)
+    for sigma in (8, 16, 32):
+        stored = 16 * np.rint((100 + sigma * rg.standard_normal((300, 300))) / 16)
+        _, second, found = both(np.clip(stored, 16, 240))
+        assert "tail_follows_a_bell_curve" not in failed(second)
+        assert found.tail_ratio < 1 + patches_module.BELL_ALLOWANCE + 0.003
+
+
+def marks(n, seed=3):
+    """Small random marks on a flat scene, as rows of 7 x 5 bit patterns (text, a code)."""
+    rg = np.random.default_rng(seed)
+    out = np.full((n, n), 120.0)
+    for top in range(20, n - 30, 18):
+        left = 20
+        while left < n - 30:
+            bits = rg.random((7, 5)) < 0.5
+            out[top : top + 7, left : left + 5] = np.where(bits, 40.0, 120.0)
+            left += int(rg.choice([6, 6, 6, 7, 12]))
+    return out
+
+
+@pytest.mark.parametrize("sigma", [1, 2, 5, 25])
+def test_small_marks_fool_the_other_checks_of_the_patches_and_fail_the_bell_check(sigma):
+    level, second, found = both(noisy(marks(320), sigma, 3))
+    truth = math.sqrt(sigma**2 + 1 / 12)
+    assert second.value > 1.1 * truth
+    assert found.tail_ratio > (1.3 if sigma <= 2 else 1.02)
+    assert failed(second) == ["tail_follows_a_bell_curve"]
+    assert agrees(level) == (sigma == 25)  # at noise 25 the 12% is inside the agreement's room
+    assert level.details["likely_reason_they_differ"] == patches_module.WHY_MARKS
+
+
+def test_the_limit_is_1_plus_the_allowance_plus_3_scatters_of_a_ratio_of_independent_values():
+    sizes = {}
+    for side in (80, 160, 400):
+        found = analyze_patches(working(noisy(np.full((side, side), 100.0), 5, side)))
+        scatter = (found.tail_limit - 1 - patches_module.BELL_ALLOWANCE) / 3
+        sizes[side] = scatter * math.sqrt(found.patches_used * found.kept)
+    assert patches_module.BELL_ALLOWANCE == 0.002 and patches_module.BELL_SCATTERS == 3.0
+    # the same multiple of one over the root of values at every size, and above the 0.93 the
+    # mathematics gives for independent values
+    assert max(sizes.values()) == pytest.approx(min(sizes.values()), rel=1e-9)
+    assert 0.93 < sizes[80] < 1.5
+
+
+def test_white_noise_scatters_by_the_mathematics_and_the_limit_is_wider_than_that():
+    rg = np.random.default_rng(43)
+    ratios, counts = [], []
+    for _ in range(40):
+        found = analyze_patches(working(np.rint(128 + 4 * rg.standard_normal((80, 80)))))
+        ratios.append(found.tail_ratio)
+        counts.append(found.patches_used * found.kept)
+    root = 0.93 / math.sqrt(np.mean(counts))
+    assert 0.6 * root < np.std(ratios) < 1.4 * root
+    assert max(ratios) < 1 + patches_module.BELL_ALLOWANCE + 3 * 1.2 / math.sqrt(min(counts))
+
+
+def test_the_bell_check_has_its_value_and_a_detail_and_no_value_means_no_check():
+    _, second, found = both(noisy(marks(320), 2, 4))
+    check = check_of(second, "tail_follows_a_bell_curve")
+    assert check.value == found.tail_ratio and not check.passed
+    assert str(round(found.tail_limit, 4)) in check.note
+    assert second.details["tail_rms_over_median_rule"] == found.tail_ratio
+    tiny = both(np.rint(128 + 5 * np.random.default_rng(1).standard_normal((9, 9))))[1]
+    assert "tail_follows_a_bell_curve" not in [c.name for c in tiny.checks]
+
+
+def test_the_blind_spots_name_the_bell_check_and_what_it_does_not_see():
+    spots = " ".join(patches_module.PATCHES_BLIND_SPOTS)
+    assert "tail_follows_a_bell_curve" in spots
+    assert patches_module.WHY_MARKS in spots
+    assert "marks" in spots and "1.13 to 25 times" in spots
+    assert "fine random grain" in spots and "only the flat tail check" in spots
+    for word in ("marks", "edges", "uneven noise", "wild pixels"):
+        assert word in patches_module.WHY_MARKS
