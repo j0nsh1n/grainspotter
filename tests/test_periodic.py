@@ -1757,3 +1757,39 @@ def test_the_peaks_turned_away_are_the_narrow_ones_among_the_humps_left_out_as_s
     note = check(periodic_reading(found, working(luma)), "no_strong_peak_turned_away").note
     assert f"{found.turned_away_count} narrow peaks" in note
     assert "(the strongest 3 are named)" in note
+
+
+def test_neighbouring_candidates_are_merged_into_the_strongest_by_the_merge_alone(monkeypatch):
+    # The other test of a candidate against the whole spectrum's bins (_above_neighbours) is
+    # switched off, so that what leaves a wave's side bins out of the list is the merge of the
+    # candidates themselves: a wave over the bar makes several candidates, within MERGE bins of
+    # each other, and one is left.
+    monkeypatch.setattr(
+        periodic_module,
+        "_above_neighbours",
+        lambda power, v, u, strength, rows, cols: np.ones(v.size, bool),
+    )
+    shape = (256, 256)
+    for fx in (40 / 256, 40.4 / 256, 40.5 / 256):
+        found = waves_of(noise(shape, 5, 3.0) + cosine(shape, fx, 0.1, 6.0))
+        assert found.candidates > 5 and found.merged == 1 and found.count == 1
+
+
+def test_a_quarter_whose_own_frequency_is_far_from_the_pictures_says_so_and_holds_its_amplitude():
+    shape = (256, 256)
+    fx0, fy0 = 20 / 256, 11 / 256
+    luma = noise(shape, 3, 3.0, 0.0) + cosine(shape, fx0, fy0, 6.0)
+    density = np.full(1, 9.0)
+    # a frequency supplied 0.45 bins of the quarter (128 pixels, so 1 / 128 of a cycle a pixel is
+    # a bin) off the wave's own: past HOLD_FREQUENCY of 0.35, and a quarter looks only half a
+    # bin either side, so it reads 0.50
+    far = np.array([fx0 + 0.45 / 128])
+    for q in periodic_module._quarters(luma, np.ones(shape, bool), far, np.array([fy0]), density)[
+        0
+    ]:
+        assert not q.holds and "its frequency here is 0.50 bins of the quarter" in q.note
+        assert q.amplitude == pytest.approx(6.0, abs=4 * q.spread + 0.05)
+    # 0.1 of a bin is allowed: the quarters hold
+    near = np.array([fx0 + 0.1 / 128])
+    held = periodic_module._quarters(luma, np.ones(shape, bool), near, np.array([fy0]), density)[0]
+    assert all(q.holds for q in held)
