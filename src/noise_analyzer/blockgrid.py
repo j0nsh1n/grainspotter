@@ -233,9 +233,12 @@ class BlockGrid:
     # the scene's own repetition, or an enlargement's. The same numbers as the main ones.
     other: OtherGrid | None = None
     # Whether the grid of 8 was found only after the borders of the other period were taken out.
-    eight_beside_other: bool = False
+    eight_after_removal: bool = False
     # The 8s that stood out and were refused for a repetition of 16, 24 or 32 px.
     refused: tuple[RefusedEight, ...] = ()
+    # Every period found beside the grid of 8, the strongest first (`other` is the first): a
+    # direction can show a period that the other does not.
+    others: tuple[OtherGrid, ...] = ()
 
 
 def _tail(z: float) -> float:
@@ -718,6 +721,10 @@ def _refusal_note(refused: tuple[RefusedEight, ...]) -> str:
     )
 
 
+def _best_z(axes: list[AxisGrid], period: int | None) -> float:
+    return max((a.z or 0.0) for a in axes if a.period == period)
+
+
 def _summary(
     axes: list[AxisGrid],
 ) -> tuple[float, float, int | None, int | None, str]:
@@ -774,6 +781,7 @@ def _combine(
     value, spread, left, top, direction = _summary(same)
     note = ""
     other = None
+    others: list[OtherGrid] = []
     if lead.period == JPEG_TILE:
         # the period each axis showed before a grid of 8 was found under it, or on its own
         shown = [
@@ -781,17 +789,27 @@ def _combine(
             if o.significant and o.period not in (None, JPEG_TILE) and v.period == JPEG_TILE
         ] + [a for a in sig if a.period not in (None, JPEG_TILE)]  # fmt: skip
         if shown:
-            best = max(shown, key=lambda a: a.z if a.z is not None else 0.0)
-            kept = [a for a in shown if a.period == best.period]
-            o_value, o_spread, o_left, o_top, o_direction = _summary(kept)
-            other = OtherGrid(
-                best.period or 0, o_direction, o_value, o_spread, o_left, o_top,
-                any(a.lower_bound for a in kept),
-            )  # fmt: skip
+            for period in sorted({a.period for a in shown}, key=lambda q: -_best_z(shown, q)):
+                kept = [a for a in shown if a.period == period]
+                o_value, o_spread, o_left, o_top, o_direction = _summary(kept)
+                others.append(OtherGrid(
+                    period or 0, o_direction, o_value, o_spread, o_left, o_top,
+                    any(a.lower_bound for a in kept),
+                ))  # fmt: skip
+            other = others[0]
+            where = [
+                f"period {o.period} in the "
+                f"{'columns and rows' if o.direction == 'both' else o.direction}"
+                for o in others
+            ]
             note = (
-                f"a repetition of period {other.period} lies beside it, in the "
-                f"{'columns and rows' if other.direction == 'both' else other.direction}: the "
-                "scene's own or an enlargement's, not a JPEG tile"
+                (
+                    f"a repetition of period {other.period} lies beside it, in the "
+                    f"{'columns and rows' if other.direction == 'both' else other.direction}"
+                    if len(others) == 1
+                    else f"repetitions lie beside it: {', '.join(where)}"
+                )
+                + ": the scene's own or an enlargement's, not a JPEG tile"
                 + (
                     "; the 8 was found only after that period's borders were taken out"
                     if any(
@@ -810,6 +828,7 @@ def _combine(
         rows, cols, columns, rows_axis, lead.period, direction, value, spread, left, top, note,
         quiet, any(a.lower_bound for a in same), tried, tile_tried, other,
         any(h for a, h in zip((columns, rows_axis), hidden, strict=True) if a in same), refused,
+        tuple(others),
     )  # fmt: skip
 
 
@@ -862,7 +881,12 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
         "other_period": None if grid.other is None else grid.other.period,
         "other_direction": None if grid.other is None else grid.other.direction,
         "other_strength": None if grid.other is None else grid.other.strength,
-        "eight_found_beside_another_period": int(grid.eight_beside_other),
+        "other_periods": "; ".join(
+            f"{o.period} in the {'columns and rows' if o.direction == 'both' else o.direction}"
+            for o in grid.others
+        )
+        or None,
+        "eight_found_after_removing_another_period": int(grid.eight_after_removal),
         "eight_refused_for_a_repetition": "; ".join(
             f"{r.repeat} px in the {r.direction} (z {r.z:.3g})" for r in grid.refused
         )
@@ -943,7 +967,7 @@ def _jpeg_grid_block(grid: BlockGrid) -> dict[str, Any] | None:
         "strength_spread": grid.spread,
         "cut_from_the_left": grid.cut_left,
         "cut_from_the_top": grid.cut_top,
-        "found_beside_another_period": grid.eight_beside_other,
+        "found_after_removing_another_period": grid.eight_after_removal,
     }
 
 
@@ -960,6 +984,22 @@ def _other_block(other: OtherGrid) -> dict[str, Any]:
         "strength_is_a_lower_bound": other.lower_bound,
         "meaning": "the scene's own repetition, or an enlargement's; not a JPEG tile",
     }
+
+
+def _reading_holds(grid: BlockGrid) -> str | None:
+    """What the reading's value is of, said so that it is true when the two directions show
+    different periods: "the only period found" only when no other period is named."""
+    if grid.period is None:
+        return None
+    if grid.others:
+        many = "other periods" if len(grid.others) > 1 else "another period"
+        return f"the grid of 8, the JPEG's, found beside {many}"
+    shown = {a.period: a.name for a in (grid.columns, grid.rows) if a.significant}
+    shown.pop(grid.period, None)
+    if shown:
+        named = " and ".join(f"period {q} in the {name}" for q, name in shown.items())
+        return f"the period of the direction that stands out more; {named} is named in the note"
+    return "the only period found"
 
 
 def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
@@ -999,13 +1039,7 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
         "grid_starts_at_column": starts_at(grid.cut_left, grid.period),
         "grid_starts_at_row": starts_at(grid.cut_top, grid.period),
         "jpeg_tile_size": found and grid.period == JPEG_TILE,
-        "reading_holds": (
-            "the grid of 8, the JPEG's, found beside another period"
-            if grid.other is not None
-            else None
-            if not found
-            else "the only period found"
-        ),
+        "reading_holds": _reading_holds(grid),
         "jpeg_grid": _jpeg_grid_block(grid),
         "eight_refused": [
             {"direction": r.direction, "repetition_period": r.repeat, "z": r.z}
@@ -1013,6 +1047,7 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
         ]
         or None,
         "repetition": None if grid.other is None else _other_block(grid.other),
+        "repetitions": [_other_block(o) for o in grid.others] or None,
         "measured": not grid.quiet,
         "strength_is_a_lower_bound": grid.lower_bound if found else None,
         "periods_tried": grid.tried,
