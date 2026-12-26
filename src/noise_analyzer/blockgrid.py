@@ -71,7 +71,11 @@ stand clear of the other places in its line is left to the borders (see `dctcomb
 find a grid of 8 at different places the
 comb's place is given if its margin is large (MARGIN_CHECK), the disagreement is named in the
 note, the details and the block, and the check `borders_and_comb_agree_on_the_place` fails; a
-comb with a smaller margin leaves the borders' place. The comb needs the 8-bit values as
+comb with a smaller margin leaves the borders' place, and says so with both places, and the same
+check fails: the choice is never silent. An 8 that the borders alone found while the comb could
+read the picture and found no grid is not called a JPEG grid: the picture repeats every 8 pixels,
+but the rounding a JPEG leaves is not in it, so the repeat may be the scene's own cells or a JPEG
+that was blurred or resized afterwards (`BlockGrid.no_rounding`). The comb needs the 8-bit values as
 stored; a picture of any other kind has none, and the reading then is the borders' alone with
 the reason in `jpeg_comb_reason`.
 
@@ -119,6 +123,13 @@ REPEAT_BARS = {16: 3.28, 24: 1.77, 32: 1.22}
 # A repetition of Q px says nothing about the 8 when its scatter is under this many times the
 # scatter that the border ranks alone give a group.
 REPEAT_SAYS_AT = 1.5
+
+# What is said of an 8 that the borders found and the comb, which could read the picture, did not.
+NO_ROUNDING_NOTE = (
+    "this picture repeats every 8 pixels, but the rounding a JPEG leaves was not found, so it may "
+    "be the scene's own cells (sprites, a font, an interface) or a JPEG that was blurred or "
+    "resized afterwards"
+)
 
 BLIND_SPOTS = (
     "a picture that was resized by another factor than a whole number, whose grid is smeared "
@@ -238,6 +249,9 @@ class AxisGrid:
     # Why a grid of 8 has no strength (the comb found it where the borders show no excess); the
     # strength is then None, since 0 means that there is no grid.
     strength_reason: str | None = None
+    # What the borders said when the comb found another place with a margin under MARGIN_CHECK
+    # and the borders' place was kept (both places are in the text).
+    kept_place: str | None = None
 
 
 @dataclass(frozen=True)
@@ -293,6 +307,11 @@ class BlockGrid:
     conflicts: tuple[str, ...] = ()
     # Why the grid has no strength although it was found (see AxisGrid), or None.
     strength_reason: str | None = None
+    # The places where the comb's weaker place was left out and the borders' kept (see AxisGrid).
+    kept: tuple[str, ...] = ()
+    # An 8 that only the borders found while the comb could read the picture and found no grid:
+    # a repeat every 8 pixels without the rounding a JPEG leaves.
+    no_rounding: bool = False
 
 
 def _tail(z: float) -> float:
@@ -760,7 +779,8 @@ def _comb_axis(
     one given when its margin is over MARGIN_CHECK, since the borders' limit allows a false grid
     in 1 picture in 100 and a wrong place on top of that; but the choice is not silent: the
     disagreement is kept (`disagreement`, with both cuts), the reading's note says so and a check
-    fails. A comb whose margin is not that large does not overturn the borders: their place stays.
+    fails. A comb whose margin is not that large does not overturn the borders: their place stays,
+    and `kept_place` says what both put, so that the check fails there too.
     Any other direction takes the comb's 8, also when the borders showed another period or
     refused an 8 for the scene's repetition: the comb is the tile's own rounding, and a repeated
     tile, which can fake it, is counted out (see `dctcomb`). Its strength is the borders' own at
@@ -774,7 +794,14 @@ def _comb_axis(
         if axis.cut == cut:
             return replace(axis, found_by="both")
         if margin < MARGIN_CHECK:
-            return axis
+            return replace(
+                axis,
+                kept_place=(
+                    f"in the {axis.name} the borders put a cut of {axis.cut} and the comb one of "
+                    f"{cut} (margin {margin:.3g}, under the {MARGIN_CHECK:g} that overturns the "
+                    "borders)"
+                ),
+            )
         said = f"in the {axis.name} the borders put a cut of {axis.cut} and the comb one of {cut}"
     offset = (JPEG_TILE - 1 - cut) % JPEG_TILE
     stat = next((s for s in axis.per_period if s.period == JPEG_TILE), None)
@@ -994,17 +1021,32 @@ def _combine(
             )
             if t
         )
+    kept = tuple(a.kept_place for a in same if a.kept_place)
+    if kept:
+        note = "; ".join(
+            t
+            for t in (
+                note,
+                "the borders and the comb put the grid at different places ("
+                + "; ".join(kept)
+                + "), and the borders' place is kept",
+            )
+            if t
+        )
     why = "; ".join(dict.fromkeys(a.strength_reason for a in same if a.strength_reason))
     if value is not None or lead.period != JPEG_TILE:
         why = ""
     sources = {a.found_by or "borders" for a in same}
     found_by = None if lead.period != JPEG_TILE else sources.pop() if len(sources) == 1 else "both"
+    no_rounding = found_by == "borders" and comb is not None and comb.known and not comb.found
+    if no_rounding:
+        note = "; ".join(t for t in (note, NO_ROUNDING_NOTE) if t)
     note = "; ".join(t for t in (note, _refusal_note(refused)) if t)
     return BlockGrid(
         rows, cols, columns, rows_axis, lead.period, direction, value, spread, left, top, note,
         quiet, any(a.lower_bound for a in same), tried, tile_tried, other,
         any(h for a, h in zip((columns, rows_axis), hidden, strict=True) if a in same), refused,
-        tuple(others), comb, found_by, conflicts, why or None,
+        tuple(others), comb, found_by, conflicts, why or None, kept, no_rounding,
     )  # fmt: skip
 
 
@@ -1073,7 +1115,9 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
         "jpeg_comb_tiles": None if grid.comb is None else grid.comb.tiles,
         "jpeg_comb_reason": None if grid.comb is None else grid.comb.reason,
         "jpeg_comb_distinct_tiles": None if grid.comb is None else grid.comb.distinct,
-        "jpeg_grid_places_disagree": "; ".join(grid.conflicts) or None,
+        "jpeg_grid_places_disagree": "; ".join((*grid.conflicts, *grid.kept)) or None,
+        "jpeg_grid_place_kept_from_the_borders": "; ".join(grid.kept) or None,
+        "eight_without_the_jpeg_rounding": grid.no_rounding if grid.period == JPEG_TILE else None,
         "eight_refused_for_a_repetition": "; ".join(
             f"{r.repeat} px in the {r.direction} (z {r.z:.3g})"
             + (f", beside the {r.beside}'s refusal" if r.beside else "")
@@ -1103,14 +1147,23 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
         details[f"{a.name}_reason"] = a.reason
     shares = [a.cut_share for a in tested if a.cut_share is not None]
     worst = max(shares) if shares else None
+    said = []
+    if grid.conflicts:
+        said.append(
+            "the comb's place is given where it is over the margin that overturns the borders: "
+            + "; ".join(grid.conflicts)
+        )
+    if grid.kept:
+        said.append(
+            "the borders' place is kept where the comb's margin is smaller: " + "; ".join(grid.kept)
+        )
     agree = Check(
         "borders_and_comb_agree_on_the_place",
-        not grid.conflicts,
-        "the borders and the comb put the grid at different places, and the comb's is given: "
-        + "; ".join(grid.conflicts)
-        if grid.conflicts
+        not said,
+        "the borders and the comb put the grid at different places; " + "; ".join(said)
+        if said
         else "the borders and the comb do not disagree on where the grid of 8 starts",
-        float(len(grid.conflicts)),
+        float(len(grid.conflicts) + len(grid.kept)),
     )
     checks = (
         Check(
@@ -1181,11 +1234,11 @@ def _comb_block(grid: BlockGrid) -> dict[str, Any] | None:
 
 
 def _jpeg_grid_block(grid: BlockGrid) -> dict[str, Any] | None:
-    if grid.period != JPEG_TILE:
+    if grid.period != JPEG_TILE or grid.no_rounding:
         return None
     return {
         "found_by": grid.found_by,
-        "places_disagree": list(grid.conflicts) or None,
+        "places_disagree": [*grid.conflicts, *grid.kept] or None,
         "period": JPEG_TILE,
         "direction": grid.direction,
         "strength": grid.strength,
@@ -1218,7 +1271,8 @@ def _reading_holds(grid: BlockGrid) -> str | None:
         return None
     if grid.others:
         many = "other periods" if len(grid.others) > 1 else "another period"
-        return f"the grid of 8, the JPEG's, found beside {many}"
+        what = "a repeat of 8" if grid.no_rounding else "the grid of 8, the JPEG's"
+        return f"{what}, found beside {many}"
     shown = {a.period: a.name for a in (grid.columns, grid.rows) if a.significant}
     shown.pop(grid.period, None)
     if shown:
@@ -1249,7 +1303,7 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
             "runner_up": a.runner_up,
             "borders_taken_out_to_read_the_8": a.taken_out,
             "found_by": a.found_by if a.period == JPEG_TILE and a.significant else None,
-            "places_disagree": a.disagreement,
+            "places_disagree": a.disagreement or a.kept_place,
             "reason": a.reason,
         }
 
@@ -1265,7 +1319,8 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
         "cut_is_known_only_modulo_the_period": True,
         "grid_starts_at_column": starts_at(grid.cut_left, grid.period),
         "grid_starts_at_row": starts_at(grid.cut_top, grid.period),
-        "jpeg_tile_size": found and grid.period == JPEG_TILE,
+        "jpeg_tile_size": found and grid.period == JPEG_TILE and not grid.no_rounding,
+        "eight_without_the_jpeg_rounding": grid.no_rounding if grid.period == JPEG_TILE else None,
         "reading_holds": _reading_holds(grid),
         "jpeg_grid": _jpeg_grid_block(grid),
         "dct_comb": _comb_block(grid),
@@ -1289,7 +1344,9 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
         "columns": axis(grid.columns),
         "rows": axis(grid.rows),
         "meaning": (
-            "a period of 8 is the tile size of a JPEG; any other period is the tile size "
+            "a period of 8 is the tile size of a JPEG, unless the comb could read the picture and "
+            "found no rounding in it (`eight_without_the_jpeg_rounding`), when it is a repeat of "
+            "8 that may be the scene's own; any other period is the tile size "
             "of an enlarged JPEG (12 for 1.5 times), a different codec, a grid in the scene, or "
             "the enlargement itself (a picture enlarged without JPEG has a grid of its own); "
             "when a grid of 8 and another period are both found the reading holds the 8, which "

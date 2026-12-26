@@ -223,16 +223,15 @@ def grid_line(grid: BlockGrid, result: Result) -> str:
         )
         head = f"block grid: period {grid.period}"
         if grid.period == JPEG_TILE:
+            tile = "" if grid.no_rounding else " (the size of a JPEG tile)"
             cuts = []
             if grid.cut_left is not None:
                 cuts.append(f"{grid.cut_left} columns from the left")
             if grid.cut_top is not None:
                 cuts.append(f"{grid.cut_top} rows from the top")
-            head += (
-                f" (the size of a JPEG tile) in {where}, {strength}, "
-                f"the grid starts at {' and '.join(starts)}: a cut of {' and '.join(cuts)}, or "
-                f"that and a multiple of {JPEG_TILE}"
-            )
+            head += f"{tile} in {where}, {strength}, the grid starts at {' and '.join(starts)}"
+            if not grid.no_rounding:
+                head += f": a cut of {' and '.join(cuts)}, or that and a multiple of {JPEG_TILE}"
             if grid.found_by:
                 head += f"; found by the {grid.found_by.replace('both', 'borders and the comb')}"
         else:

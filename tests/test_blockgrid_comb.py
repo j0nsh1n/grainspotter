@@ -130,6 +130,54 @@ def test_a_weak_comb_does_not_overturn_the_place_of_the_borders():
     assert strong.cut_left == 1 and len(strong.conflicts) == 1
 
 
+def test_the_borders_place_kept_against_a_weak_comb_is_said_with_both_places_and_fails_the_check():
+    luma = tiles((384, 512), 8, 2.0, 2.0, 7, left=3, top=5)
+    image = working(luma)
+    margin = (dctcomb.MARGIN_FIND + dctcomb.MARGIN_CHECK) / 2
+    grid = find_grid(luma, np.zeros(luma.shape, bool), 255.0, comb_at(1, 5, margin=margin))
+    assert (grid.cut_left, grid.cut_top) == (3, 5)
+    assert len(grid.kept) == 1 and "columns" in grid.kept[0]
+    assert "a cut of 3" in grid.kept[0] and "the comb one of 1" in grid.kept[0]
+    assert "the borders' place is kept" in grid.note and "a cut of 3" in grid.note
+    reading = grid_reading(grid, image)
+    check = next(c for c in reading.checks if c.name == "borders_and_comb_agree_on_the_place")
+    assert not check.passed and check.value == 1.0 and "kept" in check.note
+    assert reading.details["jpeg_grid_place_kept_from_the_borders"] == grid.kept[0]
+    block = grid_block(grid, image)
+    assert block["jpeg_grid"]["places_disagree"] == list(grid.kept)
+    assert block["columns"]["places_disagree"] == grid.kept[0]
+    assert block["rows"]["places_disagree"] is None
+    assert "a check failed" in grid_line(grid, reading)
+    agreeing = find_grid(luma, np.zeros(luma.shape, bool), 255.0, comb_at(3, 5, margin=margin))
+    assert agreeing.kept == ()
+
+
+def test_an_8_only_the_borders_found_beside_a_comb_that_could_read_is_no_jpeg_grid():
+    luma = tiles((384, 512), 8, 2.0, 2.0, 6, left=3, top=5)
+    image = working(luma)
+    invalid = np.zeros(luma.shape, bool)
+    none = CombGrid(False, True, 2.0, dctcomb.BAR, 700, None, None)
+    grid = find_grid(luma, invalid, 255.0, none)
+    assert (grid.period, grid.found_by, grid.no_rounding) == (8, "borders", True)
+    assert "repeats every 8 pixels" in grid.note
+    reading = grid_reading(grid, image)
+    line = grid_line(grid, reading)
+    assert "the rounding a JPEG leaves was not found" in line
+    assert "JPEG tile" not in line and "cut of" not in line
+    block = grid_block(grid, image)
+    assert block["jpeg_tile_size"] is False and block["jpeg_grid"] is None
+    assert block["eight_without_the_jpeg_rounding"] is True and block["period"] == 8
+    assert "the rounding a JPEG leaves was not found" in block["note"]
+    assert reading.details["eight_without_the_jpeg_rounding"] is True
+    for other in (None, CombGrid(False, False, None, dctcomb.BAR, 0, None, None, "not 8-bit")):
+        called = find_grid(luma, invalid, 255.0, other)
+        assert not called.no_rounding
+        assert "(the size of a JPEG tile)" in grid_line(called, grid_reading(called, image))
+        assert grid_block(called, image)["jpeg_tile_size"] is True
+    found = find_grid(luma, invalid, 255.0, comb_at(3, 5))
+    assert not found.no_rounding and found.found_by == "both"
+
+
 def test_a_direction_the_comb_does_not_know_is_left_to_the_borders():
     luma = tiles((384, 512), 8, 2.0, 2.0, 7, left=3, top=5)
     invalid = np.zeros(luma.shape, bool)
