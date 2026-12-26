@@ -468,7 +468,7 @@ def test_the_reading_is_the_count_and_passes_its_checks_on_white_noise_with_a_wa
     assert result.name == "periodic_peaks" and result.value == 1.0 and result.unit == "patterns"
     assert result.spread == pytest.approx(math.sqrt(FALSE_RATE))
     assert result.checks_passed
-    assert result.version == READINGS["periodic_peaks"].version == 2
+    assert result.version == READINGS["periodic_peaks"].version == 3
     assert result.use == "judge"
     assert result.details["patterns"] == 1 and result.details["listed"] == 1
 
