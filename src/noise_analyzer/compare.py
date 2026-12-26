@@ -104,6 +104,14 @@ MAX_STRAIN = 0.003
 # 0.57 on a sixth that shared a strong slope, which the strain and the structure check
 # caught instead. The limit lies in that 0.27 to 0.60 gap, nearer the middle.
 MIN_CORRELATION = 0.4
+# When no ring reaches RING_SNR the correlation has no value, and a candidate then passes on
+# its misfit instead: the phases scatter about the plane as the noise says when it is near 1.
+# Measured on 120 pairs of 5 to 12 waves of amplitude 2.5 to 6 under noise 10 or 20 (320 x 320,
+# 46 to 136 bins): 0.63 to 1.23 at the true step (median 0.95), and 2.44 and over at the 349
+# wrong steps with no correlation (median 13). The misfit is the square root of a chi squared
+# over m - 2 bins, with a scatter of 1 / sqrt(2 (m - 2)), 0.105 at 46 bins; three scatters
+# above 1 is 1.32, and 1.5 lies over the highest true value and under the lowest wrong one.
+MAX_MISFIT_UNREAD = 1.5
 # A ring of bins takes part in that correlation when the reference's mean power there is
 # at least this many times the noise power in a bin.
 RING_SNR = 4.0
@@ -168,9 +176,10 @@ SHIFT_BLIND_SPOTS = (
     "on a very smooth picture with grain or stray pixels the candidate that leaves least can be "
     "60 to 235 pixels off, winning by under 0.01%: at such a step the correlation was -0.00 to "
     "0.11, at no shift 0.53 to 1.0 and at true steps 0.99, so a candidate under "
-    "MIN_CORRELATION is passed over, and when none reaches it the step is (0, 0); a true step "
-    "between pictures that correlate under it (heavy noise or a strong blur) is passed over "
-    "too, and the step is then (0, 0), which pictures_correlate marks",
+    "MIN_CORRELATION is passed over (one whose correlation has no value passes when its misfit "
+    "is under MAX_MISFIT_UNREAD), and when none passes the step is (0, 0) with no refit; a true "
+    "step between pictures that correlate under it (JPEG at low quality, heavy noise or a strong "
+    "blur) is passed over too, and the step is then (0, 0), which pictures_correlate marks",
     "pixels with no value (transparency) have a mask that does not move with the scene; it "
     "pulls a fractional shift towards 0 by up to 1.3 times the share of missing pixels times "
     "the fraction, which the scatter carries as an upper bound",
@@ -880,11 +889,13 @@ class _Settled:
     correlation: float | None
 
 
-def _settle(pair: Pair, whole: tuple[int, int], first: Spectra) -> _Settled | None:
+def _settle(
+    pair: Pair, whole: tuple[int, int], first: Spectra, refit: bool = True
+) -> _Settled | None:
     """Fits the rest after `whole`, moves the whole pixel part by what the fit leaves over
-    (up to MAX_REFITS times), moves the reference's window with the scene (WINDOW_ROUNDS), and
-    reads the correlation of the two spectra at the shift found. None when too little is
-    shared after `whole`."""
+    (up to MAX_REFITS times, none when `refit` is False), moves the reference's window with
+    the scene (WINDOW_ROUNDS), and reads the correlation of the two spectra at the shift
+    found. None when too little is shared after `whole`."""
     attempt = _attempt(pair, whole, first)
     if attempt is None:
         return None
@@ -892,7 +903,7 @@ def _settle(pair: Pair, whole: tuple[int, int], first: Spectra) -> _Settled | No
     # fit then finds a rest of about a pixel; moving the whole pixel part by that rest
     # and fitting again puts the rest back under half a pixel.
     refits = 0
-    while attempt.fit is not None and refits < MAX_REFITS:
+    while refit and attempt.fit is not None and refits < MAX_REFITS:
         step = (round(float(attempt.fit[0][1])), round(float(attempt.fit[0][0])))
         if step == (0, 0):
             break
@@ -921,20 +932,20 @@ def _first_that_correlates(
     pair: Pair, steps: list[tuple[int, int]], first: Spectra
 ) -> tuple[_Settled | None, int]:
     """The first candidate, in their order, whose pictures correlate by MIN_CORRELATION once
-    its fit is settled; when none does, no shift (0, 0). The second value is how many
+    its fit is settled (or whose misfit is under MAX_MISFIT_UNREAD when no correlation can be
+    read); when none does, no shift (0, 0), fitted without a refit. The second value is how many
     candidates were fitted. The first normally passes, so nothing more is fitted then."""
-    tried, at_zero = 0, None
+    tried = 0
     for whole in steps:
         found = _settle(pair, whole, first)
         tried += 1
-        if found is not None and found.correlation is not None:
-            if found.correlation >= MIN_CORRELATION:
+        if found is not None and found.fit is not None:
+            if found.correlation is None:
+                if found.fit[2] < MAX_MISFIT_UNREAD:
+                    return found, tried
+            elif found.correlation >= MIN_CORRELATION:
                 return found, tried
-        if whole == (0, 0):
-            at_zero = found
-    if (0, 0) not in steps:
-        at_zero, tried = _settle(pair, (0, 0), first), tried + 1
-    return at_zero, tried
+    return _settle(pair, (0, 0), first, refit=False), tried + ((0, 0) not in steps)
 
 
 def align(pair: Pair) -> Alignment:
@@ -942,7 +953,7 @@ def align(pair: Pair) -> Alignment:
 
     The candidate steps are taken in the order of what they leave of y, and the first whose
     pictures correlate by MIN_CORRELATION after its fit is the step; when none does, the step
-    is (0, 0) and the checks fail as they do for pictures that do not match."""
+    is (0, 0), not refitted, and the checks fail as they do for pictures that do not match."""
     h, w = pair.shape
     base_checks: tuple[Check, ...] = ()
     empty = Alignment(None, None, None, None, (0, 0), 0, None, (), (), None, {})

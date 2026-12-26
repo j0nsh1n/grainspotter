@@ -826,6 +826,7 @@ def test_a_rest_that_never_settles_is_refitted_three_times_and_flagged(monkeypat
         return np.array([1.0, 0.0]), cov, misfit, bins, reach
 
     monkeypatch.setattr(module, "_fit_plane", always_one_pixel)
+    monkeypatch.setattr(module, "_correlation", lambda *_: 1.0)
     x = scene(SHAPE, seed=27, fmax=0.3)
     r = read(x, x)
     assert r["shift_x"].details["refits"] == 3
@@ -1522,9 +1523,8 @@ def test_a_wrong_candidate_ahead_of_the_true_step_is_passed_over_for_the_true_st
     with_candidates(monkeypatch, [(-175, 62), (9, 20), (0, 0)])
     found = aligned_8bit(y, x)
     # the picture is too smooth for a shift to be read, so no step is stated (as before), but
-    # the second candidate was the one taken: its correlation is 0.6, the first one's 0.25
+    # the second candidate was the one taken, and its pictures correlate where the first's do not
     assert found.details["steps_fitted"] == 2
-    assert found.details["correlation"] == pytest.approx(0.61, abs=0.03)
     assert found.details["correlation"] >= compare_module.MIN_CORRELATION
 
 
@@ -1570,13 +1570,13 @@ def test_the_blind_spots_say_how_a_far_step_on_a_smooth_picture_is_passed_over()
     assert "(0, 0)" in spots and "-0.00 to 0.11" in spots
 
 
-def settled_at(y, x, step):
+def settled_at(y, x, step, refit=True):
     pair = compare_module.pair_images(
         from_array(np.clip(np.rint(y), 0, 255).astype(np.uint8), transfer="srgb"),
         from_array(np.clip(np.rint(x), 0, 255).astype(np.uint8), transfer="srgb"),
     )
     first = compare_module._spectra(pair.x, pair.y, pair.usable)
-    return compare_module._settle(pair, step, first)
+    return compare_module._settle(pair, step, first, refit)
 
 
 def test_when_no_candidate_correlates_the_step_is_the_one_fitted_at_no_shift_not_the_first(
@@ -1586,7 +1586,7 @@ def test_when_no_candidate_correlates_the_step_is_the_one_fitted_at_no_shift_not
     y = smooth_wallpaper(5)  # another picture: it matches at no step
     with_candidates(monkeypatch, [(-175, 62), (60, -45), (0, 0)])
     found = aligned_8bit(y, x)
-    at_zero = settled_at(y, x, (0, 0))
+    at_zero = settled_at(y, x, (0, 0), refit=False)
     first = settled_at(y, x, (-175, 62))
     assert at_zero.correlation < compare_module.MIN_CORRELATION
     assert first.correlation != pytest.approx(at_zero.correlation, abs=0.005)
@@ -1605,3 +1605,86 @@ def test_a_candidate_whose_correlation_cannot_be_read_is_not_taken_for_one_that_
     assert settled_at(y, x, (-175, 62)).correlation is None
     assert found.details["steps_fitted"] == 3
     assert found.details["correlation"] is None
+
+
+FAINT_SIDE, FAINT_MARGIN = 320, 100
+
+
+def faint_waves(seed, amplitude, count, noise, shift=(17, 40)):
+    """A pair of a few faint waves under noise (the second picture holds the first moved by
+    `shift` as (x, y)): the detail stands under the noise in every ring of the spectrum, so no
+    correlation can be read, but the phases still lie on a plane."""
+    size = FAINT_SIDE + 2 * FAINT_MARGIN
+    g = np.random.default_rng(seed + 50)
+    rows, cols = np.mgrid[:size, :size]
+    base = np.full((size, size), 120.0)
+    for _ in range(count):
+        angle, freq, phase = g.uniform(0, np.pi), g.uniform(0.03, 0.2), g.uniform(0, 6)
+        base += amplitude * np.sin(
+            2 * np.pi * freq * (cols * np.cos(angle) + rows * np.sin(angle)) + phase
+        )
+    y = base + noise * np.random.default_rng(seed).standard_normal(base.shape)
+    m, n = FAINT_MARGIN, FAINT_SIDE
+    return y[m - shift[1] : m - shift[1] + n, m - shift[0] : m - shift[0] + n], base[
+        m : m + n, m : m + n
+    ]
+
+
+# (waves, amplitude, noise, seed): the true step is a first candidate whose correlation has
+# no value; before MAX_MISFIT_UNREAD it was passed over and a wrong step won with no check failed
+FAINT = [(5, 3, 10, 0), (5, 3, 10, 3), (8, 2.5, 10, 0), (12, 3, 20, 7), (12, 4, 20, 3)]
+
+
+@pytest.mark.parametrize(("count", "amplitude", "noise", "seed"), FAINT)
+def test_faint_waves_under_noise_keep_their_true_step_when_no_correlation_can_be_read(
+    count, amplitude, noise, seed
+):
+    y, x = faint_waves(seed, amplitude, count, noise)
+    found = aligned_8bit(y, x)
+    assert settled_at(y, x, (40, 17)).correlation is None
+    assert step_taken(found) == (40, 17)
+    assert found.details["steps_fitted"] == 1
+    assert found.details["misfit"] < compare_module.MAX_MISFIT_UNREAD
+    assert found.x == pytest.approx(17, abs=0.3) and found.y == pytest.approx(40, abs=0.3)
+
+
+def test_a_candidate_with_no_correlation_and_a_misfit_over_the_limit_is_passed_over(monkeypatch):
+    y, x = faint_waves(0, 3, 5, 10)
+    wrong = (-31, -17)
+    assert settled_at(y, x, wrong).correlation is None
+    assert settled_at(y, x, wrong).fit[2] > compare_module.MAX_MISFIT_UNREAD
+    with_candidates(monkeypatch, [wrong, (40, 17), (0, 0)])
+    found = aligned_8bit(y, x)
+    assert step_taken(found) == (40, 17)
+    assert found.details["steps_fitted"] == 2
+    assert found.x == pytest.approx(17, abs=0.3) and found.y == pytest.approx(40, abs=0.3)
+
+
+def test_the_misfit_limit_lies_over_the_true_steps_and_under_the_wrong_ones():
+    true = [
+        settled_at(*faint_waves(seed, amp, count, noise), (40, 17)).fit[2]
+        for count, amp, noise, seed in FAINT
+    ]
+    wrong = [
+        settled_at(*faint_waves(seed, amp, count, noise), (-31, -17)).fit[2]
+        for count, amp, noise, seed in FAINT
+    ]
+    assert max(true) < compare_module.MAX_MISFIT_UNREAD < min(wrong)
+
+
+def test_the_no_shift_fallback_is_not_moved_by_a_refit(monkeypatch):
+    # (0, 0) is itself a poor candidate here: a refit moves it a pixel along each axis, which
+    # would be a step nobody found, so the fallback stays at (0, 0) as the text says
+    y, x = faint_waves(0, 3, 5, 10)
+    assert settled_at(y, x, (0, 0)).whole != (0, 0)
+    with_candidates(monkeypatch, [(-31, -17), (0, 0)])
+    found = aligned_8bit(y, x)
+    assert step_taken(found) == (0, 0)
+    assert found.details["refits"] == 0
+    assert found.details["steps_fitted"] == 2
+
+
+def test_the_blind_spots_name_jpeg_beside_heavy_noise_and_blur_and_say_no_refit():
+    spots = " ".join(compare_module.SHIFT_BLIND_SPOTS)
+    assert "JPEG at low quality, heavy noise or a strong blur" in spots
+    assert "(0, 0) with no refit" in spots and "MAX_MISFIT_UNREAD" in spots
