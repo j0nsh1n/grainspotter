@@ -250,7 +250,7 @@ def test_blurred_noise_marks_nearly_every_window_so_the_check_fails_and_it_is_no
     assert "share_kept" in failed
     line = local_line(local, result)
     assert "not compared" in line and "share_kept" in line
-    assert "about the same" not in line and "even" not in line.replace("level", "")
+    assert "the noise is about the same" not in line and "the noise differs" not in line
     spots = " ".join(result.blind_spots)
     assert "smoothed" in spots and "share kept" in spots
 
@@ -891,7 +891,7 @@ def test_windows_that_hold_no_noise_are_called_so_and_not_too_few():
     assert "the windows kept hold no noise" in line and "too few" not in line
     one = read(white((32, 32), 3.0, 55))
     assert one[2].details["reason"] == "fewer than 2 windows kept"
-    assert "too few windows" not in local_line(one[1], one[2])
+    assert "not compared, fewer than 2 windows kept" in local_line(one[1], one[2])
 
 
 def test_flat_bars_that_jpeg_leaves_exactly_flat_are_kept_with_a_noise_of_0():

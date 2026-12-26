@@ -1182,6 +1182,7 @@ def test_report_is_valid_json_with_every_field(tmp_path):
             "unit",
             "spread",
             "checks_passed",
+            "could_hide",
             "checks",
             "details",
             "blind_spots",

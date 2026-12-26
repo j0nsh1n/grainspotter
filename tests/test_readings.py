@@ -181,4 +181,4 @@ def test_the_command_does_not_say_all_checks_passed_for_a_reading_with_no_value(
     lines = capsys.readouterr().out.splitlines()
     for name in ("noise_unevenness", "noise_gain", "read_noise"):
         line = next(s for s in lines if s.strip().startswith(f"{name}:"))
-        assert "no reading" in line and "all checks passed" not in line and "failed" in line
+        assert "no reading" in line and "all checks passed" not in line and "may be wrong" in line

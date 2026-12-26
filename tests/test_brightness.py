@@ -1353,14 +1353,14 @@ def test_the_picture_draws_the_line_over_the_bins_used_in_the_unit_of_the_pictur
     failed = [c.name for c in flat_gain.checks if not c.passed]
     text = " ".join(drawn)
     if failed:
-        assert "a check failed" in text and failed[0] in text
+        assert "may be wrong" in text and failed[0] in text
     narrow = picture(poisson(ramp((512, 512), 100, 120), GAIN, READ, rng))
     nc = curve_of(narrow)
     ng, _ = brightness_readings(nc, narrow)
     assert check(ng, "brightness_range").passed is False
     drawn.clear()
     curveimage.render_noise_curve(nc, narrow, ng, "z.png")
-    assert "a check failed (brightness_range" in " ".join(drawn)
+    assert "may be wrong" in " ".join(drawn) and "(brightness_range)" in " ".join(drawn)
 
 
 def test_a_fit_whose_fitted_variance_goes_below_zero_fails_the_settle_check():

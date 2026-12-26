@@ -26,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   peaks turned away as the streak of an edge, small marks that fool the second noise reading.
 
 ### Changed
+- A failed check now means one of two things, and the report and the printed lines say which. "May be
+  wrong": something the reading assumes does not hold, so the number may be wrong; `checks_passed` is false.
+  "Could hide something": the number is right as far as it goes, but the picture has places or strengths
+  where a fault would not show (`strays_would_show`, `no_strong_peak_turned_away`, `few_jumps_left_out`);
+  `checks_passed` stays true and the names are in the new `could_hide` of every reading. Each check's kind
+  and short sentence are in `src/noise_analyzer/checks.py`, each check also carries its `kind` in the
+  report, and `checks_explained` says it in words. The printed line of a reading names the failed checks
+  with a plain sentence under "may be wrong" and "could hide something", and the command ends with the
+  numbers that may be wrong and where something could be hiding, or one line that there are none. No value
+  moves and no version changes.
 - The two noise readings are compared only when the second one passes all of its own checks. When it fails
   one, `agrees_with_second_opinion` passes and its text says that nothing was compared and which check
   failed. Over 670 test readings the alarm fell from 211 of 393 wrong readings and 21 of 277 right ones to

@@ -634,7 +634,7 @@ def test_the_line_says_none_when_nothing_stands_out_and_names_a_failed_check():
     scene = working(edge_scene("axis", shape, 1) + noise(shape, 46, 1.0, 0.0))
     waves = analyze_waves(scene)
     line = periodic_line(waves, periodic_reading(waves, scene), scene)
-    assert "a check failed (bins_follow_the_noise_law" in line
+    assert "may be wrong" in line and "(bins_follow_the_noise_law)" in line
 
 
 def test_the_command_says_why_no_spectrum_was_written_for_a_picture_with_no_floor(tmp_path, capsys):

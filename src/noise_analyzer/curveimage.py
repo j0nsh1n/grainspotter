@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from noise_analyzer.brightness import NoiseCurve
+from noise_analyzer.checks import verdict_words
 from noise_analyzer.image import WorkingImage
 from noise_analyzer.mapimage import DARK, HIGH, NO_VALUE, _font
 from noise_analyzer.result import Result
@@ -120,7 +121,6 @@ def render_noise_curve(
     line = None
     if gain.value is not None:
         line = (float(gain.details["slope"] or 0), float(gain.details["intercept"] or 0))  # type: ignore[arg-type]
-    failed = [c.name for c in gain.checks if not c.passed]
     title = _wrap(f"noise against brightness{(', ' + name) if name else ''}", font, WIDTH - 8)
     lines = [
         *title,
@@ -129,7 +129,7 @@ def render_noise_curve(
     if line is not None:
         a, b = line[0] * scale, line[1] * scale * scale
         text = f"line: noise squared = {a:.3g} x brightness + {b:.3g}, drawn over the bins used" + (
-            f"; a check failed ({', '.join(failed)})" if failed else "; all checks passed"
+            f"; {verdict_words(gain.checks)}"
         )
     else:
         text = f"no line: {gain.details.get('reason') or 'no fit was made'}"
