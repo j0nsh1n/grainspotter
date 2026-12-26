@@ -1,7 +1,7 @@
 # context.md: image-noise-analyzer
 
 ## Current State
-- Branch `feat/second-opinion` holds everything so far. `main` holds only the first commit (README).
+- Branch `fix/patterns` holds everything so far. `main` holds only the first commit (README).
 - One picture: noise level with a second reading beside it, clipping, whiteness, local noise map,
   noise against brightness, stray pixels, repeating patterns, block grid.
 - Two pictures: shift, gain, offset, added noise, detail per scale, difference map, added stray pixels.
@@ -13,6 +13,7 @@
 - `src/noise_analyzer/readings.py`: one table of every reading with its version and its use.
 - `tools/break_checks.py`: deliberate breaks; each has to turn a test red (`--share I/N` splits the run).
 - `tools/miss_rate.py`: miss rate on a pack with known truth; run once on a pack of 56 stills (2026-12-25).
+  The miss rates of all checks and the known limits are in `docs/plan.md`, "Build order".
 - `tests/test_pins.py`: stored values; a value that moves needs a new version.
 - `scratch/` (not in git): renders with known truth, lead and review scripts, run sheets, `HANDOFF.md`.
 
@@ -25,15 +26,18 @@
 - No single quality score: a score hides which assumption broke.
 - No more hardening against exotic pictures. Limits are written down and the miss rate gets measured.
 - The median rule stays the main noise number. The second way only warns.
+- The tool is judged by its silent misses: a miss with a warning is accepted, one without is counted.
 - Repeating patterns and stray pixels are listed, never called faults, and no picture is changed.
 - Only numpy and Pillow at run time. 16-bit colour PNG is decoded here, because Pillow cuts it to 8 bits.
 - Nothing from a closed upscaler enters the code, the tests or the tuning.
 
 ## Session Handoff
 - Date: 2026-12-25
-- Branch: `feat/second-opinion`, stacked on the earlier branches; tag `comparison-v1` marks the comparison part
-- Done: the first wave of `docs/plan.md` (steps 1 to 7), each with tests, one review and its maths on the page.
-- Next: the owner decides on merging into `main`, on the second noise reading's check on detailed
-  pictures, and on what comes after (second wave, viewer app, or Rust for the slow parts).
-- The second full run of the break list has not been made: 653 of 659 were red in the last one, and every
-  entry added since was run by itself.
+- Branch: `fix/patterns`, stacked on the earlier branches; tags `comparison-v1` (comparison part) and
+  `run/second-measurement` (the version measured last)
+- Done: the first wave of `docs/plan.md` (steps 1 to 7) and the fixes of its weak checks, each with tests, one
+  review and its maths on the page; measured twice on new pictures, by this project and by a separate agent.
+- Next: the owner decides on merging into `main`, on when the second noise reading may warn, and on what
+  comes after (the limits listed in the plan, second wave, viewer app, or Rust for the slow parts).
+- Full run of the deliberate breaks at `run/second-measurement`: 1,134 of 1,136 turn a test red. The other two
+  change a line in `compare.py` that has no effect since the line-up fix (step already (0, 0)); it can go.

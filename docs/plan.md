@@ -153,6 +153,42 @@ Noise was reported in 56 of 56 noisy pairs and in 0 of 56 clean ones. Small
 numbers of pictures keep the bounds wide: 0 misses in 27 still allows one in
 ten. The readings of steps 3 to 7 were not part of this run.
 
+Steps 5 to 7 and the line-up were measured on 2026-12-25, first at `4d2f689`
+(3 of 11 marks met) and, after the weak checks were mended, at `e1b3e3f` (tag
+`run/second-measurement`) with new pictures. The rules and marks were written
+before the fixes. Set A is this project's, 134 pictures; set B was made and
+measured by a separate agent, 40 pictures. "Silent" means wrong or missed with
+no failed check.
+
+| Question | Mark | Before, set A | After, set A | After, set B |
+|---|---|---|---|---|
+| Stray pixels at 10 times the noise or more, one picture: silent misses | 5% | 1.4% | 1.4% | |
+| The same with a clean reference: found | 97% | 16,160 of 16,160 | 16,160 of 16,160 | 14,836 of 14,836 |
+| The share of blind places it states against the share missed | 5 points | not stated | 5.9 points, not met | |
+| Waves at the noise or more: found | 90% | 86.6% | 90.6% | 85.4%, not met |
+| Fainter waves, from 0.1 of the noise: silent misses | 5% | 16.6% | 4.96% | 2.1% (its own rule) |
+| JPEG with a tile border raised by half a level: period 8 found | 95% | 82.4% | 87.6%, not met | 98.6% |
+| The same: crop right in both directions | none set | 61.6% | 64.0% | 81.7% (87.3% before) |
+| Period 8 where there is no JPEG | 1% | 1 of 134 | 1 of 134 | 0 of 80 |
+| Second noise reading off by more than 5%: silent, of those that passed | 5% | 26.2% | 4.3% | 5.5% |
+| Line-up off by more than 1 pixel | 1% | 0 of 798 | 0 of 798 | 4 of 240, silent |
+
+What this says: the readings now tell much more often when they cannot see;
+they do not see much more. Finding nothing is no proof that nothing is there.
+
+Known limits, for the next round:
+- The rule for scenes that repeat every 16, 24 or 32 pixels also refuses the
+  second direction of a JPEG whose first direction shows the 8, so one crop
+  offset stays open more often.
+- A picture of parallel bands cannot be lined up along the bands. The shift
+  given there can be 25 pixels off with no failed check.
+- Waves of more than 10 pixels at the noise or more are found less often than
+  finer ones: 83% in set A and 75% in set B, against 98% and 96%.
+- `no_strong_peak_turned_away` and `strays_would_show` also fail on pictures
+  without a fault: they say that something could be hidden, not that it is.
+- In film grain and clouds the second noise reading is wrong without a warning
+  in about one of three.
+
 The math for steps 1, 2a and 3 to 7 is in `docs/math-walkthrough.html`; step 2a
 is its section 9. The second wave is
 specified in `docs/research/` and starts with the noise spectrum, because it

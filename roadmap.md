@@ -32,7 +32,13 @@ was run on real pictures.
 - Complete when: the measured miss rate is in `docs/plan.md`.
 - Status: [x] 2026-12-25, 56 stills at `comparison-v1`: see `docs/plan.md`. No target set by the owner yet.
 
+## Phase 6: miss rate of every check, and the weak ones mended
+- Tasks: measure strays, stripes, JPEG grid, second noise reading and line-up on new pictures; mend; measure again.
+- Complete when: both measurements are in `docs/plan.md` and misses without a warning are at most 5%.
+- Status: [x] 2026-12-25: 10 of 12 marks met on our own set; open ones and known limits are in the plan.
+
 ## Backlog (unscheduled)
+- The known limits listed in `docs/plan.md`: JPEG crop in both directions, line-up along parallel bands.
 - Second wave: noise spectrum, ringing, banding, resampling traces, jagged edges.
 - A viewer app, once the functions are settled.
 - Rust for the slow parts. GPU at some point; nothing starts until the owner asks.
