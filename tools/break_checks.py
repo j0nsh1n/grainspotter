@@ -894,6 +894,13 @@ BREAKS = [
     ('spectrum: colours of the two rings swapped', [(SP, '    return tuple(int(c) for c in (HIGH if even else LOW))\n', '    return tuple(int(c) for c in (LOW if even else HIGH))\n')]),
     ('spectrum: shapes of the two rings swapped', [(SP, '        draw.ellipse(box, outline=outline, width=width)\n    else:\n        draw.rectangle(box, outline=outline, width=width)\n', '        draw.rectangle(box, outline=outline, width=width)\n    else:\n        draw.ellipse(box, outline=outline, width=width)\n')]),
     ('even: a pattern the quarters could not judge is called not even', [(PE, '    if any(q.amplitude is None for q in quarters):\n        return None, (', '    if any(q.amplitude is None for q in quarters):\n        return False, (')]),
+    ('tiles: a peak that a tile pattern lies near is still named as turned away', [(PE, '        if not any(_alias_gap(h.fx, h.fy, p.fx, p.fy) * size <= TILE_LINK for p in part)\n', '        if not any(False for p in part)\n')]),
+    ('tiles: the link distance is read in cycles, not in bins of a tile', [(PE, '        if not any(_alias_gap(h.fx, h.fy, p.fx, p.fy) * size <= TILE_LINK for p in part)\n', '        if not any(_alias_gap(h.fx, h.fy, p.fx, p.fy) <= TILE_LINK for p in part)\n')]),
+    ('tiles: the mirror image of a tile pattern is not near', [(PE, '        if not any(_alias_gap(h.fx, h.fy, p.fx, p.fy) * size <= TILE_LINK for p in part)\n', '        if not any(math.hypot(h.fx - p.fx, h.fy - p.fy) * size <= TILE_LINK for p in part)\n')]),
+    ('tiles: the count of peaks turned away is of those before the tiles', [(PE, 'turned_away_count=len(away))\n', 'turned_away_count=whole.turned_away_count)\n')]),
+    ('tiles: every peak turned away is named, not the strongest few', [(PE, 'turned_away=away[:MAX_TURNED_AWAY]', 'turned_away=away')]),
+    ('tiles: the check does not say it covers the whole picture', [(PE, '        "stronger, so a real stripe may be among them and the count may lack it. This covers "\n        "the search over the whole picture: a peak that the tiles list as a pattern is not "\n        "named here",\n', '        "stronger, so a real stripe may be among them and the count may lack it",\n')]),
+    ('tiles: the rule names no trend route', [(PE, '"to the centre and its copies, or, at a period of 8 pixels or more, over the trend "\n', '"to the centre and its copies, over the trend "\n')]),
     ('even: the line says nothing of a pattern that was not judged', [(C, '                "evenness not measured"\n                if p.even_over_the_picture is None\n', '                "evenness not measured"\n                if False\n')]),
     ('even: the block note does not say null', [(PE, 'it is "\n        "null where the quarters could not judge the pattern, and why says so. "', 'it is "\n        "not where the quarters could not judge the pattern, and why says so. "')]),
     ('even: the spectrum rings an unjudged pattern as even', [(SP, '    if even is None:\n        return UNKNOWN\n', '    if even is None:\n        return tuple(int(c) for c in HIGH)\n')]),
@@ -1203,12 +1210,12 @@ BREAKS = [
     ('turned away: broad peaks are counted too', [(PE, '        away = narrow & ~on_line\n', '        away = ~on_line\n')]),
     ('turned away: the peaks that passed the line test are counted', [(PE, '        away = narrow & ~on_line\n', '        away = narrow & on_line\n')]),
     ('turned away: the check passes whatever was turned away', [(PE, '    if n == 0:\n        return Check(\n            name,\n            True,', '    if n >= 0:\n        return Check(\n            name,\n            True,')]),
-    ('turned away: the weakest peak is named first', [(PE, 'np.argsort(-height, kind="stable")[:MAX_TURNED_AWAY]', 'np.argsort(height, kind="stable")[:MAX_TURNED_AWAY]')]),
+    ('turned away: the weakest peak is named first', [(PE, 'np.argsort(-height, kind="stable"):\n', 'np.argsort(height, kind="stable"):\n')]),
     ('turned away: only one peak is named', [(PE, 'MAX_TURNED_AWAY = 3\n', 'MAX_TURNED_AWAY = 1\n')]),
     ('turned away: the note does not say a real stripe may be among them', [(PE, 'so a real stripe may be among them and the count may lack it', 'so nothing is wrong and the count lacks nothing')]),
     ('turned away: the block gives no count', [(PE, '        "narrow_peaks_turned_away": waves.turned_away_count,\n', '        "narrow_peaks_turned_away": 0,\n')]),
     ('turned away: the check is not among the checks', [(PE, '        _law_check(waves),\n        _turned_away_check(waves),\n', '        _law_check(waves),\n')]),
-    ('turned away: the height of the peak is not given', [(PE, 'float(height[k]), reason)', '1.0, reason)')]),
+    ('turned away: the height of the peak is not given', [(PE, 'float(height[k]), reason,\n', '1.0, reason,\n')]),
 ]  # fmt: skip
 
 

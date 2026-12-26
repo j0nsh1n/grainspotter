@@ -1837,3 +1837,68 @@ def test_a_pattern_whose_evenness_was_not_measured_is_a_purple_diamond_with_its_
         "not even over the picture (0)" in legend
         and "runs evenly over the whole picture (0)" in legend
     )
+
+
+def hump_at(fx, fy):
+    return periodic_module.Hump(1 / math.hypot(fx, fy), 0.0, 100.0, "turned away", fx, fy)
+
+
+def test_a_peak_that_a_tile_pattern_lies_within_the_link_distance_of_is_not_turned_away():
+    size = 64
+    tile = replace(
+        only_pattern(waves_of(noise((256, 256), 3, 3.0) + wave((256, 256), 8.0, 0.0, 3.0)))
+    )
+    humps = (hump_at(0.1, 0.05), hump_at(0.2, 0.0), hump_at(0.3, 0.1))
+    link = periodic_module.TILE_LINK / size
+    # 1.4 bins of a tile from the first, 1.6 from the second (just over), and on the third's mirror
+    at = [(0.1 + 0.9 * link, 0.05), (0.2 + 1.1 * link, 0.0), (-0.3, -0.1)]
+    for (x, y), kept in zip(at, ([1, 2], [0, 1, 2], [0, 1]), strict=True):
+        near = replace(tile, fx=x, fy=y)
+        got = periodic_module._not_listed_by_the_tiles(humps, (near,), size)
+        assert got == tuple(humps[i] for i in kept), (x, y)
+    assert periodic_module._not_listed_by_the_tiles(humps, (), size) == humps
+
+
+def test_the_check_does_not_name_a_peak_that_the_tiles_list_and_says_what_it_covers(monkeypatch):
+    luma, _ = wide_wave_picture(0)
+    image = working(luma)
+    whole = periodic_module._find_whole(
+        luma,
+        np.zeros(luma.shape, bool),
+        255.0,
+        False,
+        FALSE_RATE * periodic_module.WHOLE_SHARE,
+        quarters=True,
+    )
+    top = whole.turned_away[0]
+    size = 64
+    tile = only_pattern(waves_of(noise((256, 256), 3, 3.0) + wave((256, 256), 8.0, 0.0, 3.0)))
+    listed = replace(tile, fx=top.fx, fy=top.fy, scope=periodic_module.PART)
+    monkeypatch.setattr(periodic_module, "_part_patterns", lambda *a: ((listed,), size, 64, 0.0))
+    link = periodic_module.TILE_LINK
+    expected = [
+        h
+        for h in whole.turned_away
+        # a wave and its mirror image are one wave, so the mirror of a peak counts as near too
+        if min(
+            math.hypot((h.fx - top.fx) * size, (h.fy - top.fy) * size),
+            math.hypot((h.fx + top.fx) * size, (h.fy + top.fy) * size),
+        )
+        > link
+    ]
+    assert len(expected) < len(whole.turned_away)
+    found = periodic_module.find_waves(luma, np.zeros(luma.shape, bool), 255.0)
+    assert found.turned_away_count == len(expected)
+    assert found.turned_away == tuple(expected[: periodic_module.MAX_TURNED_AWAY])
+    assert top not in found.turned_away
+    note = check(periodic_reading(found, image), "no_strong_peak_turned_away").note
+    assert "covers the search over the whole picture" in note
+    assert "that the tiles list as a pattern is not named here" in note
+
+
+def test_the_rule_names_the_second_route_the_trend_of_the_line():
+    luma, _ = wide_wave_picture(0)
+    image = working(luma)
+    result = periodic_reading(analyze_waves(image), image)
+    assert "over the trend of the line" in result.details["rule"]
+    assert "8 pixels or more" in result.details["rule"]

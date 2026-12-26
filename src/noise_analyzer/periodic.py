@@ -344,6 +344,9 @@ class Hump:
     direction: float
     height: float
     reason: str
+    # where it lies, in cycles per pixel, so that a tile pattern near it can be told
+    fx: float = 0.0
+    fy: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -519,19 +522,23 @@ def _turned_away(
     rows: int,
     cols: int,
 ) -> tuple[Hump, ...]:
-    """The strongest MAX_TURNED_AWAY of the candidates in the mask `away`: narrow peaks that the
-    line test alone left out. A real stripe over a scene with strong edges is one of them, and so
+    """The candidates in the mask `away`, the strongest first: narrow peaks that the line test
+    alone left out (`find_waves` keeps the strongest MAX_TURNED_AWAY of those that the tiles do
+    not list). A real stripe over a scene with strong edges is one of them, and so
     is the streak of such an edge."""
     chosen = np.nonzero(away)[0]
     height = peak[chosen] / (floor_median[np.mod(v[chosen], rows), u[chosen]] / math.log(2))
     out = []
-    for k in np.argsort(-height, kind="stable")[:MAX_TURNED_AWAY]:
+    for k in np.argsort(-height, kind="stable"):
         i = chosen[k]
         fx, fy = u[i] / cols, v[i] / rows
         reason = "narrow like a wave, left out by the line test alone"
         out.append(
-            Hump(1 / math.hypot(fx, fy), _direction(float(fx), float(fy)), float(height[k]), reason)
-        )
+            Hump(
+                1 / math.hypot(fx, fy), _direction(float(fx), float(fy)), float(height[k]), reason,
+                float(fx), float(fy),
+            )
+        )  # fmt: skip
     return tuple(out)
 
 
@@ -1445,7 +1452,9 @@ def _turned_away_check(waves: Waves) -> Check:
         return Check(
             name,
             True,
-            "no narrow peak over the first bar was left out by the line test alone",
+            "no narrow peak over the first bar was left out by the line test alone (this covers "
+            "the search over the whole picture; a peak that the tiles list as a pattern is not "
+            "named here)",
             0.0,
         )
     named = "; ".join(
@@ -1461,7 +1470,9 @@ def _turned_away_check(waves: Waves) -> Check:
         f"{n} narrow peak{'s' if n > 1 else ''} over the first bar {'were' if n > 1 else 'was'} "
         f"left out by the line test alone{more}: {named}. The line test turns away the streak of "
         "a straight edge, and it turns away a real stripe that lies where such a streak is "
-        "stronger, so a real stripe may be among them and the count may lack it",
+        "stronger, so a real stripe may be among them and the count may lack it. This covers "
+        "the search over the whole picture: a peak that the tiles list as a pattern is not "
+        "named here",
         float(n),
     )
 
@@ -1501,7 +1512,10 @@ def periodic_reading(waves: Waves, image: WorkingImage) -> Result:
             "a bin is a candidate when its power passes the median of its block of the spectrum "
             "by the bar that holds 0.01 false patterns per picture; neighbours within 2 bins "
             "merge; each candidate must also stand over the median of the bins along the lines "
-            "to the centre and its copies, and over those 3 bins round it"
+            "to the centre and its copies, or, at a period of 8 pixels or more, over the trend "
+            "of the line (the geometric mean of the bins the same number of steps before and "
+            "behind it) at a bar that allows a tenth of the false rate of the first route, "
+            "and over those 3 bins round it"
         ),
     }
     holes_ok = Check(
@@ -1762,6 +1776,19 @@ def _near_any(tile_pattern: Pattern, at: np.ndarray | None, size: int) -> bool:
     return bool(np.any(gap * size <= TILE_LINK))
 
 
+def _not_listed_by_the_tiles(
+    humps: tuple[Hump, ...], part: tuple[Pattern, ...], size: int
+) -> tuple[Hump, ...]:
+    """The narrow peaks turned away by the line test of the whole picture that no tile pattern
+    lies near (within TILE_LINK bins of a tile): one that the tiles list is found, not turned
+    away, and naming it as left out would be false."""
+    return tuple(
+        h
+        for h in humps
+        if not any(_alias_gap(h.fx, h.fy, p.fx, p.fy) * size <= TILE_LINK for p in part)
+    )
+
+
 def _left_out(tile_pattern: Pattern, whole: Waves, size: int) -> str | None:
     """What the whole picture's tests made of a candidate at the tile pattern's frequency, or
     None when it had none."""
@@ -1812,6 +1839,8 @@ def find_waves(
     if whole.reason is not None:
         return whole
     part, size, total, chance = _part_patterns(luma, invalid, white, whole)
+    away = _not_listed_by_the_tiles(whole.turned_away, part, size)
+    whole = replace(whole, turned_away=away[:MAX_TURNED_AWAY], turned_away_count=len(away))
     listed = list(whole.patterns) + list(part)
     ranked = tuple(replace(p, rank=i + 1) for i, p in enumerate(listed[:MAX_LISTED]))
     return replace(
