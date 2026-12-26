@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one, `agrees_with_second_opinion` passes and its text says that nothing was compared and which check
   failed. Over 670 test readings the alarm fell from 211 of 393 wrong readings and 21 of 277 right ones to
   4 and 0, and no wrong reading lost its only warning. No value moves.
+- Where a wrong pixel would not show is now asked for a pixel 40 levels too bright or too dark (levels of
+  255, scaled with the file's full scale), not 10 times the noise. A side within 40 levels of a limit of
+  the range is left out of the count and the report says how many. With an unknown full scale there is no
+  share. The same share and check now stand on the comparison with a reference. On 120 pictures with 40
+  planted strays of 40 levels each (two sets of 60), the share found was 1.2 and 0.4 points under the
+  share stated on average, and 3.7 and 3.3 points away from it in size. No value moves.
 
 ### Fixed
 - Pictures made of parallel bands that are neither upright nor level were lined up tens of pixels off along

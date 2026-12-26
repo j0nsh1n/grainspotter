@@ -30,6 +30,8 @@
 - The tool is judged by its silent misses: a miss with a warning is accepted, one without is counted.
 - The line-up asks the same of the direction the pictures say least about as of each axis. Slanted parallel
   bands give no shift_x or shift_y, only the movement across; the readings after it use the shortest shift.
+- The blind share of the stray reading is asked at 40 levels of 255 (a person's measure), not at 10 times
+  the noise, so it can be tested against planted strays; a side within 40 levels of a limit is left out.
 - Repeating patterns and stray pixels are listed, never called faults, and no picture is changed.
 - Only numpy and Pillow at run time. 16-bit colour PNG is decoded here, because Pillow cuts it to 8 bits.
 - Nothing from a closed upscaler enters the code, the tests or the tuning.

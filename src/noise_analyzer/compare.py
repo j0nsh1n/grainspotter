@@ -2083,7 +2083,9 @@ def difference_map(
             split = diffmap.split_tiles(
                 x_s, y, usable, g, b, gain_spread=(gain.spread or 0.0) if gain_known else 0.0
             )
-            added = added_strays(y - g * x_s - b, usable, _difference_step(pair, g))
+            added = added_strays(
+                y - g * x_s - b, usable, _difference_step(pair, g), not _scale_unknown(pair)
+            )
     # The kernel's margin is a known crop, stated in the details; only the pixels inside the area
     # it can fill count as left out, together with the part the whole pixel step takes.
     left_out = 1 - (n + margin) / pair.test.luma.size if inputs is not None else 1.0
