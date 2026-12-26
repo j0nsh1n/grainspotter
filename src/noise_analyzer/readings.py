@@ -115,6 +115,12 @@ READINGS: dict[str, Reading] = {
         "a count of bins over a bar, which changes in whole patterns and has no slope, and a "
         "picture with its patterns smoothed out or its fine detail blurred scores best",
     ),
+    "periodic_peaks_added": Reading(
+        1,
+        "judge",
+        "a count of patterns of the aligned difference, which changes in whole patterns and has "
+        "no slope, and a picture that is smoothed or copied from the reference scores best",
+    ),
     "block_grid": Reading(
         4,
         "judge",

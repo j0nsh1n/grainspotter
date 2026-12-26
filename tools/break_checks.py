@@ -39,6 +39,7 @@ BG = "blockgrid.py"
 DC = "dctcomb.py"
 PA = "patches.py"
 QU = "quiet.py"
+PD = "periodic_added.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -831,7 +832,7 @@ BREAKS = [
     ('waves: the noise law allowed any share', [(PE, 'LAW_SLACK = 0.2\n', 'LAW_SLACK = 50.0\n')]),
     ('waves: the noise law without the chance scatter', [(PE, '    return wanted * slack + 3 * math.sqrt(wanted * (1 - wanted) / n)\n', '    return wanted * slack\n')]),
     ('waves: holes allowed to any share', [(PE, 'MAX_HOLES = 0.10\n', 'MAX_HOLES = 0.9\n')]),
-    ("waves: the reading's scatter is 0", [(PE, '"periodic_peaks", float(waves.count), "patterns", math.sqrt(FALSE_RATE), checks, details,', '"periodic_peaks", float(waves.count), "patterns", 0.0, checks, details,')]),
+    ("waves: the reading's scatter is 0", [(PE, 'name, float(waves.count), "patterns", math.sqrt(FALSE_RATE), checks, details, blind_spots', 'name, float(waves.count), "patterns", 0.0, checks, details, blind_spots')]),
     ('waves: levels without the 255 over white', [(PE, 'else 255 / image.white\n', 'else 1 / image.white\n')]),
     ('waves: tiles of 8 pixels', [(PE, 'TILE = 64\n', 'TILE = 8\n')]),
     ('waves: one tile at most', [(PE, 'MAX_TILES = 160\n', 'MAX_TILES = 1\n')]),
@@ -1092,17 +1093,17 @@ BREAKS = [
     ('added: isolation asked of the difference', [(ST, '    return analyze_strays(image, level, analyze_local(image), isolate=False)\n', '    return analyze_strays(image, level, analyze_local(image))\n')]),
     ('added: pixels with no difference left in', [(ST, '        np.where(usable, difference + 0.5, np.nan),\n', '        difference + 0.5,\n')]),
     ('added: places not moved into the picture', [(DM, 'return replace(self.strays, ys=self.strays.ys + self.row0, xs=self.strays.xs + self.column0)', 'return replace(self.strays, ys=self.strays.ys, xs=self.strays.xs)')]),
-    ('added: reading left out of the comparison', [(CMP, '    results.insert(\n        0,\n        added_reading(\n            added,\n            (*checks, fine_detail_check(curve)),\n            None if _scale_unknown(pair) else 255.0,\n            margin,\n        ),\n    )\n', '')]),
+    ('added: reading left out of the comparison', [(CMP, '    results.insert(0, added_reading(added, scene_gone, factor, margin))\n', '')]),
     ('added: block left out of the map block', [(CMP, '        "stray_pixels_added": None\n        if found.strays is None\n        else added_block(\n            found.strays, None if _scale_unknown(pair) else 255.0, found.row0, found.column0\n        ),\n', '        "stray_pixels_added": None,\n')]),
     ('added: block places not moved into the picture', [(CMP, 'found.strays, None if _scale_unknown(pair) else 255.0, found.row0, found.column0\n', 'found.strays, None if _scale_unknown(pair) else 255.0, 0, 0\n')]),
     ('added: the command draws its own strays with a reference', [(C, '            strays if reference is None else (None if found is None else found.strays_in_picture())\n', '            strays\n')]),
     ('added: the title does not say so', [(SI, '    what = "stray pixels added to the reference" if added else "stray pixels"\n', '    what = "stray pixels"\n')]),
     ('added: table entry missing', [(RD, '    "stray_pixels_added": Reading(\n        1,\n        "judge",', '    "stray_pixels_added": Reading(\n        1,\n        "steer",')]),
-    ('added: the step of the pair not passed on', [(CMP, 'added_strays(y - g * x_s - b, usable, _difference_step(pair, g))', 'added_strays(y - g * x_s - b, usable)')]),
+    ('added: the step of the pair not passed on', [(CMP, 'added_strays(difference, usable, _difference_step(pair, g))', 'added_strays(difference, usable)')]),
     ('added: the step not set on the working difference', [(ST, '    image = replace(image, step=step)\n', '')]),
     ('added: a step read from two levels believed', [(CMP, '    return image.step if np.unique(sample).size >= 4 else 1.0\n', '    return image.step\n')]),
     ('added: the smaller of the two steps', [(CMP, '    return max(steps, default=None)\n', '    return min(steps, default=None)\n')]),
-    ('added: fine detail check left out', [(CMP, '            (*checks, fine_detail_check(curve)),\n', '            checks,\n')]),
+    ('added: fine detail check left out', [(CMP, '    scene_gone = (*checks, fine_detail_check(curve))\n', '    scene_gone = checks\n')]),
     ('added: fine detail off by 0.5 before it fails', [(ST, 'FINE_OFF = 0.1\n', 'FINE_OFF = 0.5\n')]),
     ('added: fine detail scatter ignored', [(ST, '        if distance > FINE_OFF and distance > FINE_SCATTERS * float(r.get("spread") or 0.0):\n', '        if distance > FINE_OFF:\n')]),
     ('added: fine detail off by any scatter fails', [(ST, 'FINE_SCATTERS = 3.0\n', 'FINE_SCATTERS = 0.0\n')]),
@@ -1324,6 +1325,22 @@ BREAKS = [
     ('second: no smooth part taken off', [(QU, '    data -= _smooth_part(data)\n', '    data -= float(data.mean())\n')]),
     ('second: the picture of a short side is levelled', [(QU, 'MIN_SIDE = 32\n', 'MIN_SIDE = 4\n')]),
     ('second: invalid pixels are not zero in the second picture', [(QU, '    out[~valid] = 0.0\n', '')]),
+    ('added waves: rounding is searched as a picture', [(PD, 'AGREE = 1e-6\n', 'AGREE = 0.0\n')]),
+    ('added waves: rounding is not said to agree', [(PD, '    if waves.reason == AGREE_REASON:\n', '    if False:\n')]),
+    ('added waves: the unusable pixels are searched', [(PD, '    return find_waves(difference, ~usable, 1.0, keep_spectrum=False)\n', '    return find_waves(np.nan_to_num(difference), np.zeros_like(usable), 1.0, keep_spectrum=False)\n')]),
+    ('added waves: an unknown shift is searched', [(CMP, '            if shift_read:\n                patterns = added_waves(difference, usable)\n', '            patterns = added_waves(difference, usable)\n')]),
+    ('added waves: an unknown shift gives no reason', [(PD, '        details: dict[str, float | int | str | None] = {"reason": reason, "rule": RULE}\n', '        details: dict[str, float | int | str | None] = {"rule": RULE}\n')]),
+    ('added waves: the reading comes before the stray one', [(CMP, '    results.insert(\n        1,\n        added_waves_reading(', '    results.insert(\n        0,\n        added_waves_reading(')]),
+    ('added waves: the block is not in the map', [(CMP, '        else added_waves_block(found.waves, None if _scale_unknown(pair) else 255.0),\n', '        else None,\n')]),
+    ('added waves: the block has no levels factor', [(CMP, '        else added_waves_block(found.waves, None if _scale_unknown(pair) else 255.0),\n', '        else added_waves_block(found.waves, None),\n')]),
+    ('added waves: the block says file units', [(PD, '    block = waves_block(waves, factor, "fraction of full scale")\n', '    block = waves_block(waves, factor, "file units")\n')]),
+    ("added waves: the block note is the picture's", [(PD, '    return {**block, "note": NOTE + str(block["note"])}\n', '    return block\n')]),
+    ('added waves: the checks of the difference do not come first', [(PD, '    result = waves_reading(ADDED_WAVES_NAME, waves, factor, checks, ADDED_WAVES_BLIND_SPOTS)\n', '    result = waves_reading(ADDED_WAVES_NAME, waves, factor, (), ADDED_WAVES_BLIND_SPOTS)\n')]),
+    ('added waves: the blind spot of lost detail is dropped', [(PD, '    "scene that the difference still holds, where the test picture blurred, sharpened or "\n    "denoised the reference (the check fine_detail_kept): lines, edges and texture it lost "\n    "remain as patterns of their own, which are not added",\n', '')]),
+    ("added waves: the rule is the picture's", [(PD, '    return replace(result, details={**result.details, "rule": RULE})\n', '    return result\n')]),
+    ('added waves: the line is not printed', [(C, '            print(added_periodic_line(found.waves, added, factor))\n', '            pass\n')]),
+    ('added waves: the line does not say it is of the added patterns', [(C, '    return waves_line("repeating patterns added by the test picture", waves, result, factor)\n', '    return waves_line("repeating patterns", waves, result, factor)\n')]),
+    ("added waves: the reading's version stays after its numbers move", [(RD, '    "periodic_peaks_added": Reading(\n        1,\n', '    "periodic_peaks_added": Reading(\n        2,\n')]),
 ]  # fmt: skip
 
 

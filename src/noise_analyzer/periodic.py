@@ -448,6 +448,11 @@ def _empty(height: int, width: int, reason: str, holes: float = 0.0, bins: int =
     )  # fmt: skip
 
 
+def unsearched(height: int, width: int, reason: str) -> Waves:
+    """No pattern, and the reason a picture was not searched."""
+    return _empty(height, width, reason)
+
+
 def _hann(n: int) -> np.ndarray:
     return np.hanning(n) if n > 2 else np.ones(n)
 
@@ -1729,14 +1734,25 @@ def _turned_away_check(waves: Waves) -> Check:
 
 
 def periodic_reading(waves: Waves, image: WorkingImage) -> Result:
-    """The reading `periodic_peaks`: how many patterns stand out of the picture's spectrum.
+    """The reading `periodic_peaks`: how many patterns stand out of the picture's spectrum."""
+    return waves_reading("periodic_peaks", waves, _in_levels(image))
+
+
+def waves_reading(
+    name: str,
+    waves: Waves,
+    factor: float | None,
+    before: tuple[Check, ...] = (),
+    blind_spots: tuple[str, ...] = BLIND_SPOTS,
+) -> Result:
+    """The reading `name` of the patterns `waves` found, `factor` turning its units into 8-bit
+    levels (None when levels mean nothing) and `before` the checks that come first.
 
     The count is of patterns after neighbouring bins are merged, all of them, not only those
     listed. Its scatter from chance alone is that of a count whose mean is at most FALSE_RATE per
     picture of white noise, the square root of that. A picture with none has a value of 0 and
     passes: nothing stood out, which is the finding.
     """
-    factor = _in_levels(image)
     details: dict[str, float | int | str | None] = {
         "patterns": waves.count,
         "whole_picture_patterns": waves.whole_count,
@@ -1791,9 +1807,10 @@ def periodic_reading(waves: Waves, image: WorkingImage) -> Result:
     if waves.reason is not None:
         details["reason"] = waves.reason
         missing = Check("floor_exists", False, f"no floor of the spectrum: {waves.reason}")
-        checks = (missing, holes_ok)
-        return Result("periodic_peaks", None, "patterns", None, checks, details, BLIND_SPOTS)
+        checks = (*before, missing, holes_ok)
+        return Result(name, None, "patterns", None, checks, details, blind_spots)
     checks = (
+        *before,
         Check(
             "floor_exists",
             True,
@@ -1806,16 +1823,21 @@ def periodic_reading(waves: Waves, image: WorkingImage) -> Result:
         _turned_away_check(waves),
     )
     if (second_law := _quiet_law_check(waves)) is not None:
-        checks = (*checks[:3], second_law, checks[3])
+        checks = (*checks[:-1], second_law, checks[-1])
     return Result(
-        "periodic_peaks", float(waves.count), "patterns", math.sqrt(FALSE_RATE), checks, details,
-        BLIND_SPOTS,
-    )  # fmt: skip
+        name, float(waves.count), "patterns", math.sqrt(FALSE_RATE), checks, details, blind_spots
+    )
 
 
 def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
-    """The `periodic_peaks` entry of the report: the strongest patterns, MAX_LISTED at most,
-    with the full count beside the list.
+    """The `periodic_peaks` entry of the report (see `waves_block`)."""
+    return waves_block(waves, _in_levels(image), "file units")
+
+
+def waves_block(waves: Waves, factor: float | None, unit: str) -> dict[str, Any]:
+    """The entry of the report for the patterns of `waves`: the strongest patterns, MAX_LISTED at
+    most, with the full count beside the list. `unit` names what the amplitudes are in, `factor`
+    turns it into 8-bit levels.
 
     Each has its frequency (cycles per pixel), period in pixels, direction in degrees from the
     horizontal axis (the way the brightness changes, y pointing down, from -90 to 90), the
@@ -1824,7 +1846,6 @@ def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
     floor (power over the floor's mean), the patterns that are its multiples, a measurement in
     each quarter of the picture, and whether it runs evenly over the whole picture with the reason.
     """
-    factor = _in_levels(image)
 
     def levels(value: float) -> float | None:
         return None if factor is None else value * factor
@@ -1884,7 +1905,7 @@ def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
         "false_patterns_allowed_per_picture": FALSE_RATE,
         "bins_tested": waves.bins,
         "min_cycles_across_picture": MIN_RADIUS,
-        "unit": "file units",
+        "unit": unit,
         "in_8bit_factor": factor,
         "reason": waves.reason,
         "patterns": patterns,

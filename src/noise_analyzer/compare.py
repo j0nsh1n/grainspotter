@@ -33,6 +33,13 @@ from noise_analyzer.measure import (
     noise_level,
     whiteness_ratio,
 )
+from noise_analyzer.periodic_added import (
+    ADDED_WAVES_BLIND_SPOTS,
+    ADDED_WAVES_NAME,
+    added_waves,
+    added_waves_block,
+    added_waves_reading,
+)
 from noise_analyzer.report import cross_checks
 from noise_analyzer.result import Check, Result
 from noise_analyzer.stray import (
@@ -1908,6 +1915,7 @@ def difference_map(
     n = 0
     split = None
     added = None
+    patterns = None
     origin = (0, 0)
     resampled = (False, False)
     margin = 0
@@ -1918,7 +1926,10 @@ def difference_map(
             split = diffmap.split_tiles(
                 x_s, y, usable, g, b, gain_spread=(gain.spread or 0.0) if gain_known else 0.0
             )
-            added = added_strays(y - g * x_s - b, usable, _difference_step(pair, g))
+            difference = y - g * x_s - b
+            added = added_strays(difference, usable, _difference_step(pair, g))
+            if shift_read:
+                patterns = added_waves(difference, usable)
     # The kernel's margin is a known crop, stated in the details; only the pixels inside the area
     # it can fill count as left out, together with the part the whole pixel step takes.
     left_out = 1 - (n + margin) / pair.test.luma.size if inputs is not None else 1.0
@@ -1952,6 +1963,9 @@ def difference_map(
         empty = {"reason": "too few pixels"}
         return [
             Result("stray_pixels_added", None, "fraction", None, checks, empty, ADDED_BLIND_SPOTS),
+            Result(
+                ADDED_WAVES_NAME, None, "patterns", None, checks, empty, ADDED_WAVES_BLIND_SPOTS
+            ),
             *(Result(name, None, unit, None, checks, empty, MAP_BLIND_SPOTS) for name in names),
         ], None
     total_ss = split.total_ss
@@ -2011,16 +2025,24 @@ def difference_map(
                 MAP_BLIND_SPOTS,
             )
         )
+    scene_gone = (*checks, fine_detail_check(curve))
+    factor = None if _scale_unknown(pair) else 255.0
+    results.insert(0, added_reading(added, scene_gone, factor, margin))
     results.insert(
-        0,
-        added_reading(
-            added,
-            (*checks, fine_detail_check(curve)),
-            None if _scale_unknown(pair) else 255.0,
-            margin,
+        1,
+        added_waves_reading(
+            patterns,
+            scene_gone,
+            factor,
+            None
+            if shift_read
+            else "the shift could not be read along both axes, so the reference was not moved "
+            "to the test picture's place and its scene stays in the difference",
         ),
     )
-    return results, diffmap.DifferenceMap(split, origin[0], origin[1], resampled, gain_known, added)
+    return results, diffmap.DifferenceMap(
+        split, origin[0], origin[1], resampled, gain_known, added, patterns
+    )
 
 
 def map_block(found: diffmap.DifferenceMap, pair: Pair) -> dict[str, Any]:
@@ -2057,6 +2079,9 @@ def map_block(found: diffmap.DifferenceMap, pair: Pair) -> dict[str, Any]:
         else added_block(
             found.strays, None if _scale_unknown(pair) else 255.0, found.row0, found.column0
         ),
+        ADDED_WAVES_NAME: None
+        if found.waves is None
+        else added_waves_block(found.waves, None if _scale_unknown(pair) else 255.0),
     }
 
 

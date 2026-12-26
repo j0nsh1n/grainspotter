@@ -73,6 +73,10 @@
       "value": 0.0,
       "version": 3
     },
+    "blurred_and_moved/periodic_peaks_added": {
+      "value": 0.0,
+      "version": 1
+    },
     "blurred_and_moved/read_noise": {
       "value": null,
       "version": 3
@@ -164,6 +168,10 @@
     "noisy_copy/periodic_peaks": {
       "value": 0.0,
       "version": 3
+    },
+    "noisy_copy/periodic_peaks_added": {
+      "value": 0.0,
+      "version": 1
     },
     "noisy_copy/read_noise": {
       "value": null,
@@ -296,6 +304,10 @@
     "unrelated/periodic_peaks": {
       "value": 0.0,
       "version": 3
+    },
+    "unrelated/periodic_peaks_added": {
+      "value": null,
+      "version": 1
     },
     "unrelated/read_noise": {
       "value": null,

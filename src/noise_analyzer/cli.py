@@ -17,6 +17,7 @@ from noise_analyzer.localmap import LocalNoise, local_noise_block
 from noise_analyzer.mapimage import grey_picture, render_map, render_noise_map
 from noise_analyzer.patches import DIM, Patches, patches_block
 from noise_analyzer.periodic import QUIET, Waves, periodic_block
+from noise_analyzer.periodic_added import ADDED_WAVES_NAME
 from noise_analyzer.report import analyze_all, build_report, write_report
 from noise_analyzer.result import Result
 from noise_analyzer.spectrumimage import render_spectrum
@@ -163,14 +164,26 @@ LISTED_IN_LINE = 3
 def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
     """One line on the repeating patterns: how many, and the strongest few with their period,
     direction, amplitude, height over the floor and whether they run evenly over the picture."""
-    if result.value is None:
-        return f"repeating patterns: no floor to measure them against ({waves.reason})"
-    failed = [c.name for c in result.checks if not c.passed]
     scale = None if (image.white_assumed and image.above_white) else 255 / image.white
+    return waves_line("repeating patterns", waves, result, scale)
+
+
+def added_periodic_line(waves: Waves | None, result: Result, factor: float | None) -> str:
+    """The same line for the patterns the test picture added to its reference."""
+    if waves is None:
+        why = result.details.get("reason")
+        return f"repeating patterns added by the test picture: not measured ({why})"
+    return waves_line("repeating patterns added by the test picture", waves, result, factor)
+
+
+def waves_line(label: str, waves: Waves, result: Result, scale: float | None) -> str:
+    if result.value is None:
+        return f"{label}: no floor to measure them against ({waves.reason})"
+    failed = [c.name for c in result.checks if not c.passed]
     unit = "" if scale is None else " levels"
     if waves.count == 0:
         head = (
-            f"repeating patterns: none stands out of the floor (bar {waves.bar_first:.1f} over its "
+            f"{label}: none stands out of the floor (bar {waves.bar_first:.1f} over its "
             "median, 0.01 false patterns allowed per picture)"
         )
     else:
@@ -196,7 +209,7 @@ def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
                 f"; {waves.quiet_only} found by the second pass only "
                 "(the scene's loud places held down)"
             )
-        head = f"repeating patterns: {waves.count} found; " + "; ".join(shown) + tail
+        head = f"{label}: {waves.count} found; " + "; ".join(shown) + tail
     return f"{head}; a check failed ({', '.join(failed)})" if failed else head
 
 
@@ -472,6 +485,8 @@ def main(argv: list[str] | None = None) -> int:
         factor = compared.levels_factor
         if found is not None:
             print(where_line(found, factor))
+            added = next(r for r in comparison if r.name == ADDED_WAVES_NAME)
+            print(added_periodic_line(found.waves, added, factor))
         else:
             print("difference map: too few pixels shared to make one")
     status = 0

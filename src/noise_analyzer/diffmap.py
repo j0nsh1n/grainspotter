@@ -41,6 +41,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from noise_analyzer.periodic import Waves
 from noise_analyzer.stray import StrayPixels
 
 # Tiles are this many pixels on a side, give or take what it takes to cover the picture.
@@ -570,6 +571,7 @@ class DifferenceMap:
     resampled: tuple[bool, bool]
     gain_known: bool
     strays: StrayPixels | None = None
+    waves: Waves | None = None
 
     def tiles_in_picture(self, tile: dict[str, float | int | str]) -> dict[str, float | int | str]:
         return {**tile, "x": int(tile["x"]) + self.column0, "y": int(tile["y"]) + self.row0}
