@@ -731,7 +731,9 @@ def test_the_whole_spectrum_is_drawn_symmetric_about_its_centre_and_the_shrink_k
         for du in range(-4, 5):
             a = full[centre_v + dv, centre_u + du]
             b = full[centre_v - dv, centre_u - du] if abs(dv) < rows // 2 else a
-            assert a == b
+            # the two powers come from the sums of two transforms and differ in the last digit
+            # on some platforms
+            assert a == pytest.approx(b, rel=1e-9)
     grey = np.zeros((10, 10), np.uint8)
     grey[3, 7] = 255
     small = _shrink(grey, 4)
