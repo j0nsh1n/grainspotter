@@ -76,8 +76,8 @@ from typing import Any
 import numpy as np
 
 from noise_analyzer.image import WorkingImage
-from noise_analyzer.quiet import quiet_picture
-from noise_analyzer.result import Check, Result
+from noise_analyzer.quiet import QuietPicture, quiet_picture
+from noise_analyzer.result import Check, Detail, Result
 
 # False patterns allowed per picture of white noise.
 FALSE_RATE = 0.01
@@ -227,6 +227,17 @@ BLIND_SPOTS = (
     "a wave at exactly half a cycle per pixel (a checkerboard, lines on every second column or "
     "row), which is seen only at its samples: its amplitude is that of the samples, the wave's "
     "amplitude times |cos(phase)|, and one whose samples are all zero is not there to be found",
+    "the weakest wave found 19 times in 20 (weakest_wave_found_19_of_20) holds for a wave of the "
+    "same size over the whole picture. A wave in a part of the picture and lines on every n-th "
+    "row are not covered. It describes the scene as it is in this picture, with its own detail at "
+    "each period, and says nothing about other pictures",
+)
+
+WEAKEST_NOTE = (
+    "weakest_wave_found_19_of_20 gives, for each band of periods, the height (amplitude) that a "
+    "wave over the whole picture needs to be found 19 times in 20. It is read at places drawn over "
+    "the band, against every test of the search at this picture's own floor and bars, and against "
+    "the second search when it was used. The blind spots say what it does not cover"
 )
 
 
@@ -389,6 +400,23 @@ class Hump:
     fy: float = 0.0
 
 
+# The bands of period (pixels) that the weakest wave found is stated for (see `wavelimit`).
+LIMIT_BANDS = ((2.0, 5.0), (5.0, 10.0), (10.0, 20.0), (20.0, 40.0))
+
+
+@dataclass(frozen=True)
+class BandLimit:
+    """The height (amplitude, in file units) that a wave over the whole picture needs for 19 of
+    20 such waves to be found, for periods from `period_from` to `period_to`, from `places` places
+    of the spectrum; None, with the reason, when it cannot be stated."""
+
+    period_from: float
+    period_to: float
+    height: float | None
+    places: int
+    reason: str | None = None
+
+
 @dataclass(frozen=True)
 class Waves:
     """The patterns of one picture and what the floor under them was."""
@@ -442,6 +470,9 @@ class Waves:
     quiet_share_low: float | None = None
     quiet_shares_n: int = 0
     quiet_body: float | None = None
+    # How faint a wave over the whole picture may be and still be found 19 times in 20 in each
+    # of the LIMIT_BANDS (empty when the picture has no floor); see `wavelimit`.
+    limits: tuple[BandLimit, ...] = ()
 
 
 def _empty(height: int, width: int, reason: str, holes: float = 0.0, bins: int = 0) -> Waves:
@@ -770,6 +801,62 @@ def _line_bars(chance: float) -> LineBars:
     )
 
 
+@dataclass(frozen=True)
+class LineNeeds:
+    """The power a bin must have to pass each of the four line tests at its place, for one origin.
+
+    `by_bins` and `by_pairs` are the bars above the median of the bins and of the pairs; the
+    `high` ones are the bars above the highest, which count only where two of the bins that are
+    not next to the highest are over STREAK_HIGH times the floor (they are -infinity where they do
+    not count, so any power passes). A route that is not open (no pairs, a period under
+    TREND_PERIOD, `trend` off) needs infinity. `ref` and `pair_ref` are the medians that the
+    bars stand on.
+    """
+
+    by_bins: np.ndarray
+    high_by_bins: np.ndarray
+    by_pairs: np.ndarray
+    high_by_pairs: np.ndarray
+    ref: np.ndarray
+    pair_ref: np.ndarray
+
+
+def _line_needs(
+    power: np.ndarray,
+    v: np.ndarray,
+    u: np.ndarray,
+    floor: np.ndarray,
+    rows: int,
+    cols: int,
+    origin: tuple[int, int],
+    chance: float,
+    trend: bool = True,
+) -> LineNeeds:
+    """The powers that bins (v, u) over a floor median `floor` must pass to stand out of the line
+    to `origin` (see `_line_verdict`, which holds the rule, and `wavelimit`, which asks it the
+    other way round: how strong must a wave be)."""
+    bars = _line_bars(chance)
+    raw = _line_values(power, v, u, rows, cols, origin)
+    ref, high, apart, n = _line_test(power, v, u, rows, cols, origin, raw)
+    by_bins = _bars_for(bars.bins, n) * ref
+    high_by_bins = np.where(
+        apart > STREAK_HIGH * floor, _bars_for(bars.bins_high, n) * high, -np.inf
+    )
+    if not trend:
+        shut = np.full(v.size, np.inf)
+        return LineNeeds(by_bins, high_by_bins, shut, shut, ref, ref)
+    pref, phigh, papart, pairs = _pair_test(power, v, u, rows, cols, origin, raw)
+    slow = np.hypot(u / cols, v / rows) * TREND_PERIOD <= 1.0
+    paired = (pairs >= MIN_PAIRS) & slow
+    by_pairs = np.where(paired, _bars_for(bars.pairs, pairs) * pref, np.inf)
+    high_by_pairs = np.where(
+        paired,
+        np.where(papart > STREAK_HIGH * floor, _bars_for(bars.pairs_high, pairs) * phigh, -np.inf),
+        np.inf,
+    )
+    return LineNeeds(by_bins, high_by_bins, by_pairs, high_by_pairs, ref, pref)
+
+
 def _line_verdict(
     power: np.ndarray,
     v: np.ndarray,
@@ -791,26 +878,31 @@ def _line_verdict(
     `_pair_test` at the bars of PAIR_SHARE of the chance, if it has MIN_PAIRS of them, lies
     at a period of TREND_PERIOD or more and `trend` allows it.
     """
-    bars = _line_bars(chance)
-    raw = _line_values(power, v, u, rows, cols, origin)
-    ref, high, apart, n = _line_test(power, v, u, rows, cols, origin, raw)
-    by_bins = peak > _bars_for(bars.bins, n) * ref
-    high_by_bins = ~(apart > STREAK_HIGH * floor) | (peak > _bars_for(bars.bins_high, n) * high)
+    need = _line_needs(power, v, u, floor, rows, cols, origin, chance, trend)
+    by_bins = peak > need.by_bins
+    high_by_bins = peak > need.high_by_bins
     if not trend:
-        return by_bins & high_by_bins, ref
-    pref, phigh, papart, pairs = _pair_test(power, v, u, rows, cols, origin, raw)
-    slow = np.hypot(u / cols, v / rows) * TREND_PERIOD <= 1.0
-    paired = (pairs >= MIN_PAIRS) & slow
-    by_pairs = paired & (peak > _bars_for(bars.pairs, pairs) * pref)
-    high_by_pairs = paired & (
-        ~(papart > STREAK_HIGH * floor) | (peak > _bars_for(bars.pairs_high, pairs) * phigh)
-    )
+        return by_bins & high_by_bins, need.ref
+    by_pairs = peak > need.by_pairs
+    high_by_pairs = peak > need.high_by_pairs
     ok = (by_bins | by_pairs) & (high_by_bins | high_by_pairs)
-    return ok, np.where(by_bins | ~by_pairs, ref, pref)
+    return ok, np.where(by_bins | ~by_pairs, need.ref, need.pair_ref)
 
 
 RING = ((3, 3), (3, 0), (3, -3), (0, 3), (0, -3), (-3, 3), (-3, 0), (-3, -3))
 RING_RANK = 6
+
+
+def _line_chance(false_rate: float, merged: int, candidates: int) -> float:
+    """The chance each candidate's line and ring tests are given: the false rate shared over the
+    merged candidates or, where a hump or a streak lifts many bins over the first bar, over a
+    ninth of all the candidates, since bins 3 apart are independent."""
+    return false_rate / max(merged, -(-candidates // SPACING**2), 1)
+
+
+def _ring_bar(chance: float) -> float:
+    """The bar of the ring test at `chance`."""
+    return bar_over_median(len(RING), RING_RANK, chance)
 
 
 def _ring_test(power: np.ndarray, v: np.ndarray, u: np.ndarray, rows: int, cols: int) -> np.ndarray:
@@ -985,7 +1077,7 @@ def _find_in(
         keep &= _above_neighbours(power, cv, cu, cp, rows, cols)
         cv, cu, cp = cv[keep], cu[keep], cp[keep]
         merged = int(cv.size)
-        chance = false_rate / max(merged, -(-candidates // SPACING**2), 1)
+        chance = _line_chance(false_rate, merged, candidates)
         bar_second = _line_bars(chance).bins[8]
         here = floor_median[np.mod(cv, rows), cu]
         on_line = np.ones(cv.size, dtype=bool)
@@ -995,7 +1087,7 @@ def _find_in(
             on_line &= ok
             worse = cp / np.maximum(ref, 1e-300) < cp / np.maximum(reference, 1e-300)
             reference = np.where(worse | ~np.isfinite(reference), ref, reference)
-        bar_ring = bar_over_median(len(RING), RING_RANK, chance)
+        bar_ring = _ring_bar(chance)
         narrow = cp > bar_ring * _ring_test(power, cv, cu, rows, cols)
         passed = on_line & narrow
         humps = _humps(cv, cu, cp, floor_median, on_line, narrow, passed, rows, cols)
@@ -1768,7 +1860,7 @@ def waves_reading(
     picture of white noise, the square root of that. A picture with none has a value of 0 and
     passes: nothing stood out, which is the finding.
     """
-    details: dict[str, float | int | str | None] = {
+    details: dict[str, Detail] = {
         "patterns": waves.count,
         "whole_picture_patterns": waves.whole_count,
         "part_of_picture_patterns": waves.count - waves.whole_count,
@@ -1811,6 +1903,7 @@ def waves_reading(
         "patterns_found_by_both_passes": waves.quiet_both,
         "second_pass_chance": waves.quiet_chance if waves.quiet_ran else None,
         "second_pass_bar_first_test": waves.quiet_bar_first if waves.quiet_ran else None,
+        "weakest_wave_found_19_of_20": limit_entries(waves, factor),
     }
     holes_ok = Check(
         "few_pixels_missing",
@@ -1842,6 +1935,30 @@ def waves_reading(
     return Result(
         name, float(waves.count), "patterns", math.sqrt(FALSE_RATE), checks, details, blind_spots
     )
+
+
+def limit_entries(waves: Waves, factor: float | None) -> list[dict[str, float | int | str | None]]:
+    """The weakest wave found 19 times in 20, band by band, as the report gives it: the periods,
+    the height in file units and, when levels mean something, in 8-bit levels (`factor`), the
+    places it stands on and the reason when no height is stated. A picture with no floor has none
+    stated, for the reason it has no floor."""
+    limits = waves.limits or tuple(
+        BandLimit(low, high, None, 0, waves.reason or "the picture was not searched")
+        for low, high in LIMIT_BANDS
+    )
+    return [
+        {
+            "period_from": band.period_from,
+            "period_to": band.period_to,
+            "height": band.height,
+            "height_in_8bit_levels": None
+            if band.height is None or factor is None
+            else band.height * factor,
+            "places": band.places,
+            "reason": band.reason,
+        }
+        for band in limits
+    ]
 
 
 def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
@@ -1943,6 +2060,8 @@ def waves_block(waves: Waves, factor: float | None, unit: str) -> dict[str, Any]
             "chance": waves.quiet_chance if waves.quiet_ran else None,
             "bar_first_test_over_floor_median": waves.quiet_bar_first,
         },
+        "weakest_wave_found_19_of_20": limit_entries(waves, factor),
+        "weakest_wave_note": WEAKEST_NOTE,
         "narrow_peaks_turned_away": waves.turned_away_count,
         "narrow_peaks_turned_away_strongest": [
             {
@@ -2179,9 +2298,11 @@ def _in_shadow(
 
 def _with_quiet(
     whole: Waves, spec: _Spectrum, picture: np.ndarray, left_out: np.ndarray, rate: float
-) -> Waves:
+) -> tuple[Waves, tuple[_Spectrum, Waves] | None]:
     """`whole` with the patterns of the second pass: the spectrum of `picture` (the scene's loud
-    places held down) searched like the first, at the chance `rate`.
+    places held down) searched like the first, at the chance `rate`; and, when the second pass
+    was used, its spectrum and what it found (None when it was not, for the limit of the weakest
+    wave found, which stands on the searches that counted).
 
     A pattern counts when either pass finds it, and is listed once with the pass that found it
     (both, when the second pass has a candidate within QUIET_MATCH bins of it). The second pass
@@ -2193,7 +2314,7 @@ def _with_quiet(
     """
     second = _spectrum(picture, left_out)
     if isinstance(second, Waves):
-        return replace(whole, quiet_reason=second.reason)
+        return replace(whole, quiet_reason=second.reason), None
     found = _find_in(
         second,
         keep_spectrum=False,
@@ -2214,7 +2335,7 @@ def _with_quiet(
         return replace(
             shares,
             quiet_reason="its bins do not follow the exponential law its bars are made for",
-        )
+        ), None
     rows, cols = spec.rows, spec.cols
     at = found.passed_at if found.passed_at is not None else np.zeros((0, 2))
     first_at = whole.passed_at if whole.passed_at is not None else np.zeros((0, 2))
@@ -2259,7 +2380,7 @@ def _with_quiet(
         if not _near_candidate(np.array([h.fx]), np.array([h.fy]), at, rows, cols)[0]
     )
     only = int(new_at.sum())
-    return replace(
+    counted = replace(
         shares,
         patterns=tuple(listed[:MAX_LISTED]),
         count=whole.count + only,
@@ -2269,6 +2390,7 @@ def _with_quiet(
         quiet_only=only,
         quiet_both=int(_near_candidate(first_at[:, 0], first_at[:, 1], at, rows, cols).sum()),
     )
+    return counted, (second, found)
 
 
 def _strongest(patterns: list[Pattern]) -> list[Pattern]:
@@ -2305,12 +2427,14 @@ def find_waves(
     """
     whole_rate = FALSE_RATE * WHOLE_SHARE
     left_out = invalid if clipped is None else invalid | clipped
+    made = QuietPicture(None)
     picture, reason, body = None, None, None
     if quiet:
         if left_out.size and float(np.mean(left_out)) > MAX_QUIET_HOLES:
             reason = f"more than {MAX_QUIET_HOLES:.0%} of the pixels are invalid or clipped"
         else:
-            picture, reason, body = quiet_picture(luma, ~left_out & np.isfinite(luma))
+            made = quiet_picture(luma, ~left_out & np.isfinite(luma))
+            picture, reason, body = made.picture, made.reason, made.body
     else:
         reason = "not asked for"
     plain_rate = whole_rate * (1 - QUIET_SHARE) if picture is not None else whole_rate
@@ -2322,8 +2446,21 @@ def find_waves(
         quiet_reason=reason,
         quiet_body=body,
     )
+    second = None
     if picture is not None:
-        whole = _with_quiet(whole, spec, picture, left_out, whole_rate * QUIET_SHARE)
+        whole, second = _with_quiet(whole, spec, picture, left_out, whole_rate * QUIET_SHARE)
+    # wavelimit uses the functions of this module, so it can only be loaded once this one is
+    from noise_analyzer.wavelimit import Searched, wave_limits
+
+    limits = wave_limits(
+        Searched(spec, whole, plain_rate),
+        None
+        if second is None
+        else Searched(*second, whole_rate * QUIET_SHARE, made.gain, made.kept),
+    )
+    whole = replace(whole, limits=limits)
+    # the second spectrum and the gain are as large as the picture: not kept through the tiles
+    del second, made
     part, size, total, chance = _part_patterns(luma, invalid, white, whole)
     away = _not_listed_by_the_tiles(whole.turned_away, part, size)
     whole = replace(whole, turned_away=away[:MAX_TURNED_AWAY], turned_away_count=len(away))

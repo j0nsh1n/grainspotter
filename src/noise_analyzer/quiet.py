@@ -33,11 +33,20 @@ not used (see `periodic.QUIET_LAW`). A wave keeps its place: a cosine through th
 cosine of the same frequency with a smaller amplitude, and the amplitude is taken from the picture
 itself (see `periodic._describe_in`).
 
+What a wave becomes on the way. A wave of height A, a cosine of that amplitude, is at its own bin
+of the levelled spectrum multiplied by exp(-level / 2) (the levelling), and the picture is then
+divided by the spread; the limit leaves it a share `kept` of its size (the share of the values that
+the limit did not reach, to a first order: a wave is small beside the limit). So its height in the
+returned picture is A x gain x kept, gain being, at each frequency, the product over the rounds of
+exp(-level / 2) / spread, kept the product of the rounds' shares. `wavelimit` divides by that to
+turn what the second search needs into a height in the picture itself.
+
 Blind spot: a texture that covers the whole picture with the stripe's own spacing leaves no quiet
 place, and its power at that frequency is in every ring median and every pixel's limit.
 """
 
 import math
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -106,29 +115,42 @@ def _ring_medians(power: np.ndarray, order: np.ndarray, sizes: np.ndarray) -> np
     return medians
 
 
-def quiet_picture(
-    luma: np.ndarray, valid: np.ndarray
-) -> tuple[np.ndarray | None, str | None, float | None]:
+@dataclass(frozen=True)
+class QuietPicture:
+    """What `quiet_picture` makes: the picture, or why there is none.
+
+    `body` is the spread over the root mean square of the first levelled values: 1 for a normal
+    field and less when detail makes a few values loud, which is the picture this pass is for.
+    `gain` (a number per bin of the picture's `rfft2`) and `kept` are what a wave of height A in
+    the input has become in the picture: A x gain x kept (see the module text)."""
+
+    picture: np.ndarray | None
+    reason: str | None = None
+    body: float | None = None
+    gain: np.ndarray | None = field(default=None, repr=False)
+    kept: float = 1.0
+
+
+def quiet_picture(luma: np.ndarray, valid: np.ndarray) -> QuietPicture:
     """The picture `luma` (pixels where `valid` is False are left out) with the plane taken off,
     its spectrum levelled and its values limited ROUNDS times (once above BIG_PICTURE pixels), in
-    units of its own spread, with 0 where a pixel is not valid; and the spread of its values over
-    their root mean square.
+    units of its own spread, with 0 where a pixel is not valid, with what it did to a wave.
 
-    Returns (None, reason, None) for a picture that this cannot be done to: a side under
-    MIN_SIDE, no valid pixel, more than ONE_VALUE_SHARE of the valid pixels on one value, or no
-    variation. The last value is the spread over the root mean
-    square of the first levelled values: 1 for a normal field and less when detail makes a few
-    values loud, which is the picture this pass is for.
+    The picture is None, and the reason says why, for a picture that this cannot be done to: a
+    side under MIN_SIDE, no valid pixel, more than ONE_VALUE_SHARE of the valid pixels on one
+    value, or no variation.
     """
     h, w = luma.shape
     if min(h, w) < MIN_SIDE:
-        return None, f"a side under {MIN_SIDE} pixels", None
+        return QuietPicture(None, f"a side under {MIN_SIDE} pixels")
     if not valid.any():
-        return None, "no valid pixel", None
+        return QuietPicture(None, "no valid pixel")
     seen = luma[valid]
     sample = seen[:: max(1, int(math.sqrt(seen.size / SPREAD_VALUES)) ** 2)]
     if np.unique(sample, return_counts=True)[1].max() > ONE_VALUE_SHARE * sample.size:
-        return None, f"more than {ONE_VALUE_SHARE:.0%} of the valid pixels hold one value", None
+        return QuietPicture(
+            None, f"more than {ONE_VALUE_SHARE:.0%} of the valid pixels hold one value"
+        )
     mean = float(seen.mean())
     data = np.where(valid, luma, mean).astype(np.float32) - np.float32(mean)
     data -= _smooth_part(data)
@@ -149,24 +171,29 @@ def quiet_picture(
     order = np.argsort(ring.ravel(), kind="stable")
     sizes = np.bincount(ring.ravel(), minlength=rings)
     out, body = data, 0.0
+    gain = np.ones(radius.shape, dtype=np.float32)
+    kept = 1.0
     for turn in range(ROUNDS if h * w <= BIG_PICTURE else 1):
         spectrum = np.fft.rfft2(out if turn == 0 else out * window)
         power = spectrum.real**2 + spectrum.imag**2
         medians = _ring_medians(power, order, sizes)
         seen = np.nonzero(np.isfinite(medians) & (medians > 0))[0]
         if seen.size == 0:
-            return None, "the picture does not vary", None
+            return QuietPicture(None, "the picture does not vary")
         tiny = medians[seen].max() * 1e-12
         # a ring's median stands at the middle of the ring: ring k spans radius k to k + 1
         level = np.interp(radius - 0.5, seen, np.log(np.maximum(medians[seen], tiny)))
-        spectrum *= np.exp(-level / 2).astype(np.float32)
+        scale = np.exp(-level / 2)
+        spectrum *= scale.astype(np.float32)
         levelled = np.fft.irfft2(spectrum, s=(h, w))
         values = levelled[edge][::stride, ::stride][inner[::stride, ::stride]]
         spread = float(np.median(np.abs(values)) / MAD_TO_SPREAD)
         rms = float(np.sqrt(np.mean(values * values)))
         if spread <= 0 or rms <= 0:
-            return None, "the picture does not vary", None
+            return QuietPicture(None, "the picture does not vary")
         body = body or spread / rms
         out = np.clip(levelled / spread, -LIMIT, LIMIT)
+        gain *= (scale / spread).astype(np.float32)
+        kept *= float(np.mean(np.abs(values) < LIMIT * spread))
     out[~valid] = 0.0
-    return out, None, body
+    return QuietPicture(out, None, body, gain, kept)

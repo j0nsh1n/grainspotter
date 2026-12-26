@@ -24,6 +24,7 @@ from noise_analyzer.result import Result
 from noise_analyzer.spectrumimage import render_spectrum
 from noise_analyzer.stray import StrayPixels, stray_block
 from noise_analyzer.strayimage import render_stray_map
+from noise_analyzer.wavelimit import limit_words
 
 
 def _describe(image: WorkingImage) -> str:
@@ -258,6 +259,8 @@ def waves_line(label: str, waves: Waves, result: Result, scale: float | None) ->
                 "(the scene's loud places held down)"
             )
         head = f"{label}: {waves.count} found; " + "; ".join(shown) + tail
+    if words := limit_words(waves.limits, scale):
+        head += f"; {words}"
     return _with_checks(head, result)
 
 

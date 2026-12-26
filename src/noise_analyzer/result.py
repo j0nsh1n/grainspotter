@@ -7,6 +7,10 @@ from typing import Any
 from noise_analyzer.checks import failed_of, kind_of
 from noise_analyzer.readings import READINGS
 
+# A detail is a number, a text, nothing, or a list of entries of such values (the limit of the
+# weakest wave found, band by band).
+Detail = float | int | str | list[dict[str, float | int | str | None]] | None
+
 
 @dataclass(frozen=True)
 class Check:
@@ -43,7 +47,7 @@ class Result:
     unit: str
     spread: float | None = None
     checks: tuple[Check, ...] = ()
-    details: Mapping[str, float | int | str | None] = field(default_factory=dict)
+    details: Mapping[str, Detail] = field(default_factory=dict)
     blind_spots: tuple[str, ...] = ()
 
     @property

@@ -120,7 +120,7 @@ def render_noise_curve(
     step = 19
     line = None
     if gain.value is not None:
-        line = (float(gain.details["slope"] or 0), float(gain.details["intercept"] or 0))  # type: ignore[arg-type]
+        line = (float(gain.details["slope"] or 0), float(gain.details["intercept"] or 0))  # ty: ignore[invalid-argument-type]
     title = _wrap(f"noise against brightness{(', ' + name) if name else ''}", font, WIDTH - 8)
     lines = [
         *title,

@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/math-walkthrough.html`, the maths of every reading step by step.
 - Warnings where a reading cannot see: the share of the picture where a wrong pixel would not show, strong
   peaks turned away as the streak of an edge, small marks that fool the second noise reading.
+- How faint a stripe can be and still be found: for each picture, the height a wave over the whole picture
+  needs for 19 of 20 such waves to be found, for periods of 2 to 5, 5 to 10, 10 to 20 and 20 to 40 pixels.
+  It is in the report (`weakest_wave_found_19_of_20`, also for `periodic_peaks_added`) and at the end of the
+  printed line. It is a stated limit, not a check; a wave in a part of the picture and lines on every n-th
+  row are not covered.
 
 ### Changed
 - A failed check now means one of two things, and the report and the printed lines say which. "May be

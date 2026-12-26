@@ -41,6 +41,7 @@ PA = "patches.py"
 QU = "quiet.py"
 PD = "periodic_added.py"
 CK = "checks.py"
+WL = "wavelimit.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -1498,6 +1499,17 @@ BREAKS = [
     ('missing: no reason from the failed checks', [(C, '    failed = [plain_of(c.name) for c in result.checks if not c.passed]\n    return "; ".join(failed) or "no reason given"', '    return "no reason given"')]),
     ('missing: the reading\'s own reason is not used', [(C, '    reason = result.details.get("reason")\n    if reason:\n        return str(reason)\n', '')]),
     ('missing: the report does not say what no value means', [(CK, 'A reading with no value was not measured', 'A reading with a value was measured')]),
+    # the weakest wave found 19 times in 20
+    ('weakest wave: the stated height is the median of the places, not 19 in 20', [(WL, 'SHARE = 0.95\n', 'SHARE = 0.5\n')]),
+    ('weakest wave: the line test is left out of the power a bin needs', [(WL, '        need = np.maximum(need, both)\n', '        pass\n')]),
+    ('weakest wave: the ring test is left out of the power a bin needs', [(WL, '    need = np.maximum(need, _ring_bar(chance) * _ring_test(spec.power, v, u, rows, cols))\n', '')]),
+    ('weakest wave: the strongest bin within the merge is left out', [(WL, '                need = np.maximum(need, _gather(spec.power, v + dv, u + du, rows, cols))\n', '                pass\n')]),
+    ('weakest wave: what the bin holds already is forgotten', [(WL, '    a = np.sqrt(spec.power[np.mod(v, spec.rows), u])\n', '    a = 0 * np.sqrt(spec.power[np.mod(v, spec.rows), u])\n')]),
+    ('weakest wave: the second search is not counted', [(WL, '            heights = np.minimum(heights, again)\n', '            heights = heights\n')]),
+    ('weakest wave: the height of the second search is not turned back to the picture', [(WL, ' / (second.gain[np.mod(v, rows), u] * second.kept)', '')]),
+    ('weakest wave: the draw is not fixed', [(WL, 'rng = np.random.default_rng(SEED)', 'rng = np.random.default_rng()')]),
+    ('weakest wave: a band of few places gets a number', [(WL, 'MIN_PLACES = 100\n', 'MIN_PLACES = 1\n')]),
+    ('weakest wave: the gain of the quiet picture leaves out the spread', [(QU, '        gain *= (scale / spread).astype(np.float32)\n', '        gain *= scale.astype(np.float32)\n')]),
 ]  # fmt: skip
 
 

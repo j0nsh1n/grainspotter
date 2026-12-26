@@ -76,7 +76,8 @@ def test_the_quiet_picture_is_limited_to_the_limit_and_zero_where_a_pixel_is_not
     luma = disc_scene(1)
     valid = np.ones(luma.shape, bool)
     valid[40:60, 100:140] = False
-    out, reason, body = quiet_picture(luma, valid)
+    made = quiet_picture(luma, valid)
+    out, reason, body = made.picture, made.reason, made.body
     assert reason is None and out is not None and out.shape == luma.shape
     assert np.isfinite(out).all() and np.abs(out).max() <= 2.5
     assert not out[~valid].any()
@@ -87,7 +88,8 @@ def test_the_quiet_picture_is_limited_to_the_limit_and_zero_where_a_pixel_is_not
 
 def test_the_spread_of_the_values_is_one_after_the_levelling_of_noise():
     luma = noise((256, 256), 5, 7.0)
-    out, _, body = quiet_picture(luma, np.ones(luma.shape, bool))
+    made = quiet_picture(luma, np.ones(luma.shape, bool))
+    out, body = made.picture, made.body
     assert out is not None and body == pytest.approx(1.0, abs=0.1)
     inside = out[20:-20, 20:-20]
     assert np.median(np.abs(inside)) / 0.6745 == pytest.approx(1.0, abs=0.1)
@@ -95,7 +97,7 @@ def test_the_spread_of_the_values_is_one_after_the_levelling_of_noise():
 
 def test_a_wave_keeps_its_frequency_through_the_levelling_and_the_limit():
     luma = disc_scene(2) + stripe((256, 320), 20.0)
-    out, _, _ = quiet_picture(luma, np.ones(luma.shape, bool))
+    out = quiet_picture(luma, np.ones(luma.shape, bool)).picture
     assert out is not None
     spectrum = np.abs(np.fft.rfft2(out * np.outer(np.hanning(256), np.hanning(320))))
     v, u = np.unravel_index(np.argmax(spectrum[:, 8:]), spectrum[:, 8:].shape)
@@ -110,10 +112,10 @@ def test_a_plane_and_a_gentle_vignette_are_taken_off_before_the_edge_is_tapered(
     plane = 0.5 * xx + 0.3 * yy
     vignette = 60 * np.cos(np.pi * (xx / 240)) * np.cos(np.pi * (yy / 200))
     plain = noise((200, 240), 6, 2.0)
-    without = quiet_picture(plain, np.ones(plain.shape, bool))[0]
+    without = quiet_picture(plain, np.ones(plain.shape, bool)).picture
     assert without is not None
     for smooth in (plane, vignette):
-        got = quiet_picture(plain + smooth, np.ones(plain.shape, bool))[0]
+        got = quiet_picture(plain + smooth, np.ones(plain.shape, bool)).picture
         assert got is not None
         # a smooth part inside the lowest cosines leaves the levelled values as they were, bar
         # the little of it that a cosine series of 8 terms does not hold
@@ -122,14 +124,15 @@ def test_a_plane_and_a_gentle_vignette_are_taken_off_before_the_edge_is_tapered(
 
 @pytest.mark.parametrize("shape", [(20, 300), (300, 20), (31, 31)])
 def test_a_side_under_32_pixels_has_no_quiet_picture_and_says_so(shape):
-    out, reason, _ = quiet_picture(noise(shape, 1), np.ones(shape, bool))
+    made = quiet_picture(noise(shape, 1), np.ones(shape, bool))
+    out, reason = made.picture, made.reason
     assert out is None and "32" in reason
 
 
 def test_a_constant_picture_or_one_with_no_valid_pixel_has_no_quiet_picture():
     flat = np.full((64, 64), 90.0)
-    assert quiet_picture(flat, np.ones(flat.shape, bool))[0] is None
-    assert quiet_picture(noise((64, 64), 1), np.zeros((64, 64), bool))[1] == "no valid pixel"
+    assert quiet_picture(flat, np.ones(flat.shape, bool)).picture is None
+    assert quiet_picture(noise((64, 64), 1), np.zeros((64, 64), bool)).reason == "no valid pixel"
 
 
 def test_a_very_wide_picture_and_a_tiny_one_are_searched_without_a_quiet_pass_failing():
@@ -356,9 +359,9 @@ def ring_unevenness(out):
 def test_two_rounds_of_levelling_leave_the_rings_flatter_than_one(monkeypatch):
     luma, valid = disc_scene(5), np.ones((256, 320), bool)
     monkeypatch.setattr(quiet_module, "ROUNDS", 1)
-    one = ring_unevenness(quiet_picture(luma, valid)[0])
+    one = ring_unevenness(quiet_picture(luma, valid).picture)
     monkeypatch.setattr(quiet_module, "ROUNDS", 2)
-    two = ring_unevenness(quiet_picture(luma, valid)[0])
+    two = ring_unevenness(quiet_picture(luma, valid).picture)
     # the limit takes power from the loud rings, so one round leaves them uneven (2.6 here)
     assert two < 0.8 * one
 
@@ -366,16 +369,16 @@ def test_two_rounds_of_levelling_leave_the_rings_flatter_than_one(monkeypatch):
 def test_a_picture_of_more_than_the_big_size_is_levelled_once(monkeypatch):
     luma, valid = disc_scene(5), np.ones((256, 320), bool)
     monkeypatch.setattr(quiet_module, "ROUNDS", 1)
-    once = quiet_picture(luma, valid)[0]
+    once = quiet_picture(luma, valid).picture
     monkeypatch.setattr(quiet_module, "ROUNDS", 2)
     monkeypatch.setattr(quiet_module, "BIG_PICTURE", 1000)
-    assert np.array_equal(quiet_picture(luma, valid)[0], once)
+    assert np.array_equal(quiet_picture(luma, valid).picture, once)
 
 
 def test_the_edge_is_tapered_so_that_a_wave_cut_by_the_frame_does_not_make_the_edge_loud():
     yy, xx = grid((256, 320))
     luma = noise((256, 320), 3, 2.0) + 40 * np.cos(2 * np.pi * (12.5 * xx / 320 + 9.3 * yy / 256))
-    out = quiet_picture(luma, np.ones(luma.shape, bool))[0]
+    out = quiet_picture(luma, np.ones(luma.shape, bool)).picture
     edge = np.concatenate(
         [out[:2].ravel(), out[-2:].ravel(), out[:, :2].ravel(), out[:, -2:].ravel()]
     )
@@ -387,7 +390,7 @@ def test_the_edge_is_tapered_so_that_a_wave_cut_by_the_frame_does_not_make_the_e
 def test_the_spread_is_read_from_the_median_not_from_the_loud_values():
     luma = noise((256, 256), 5, 7.0)
     luma[100:140, 100:140] += 400.0
-    out = quiet_picture(luma, np.ones(luma.shape, bool))[0]
+    out = quiet_picture(luma, np.ones(luma.shape, bool)).picture
     # a few loud values do not widen the spread: the quiet noise reads near 1 spread
     quiet_part = out[170:240, 20:90]
     assert np.median(np.abs(quiet_part)) / 0.6745 == pytest.approx(1.0, abs=0.25)
@@ -487,11 +490,13 @@ def one_value_picture(share, seed=1, shape=(96, 128)):
 
 def test_a_picture_with_over_half_the_pixels_on_one_value_has_no_second_picture_and_says_so():
     valid = np.ones((96, 128), bool)
-    out, reason, body = quiet_picture(one_value_picture(0.6), valid)
+    made = quiet_picture(one_value_picture(0.6), valid)
+    out, reason, body = made.picture, made.reason, made.body
     assert out is None and body is None
     assert reason == f"more than {ONE_VALUE_SHARE:.0%} of the valid pixels hold one value"
     # a little under the share, the second picture is made as before
-    out, reason, _ = quiet_picture(one_value_picture(0.3), valid)
+    made = quiet_picture(one_value_picture(0.3), valid)
+    out, reason = made.picture, made.reason
     assert out is not None and reason is None
 
 
@@ -500,7 +505,7 @@ def test_the_share_is_counted_over_the_valid_pixels_only():
     valid = np.ones(luma.shape, bool)
     luma[:, :80] = 100.0
     valid[:, :80] = False
-    assert quiet_picture(luma, valid)[0] is not None
+    assert quiet_picture(luma, valid).picture is not None
 
 
 @pytest.mark.parametrize("sigma", [0.35, 0.5])
