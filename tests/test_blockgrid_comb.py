@@ -52,9 +52,10 @@ def test_the_comb_finds_a_jpeg_grid_that_the_borders_do_not_and_the_block_says_s
     assert block["jpeg_grid"]["cut_from_the_left"] == 5
     assert reading.details["jpeg_grid_found_by"] == "comb"
     assert reading.details["jpeg_comb_found"] is True and reading.details["jpeg_comb_z"] > 7
-    assert reading.value is not None and reading.value >= 0
-    assert reading.checks_passed
-    assert "found by the comb" in line
+    # at quality 98 the borders show no excess at the comb's place: no strength, not 0
+    assert reading.value is None and reading.details["strength_reason"]
+    assert all(c.passed for c in reading.checks)
+    assert "found by the comb" in line and "no strength" in line
 
 
 def test_a_grid_that_both_find_at_one_place_is_said_to_be_found_by_both():
@@ -129,13 +130,39 @@ def test_the_comb_gives_the_direction_the_borders_do_not_find():
     assert grid.found_by == "both"
 
 
-@pytest.mark.parametrize("cut_left,cut_top", [(0, 0), (3, 5), (7, 2)])
-def test_a_comb_strength_is_never_below_zero(cut_left, cut_top):
+def lowest_cut(axis):
+    """The cut whose group of borders has the smallest mean jump: no excess there."""
+    stat = next(s for s in axis.per_period if s.period == JPEG_TILE)
+    return (JPEG_TILE - 1 - int(np.argmin(stat.means))) % JPEG_TILE
+
+
+def test_a_grid_the_comb_alone_found_with_no_excess_at_the_borders_has_no_strength():
+    # noise: the comb's place is the one with the least jump, so 0 or less, and 0 would say that
+    # there is no grid, so there is no strength
     luma = 128.0 + 5 * np.random.default_rng(10).standard_normal((300, 400))
+    image = working(luma)
+    alone = borders_alone(image)
+    cut_left, cut_top = lowest_cut(alone.columns), lowest_cut(alone.rows)
     grid = find_grid(luma, np.zeros(luma.shape, bool), 255.0, comb_at(cut_left, cut_top))
-    assert grid.period == JPEG_TILE and grid.strength is not None and grid.strength >= 0
+    assert grid.period == JPEG_TILE and grid.found_by == "comb"
     assert (grid.cut_left, grid.cut_top) == (cut_left, cut_top)
-    assert grid.found_by == "comb"
+    assert grid.strength is None and grid.spread is None
+    assert "no jump excess at the comb's place" in (grid.strength_reason or "")
+    reading = grid_reading(grid, image)
+    assert reading.value is None and reading.spread is None
+    assert reading.details["strength"] is None
+    assert "no jump excess" in reading.details["strength_reason"]
+    block = grid_block(grid, image)
+    assert block["found"] and block["strength"] is None
+    assert block["jpeg_grid"]["strength"] is None
+    line = grid_line(grid, reading)
+    assert "no strength (the borders of the" in line and "not measured" not in line
+
+
+def test_a_grid_with_an_excess_at_the_borders_keeps_its_strength_and_no_reason():
+    luma = tiles((384, 512), 8, 2.0, 2.0, 7, left=3, top=5)
+    grid = find_grid(luma, np.zeros(luma.shape, bool), 255.0, comb_at(3, 5))
+    assert grid.strength is not None and grid.strength > 0 and grid.strength_reason is None
 
 
 def test_a_comb_settles_an_8_that_the_borders_refused_for_a_repeat_of_16_px():
@@ -159,12 +186,12 @@ def test_a_scene_that_repeats_is_read_as_a_jpeg_only_when_it_was_one(period):
     assert grid.found_by in ("comb", "both") and not grid.refused
 
 
-def test_a_picture_saved_twice_shows_the_grid_of_the_last_save():
-    first = jpeg(smooth_scene(15), 95)
-    second = jpeg(np.ascontiguousarray(first[2:, 3:]), 85)
+def test_a_picture_saved_at_75_and_then_95_shows_the_grid_of_the_first_save():
+    first = jpeg(smooth_scene(15), 75)
+    second = jpeg(np.ascontiguousarray(first[2:, 3:]), 95)
     grid, _, block, _ = measured(second[4:, 1:])
-    assert (grid.period, grid.cut_left, grid.cut_top) == (JPEG_TILE, 1, 4)
-    assert block["jpeg_grid"]["cut_from_the_left"] == 1
+    assert (grid.period, grid.cut_left, grid.cut_top) == (JPEG_TILE, 4, 6)
+    assert block["jpeg_grid"]["cut_from_the_left"] == 4
 
 
 def test_a_jpeg_enlarged_one_and_a_half_times_has_no_grid_of_8_and_the_comb_found_none():
@@ -188,4 +215,4 @@ def test_the_block_names_the_combs_numbers_and_the_rate_it_was_set_for():
 
 
 def test_the_version_of_the_reading_is_the_one_after_the_comb_was_joined():
-    assert READINGS["block_grid"].version == 3
+    assert READINGS["block_grid"].version == 4

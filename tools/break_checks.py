@@ -1245,7 +1245,7 @@ BREAKS = [
     ('comb: z not scaled to a standard deviation', [(DC, ' / 0.6745 + 1e-9', ' + 1e-9')]),
     ('comb: the cut from the top is the start row', [(DC, 'return None if self.start_row is None else (JPEG_TILE - self.start_row) % JPEG_TILE', 'return self.start_row')]),
     ('comb: the cut from the left is the start column', [(DC, 'return None if self.start_col is None else (JPEG_TILE - self.start_col) % JPEG_TILE', 'return self.start_col')]),
-    ('comb: R without the root of the count', [(DC, 'sums.mean_cos * np.sqrt(sums.counts / 2)', 'sums.mean_cos')]),
+    ('comb: R without the root of the count', [(DC, 'sums.mean_cos * np.sqrt(2 * sums.counts)', 'sums.mean_cos')]),
     ('comb: the angle is half a turn per step', [(DC, '    angle = (2 * np.pi / STEPS).astype(np.float32)\n', '    angle = (np.pi / STEPS).astype(np.float32)\n')]),
     ('comb: the high frequencies are read', [(DC, 'FREQUENCIES = tuple((u, v) for u in range(8) for v in range(8) if 1 <= u + v <= 7)\n', 'FREQUENCIES = tuple((u, v) for u in range(8) for v in range(8) if 8 <= u + v <= 12)\n')]),
     ('comb: the draw leaves places out of the picture', [(DC, '    rows, cols = (height - 8) // 8, (width - 8) // 8\n', '    rows, cols = height // 8, width // 8\n')]),
@@ -1259,9 +1259,14 @@ BREAKS = [
     ('join: a disagreement does not fail the check', [(BG, '        not grid.conflicts,\n', '        True,\n')]),
     ('join: a grid only the comb found is said to be the borders\'', [(BG, 'eight=None, found_by="comb", disagreement=said,', 'eight=None, found_by="borders", disagreement=said,')]),
     ('join: the block does not say who found the grid', [(BG, '        "found_by": grid.found_by,\n', '        "found_by": None,\n')]),
-    ('join: the strength at the comb\'s place can go below 0', [(BG, '        strength = max(float(stat.means[offset]) / reference - 1, 0.0)\n', '        strength = float(stat.means[offset]) / reference - 1\n')]),
+    ('join: a grid the comb alone found with no excess has 0 for its strength', [(BG, '    strength, spread, groups, tallest, lower = None, None, (), None, False\n', '    strength, spread, groups, tallest, lower = 0.0, 0.0, (), None, False\n')]),
+    ('join: a strength below zero is kept at the comb\'s place', [(BG, '        if excess > 0:\n', '        if True:\n')]),
+    ('join: no strength is left without its reason', [(BG, '            why = f"the borders of the {axis.name} show no jump excess at the comb\'s place"\n', '            why = None\n')]),
+    ('join: the reading\'s strength is the mean of nothing when no axis has one', [(BG, '        float(np.mean(strengths)) if strengths else None,\n', '        float(np.mean(strengths or [0.0])),\n')]),
+    ('join: the line formats a strength that is None', [(C, '            if grid.strength is None\n', '            if False\n')]),
+    ('join: the reading does not give the reason for a missing strength', [(BG, '        "strength_reason": grid.strength_reason,\n', '        "strength_reason": None,\n')]),
     ('join: a refused 8 is said though the comb settled it', [(BG, '        if f.period == JPEG_TILE and f.significant:\n            continue\n', '        if False:\n            continue\n')]),
-    ('join: version of block_grid left at 2', [(RD, '    "block_grid": Reading(\n        3,', '    "block_grid": Reading(\n        2,')]),
+    ('join: version of block_grid left at 3', [(RD, '    "block_grid": Reading(\n        4,', '    "block_grid": Reading(\n        3,')]),
 ]  # fmt: skip
 
 

@@ -10,10 +10,10 @@ docs/research/compression-artifacts.md.
 
 For one frequency and one step s, over n coefficients C, the sum of cos(2 pi C / s) has mean 0
 and variance n / 2 when C is spread evenly over a step, so R = sqrt(2 / n) * sum cos(2 pi C / s)
-has mean 0 and variance 1 without a comb, and sqrt(n / 2) * exp(-2 pi^2 0.29^2 / s^2) with one
-when s is Q or Q divided by a whole number (a multiple of Q is no comb). s runs over 2 to 24: a
-Q above 24 shows through its divisors that are in range, and a step of 1 has no comb to find (a
-whole number is on every multiple of 1).
+= sqrt(2 n) * mean cos has mean 0 and variance 1 without a comb, and sqrt(2 n) * exp(-2 pi^2
+0.29^2 / s^2) with one when s is Q or Q divided by a whole number (a multiple of Q is no comb). s
+runs over 2 to 24: a Q above 24 shows through its divisors that are in range, and a step of 1 has
+no comb to find (a whole number is on every multiple of 1).
 
 Which values count for s: those of at least max(1, s / 2) in size. A value under 1 agrees with
 every step; one under s / 2 is where a comb puts its zero, so it carries no word on the comb and
@@ -45,9 +45,11 @@ not the analyzer's own weights; a grey picture is its own brightness. A tile tha
 channel at 0 or 255 (clipped, so not on the comb) or an invalid pixel is left out of the place it
 is in. The tiles are a fixed draw from the picture (the same picture gives the same tiles).
 Blind spots: any resizing, blurring or editing after the JPEG fills the comb in; a picture saved
-twice shows the grid of the last save (the first only as a weaker comb at another place); and a
-picture with too little detail has too few coefficients to say anything, which is reported as
-unknown with its reason, not as no grid.
+twice shows the grid of the save whose comb is stronger, which is often the coarser one (the
+lower quality), not the last: quality 75 and then 95 shows the first save's grid (12 of 12
+pictures), the other save only as a weaker comb at its own place; and a picture with too little
+detail has too few coefficients to say anything, which is reported as unknown with its reason,
+not as no grid.
 """
 
 from dataclasses import dataclass
@@ -73,14 +75,15 @@ MIN_TILES = 100
 BAR = 7.0
 FALSE_RATE = 0.01
 CALIBRATION = (
-    "made scenes (smooth, shapes, clouds, grain, glyphs; grey and colour; noise 0 to 8; 8-bit; "
-    "seeds from 70000), none ever in a JPEG, 512 x 640 at a random crop: 300 of them for the "
-    "bar, of which 289 could be read and the highest z was 6.09 (99th percentile 4.6), and 300 "
-    "others to check it (288 read, highest 4.23); 300 at 136 x 136 (281 read, highest 4.34); 300 "
-    "that were saved at quality 60 to 98 and enlarged 1.5 times (292 read, highest 3.81). The "
-    "z of the 289 falls off by about 2.1 for every tenfold fewer pictures, which puts the bar of "
-    "7 near 1 in 1000 pictures, a tenth of FALSE_RATE; none of the 1,150 read in the other sets "
-    "was over 6.1"
+    "1,150 pictures were read, of 1,200 made scenes of five kinds (smooth ramps and blobs, "
+    "shapes, clouds, grain and glyphs; grey and colour; noise 0 to 8; 8-bit; seeds from 70000), "
+    "never in a JPEG, except that the last set was saved as one and then enlarged. The bar was "
+    "set on 289 read of 300 at 512 x 640 (random crops): the highest z was 6.09 and the 99th "
+    "percentile 4.6. The other 861 checked it and set nothing: 288 read of 300 more at 512 x 640 "
+    "(highest 4.23), 281 of 300 at 136 x 136 (highest 4.34), and 292 of 300 saved as JPEG at "
+    "quality 60 to 98 and enlarged 1.5 times (highest 3.81). The z of the 289 falls off by "
+    "about 2.1 for every tenfold fewer pictures, which puts the bar of 7 near 1 in 1000 "
+    "pictures, a tenth of FALSE_RATE; none of the 861 was over 4.4"
 )
 # The draw of tiles is the same for the same picture.
 DRAW_SEED = 0
@@ -180,8 +183,8 @@ def place_scores(sums: PlaceSums) -> tuple[np.ndarray, int]:
     """The score of each of the 64 places as an 8 x 8 table, and how many frequencies had enough
     values at the middle place to be read at all."""
     enough = sums.counts >= MIN_VALUES
-    # R = sqrt(2 / n) * sum cos = sqrt(n / 2) * mean cos
-    r = np.where(enough, sums.mean_cos * np.sqrt(sums.counts / 2), 0.0)
+    # R = sqrt(2 / n) * sum cos = sqrt(2 n) * mean cos, which has variance 1 without a comb
+    r = np.where(enough, sums.mean_cos * np.sqrt(2 * sums.counts), 0.0)
     best = (r - np.median(r, axis=0)).max(axis=2)
     usable = int((enough.any(axis=2).mean(axis=0) > 0.5).sum())
     score = np.sort(best, axis=1)[:, -BEST:].mean(axis=1)

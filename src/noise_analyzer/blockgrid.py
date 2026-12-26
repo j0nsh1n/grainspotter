@@ -134,8 +134,9 @@ BLIND_SPOTS = (
     "DCT comb settles it when the picture is an 8-bit JPEG that was not changed since",
     "a JPEG that was resized, blurred, sharpened or edited after it was saved: the comb of its "
     "rounding is filled in, so only the borders can find the grid, if any is left",
-    "a picture saved as JPEG twice: the comb shows the grid of the last save, and the borders "
-    "show the stronger of the two",
+    "a picture saved as JPEG twice: the comb shows the grid of the save with the stronger comb, "
+    "often the coarser (lower quality) one, not the last (quality 75 then 95 shows the first), "
+    "and the borders show the stronger of the two",
     "a JPEG with too little detail (a smooth ramp or sky, a flat graphic) for the comb to read; "
     "it is then unknown, with its reason, which is not the same as no grid",
     "a JPEG at a quality so low that its steps are mostly over 24, where the comb is weak and "
@@ -220,6 +221,9 @@ class AxisGrid:
     # two put it at different places, what each said (the cut is then the comb's).
     found_by: str | None = None
     disagreement: str | None = None
+    # Why a grid of 8 has no strength (the comb found it where the borders show no excess); the
+    # strength is then None, since 0 means that there is no grid.
+    strength_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -273,6 +277,8 @@ class BlockGrid:
     comb: CombGrid | None = None
     found_by: str | None = None
     conflicts: tuple[str, ...] = ()
+    # Why the grid has no strength although it was found (see AxisGrid), or None.
+    strength_reason: str | None = None
 
 
 def _tail(z: float) -> float:
@@ -740,9 +746,10 @@ def _comb_axis(axis: AxisGrid, cut: int | None, comb: CombGrid, floor: float) ->
     (`disagreement`, with both cuts), the reading's note says so and a check fails. Any other
     direction takes the comb's 8, also when the borders showed another period or refused an 8
     for the scene's repetition: the comb is the tile's own rounding and a repetition cannot fake
-    it. Its strength is the borders' own at the comb's place (a ratio, at least 0), with the
-    spread of the 8's tallest group, since the comb does not measure jumps; z and bar are the
-    comb's."""
+    it. Its strength is the borders' own at the comb's place (a ratio over 0), with the spread of
+    the 8's tallest group, since the comb does not measure jumps; where the borders show no
+    excess at that place the strength is None with its reason, not 0, which would say that
+    there is no grid. z and bar are the comb's."""
     if cut is None:
         return axis
     said = None
@@ -752,20 +759,22 @@ def _comb_axis(axis: AxisGrid, cut: int | None, comb: CombGrid, floor: float) ->
         said = f"in the {axis.name} the borders put a cut of {axis.cut} and the comb one of {cut}"
     offset = (JPEG_TILE - 1 - cut) % JPEG_TILE
     stat = next((s for s in axis.per_period if s.period == JPEG_TILE), None)
-    strength, spread, groups, tallest, lower = 0.0, 0.0, (), None, False
+    strength, spread, groups, tallest, lower = None, None, (), None, False
+    why = f"the borders of the {axis.name} were not read at period 8"
     if stat is not None:
         reference = max(float(np.median(np.delete(stat.means, offset))), floor)
-        strength = max(float(stat.means[offset]) / reference - 1, 0.0)
-        spread, groups, tallest = (
-            stat.spread,
-            tuple(float(v) for v in stat.means),
-            float(stat.means[offset]),
-        )
+        excess = float(stat.means[offset]) / reference - 1
+        groups, tallest = tuple(float(v) for v in stat.means), float(stat.means[offset])
         lower = reference <= floor
+        if excess > 0:
+            strength, spread, why = excess, stat.spread, None
+        else:
+            why = f"the borders of the {axis.name} show no jump excess at the comb's place"
     return replace(
         axis, bar=comb.bar, period=JPEG_TILE, offset=offset, cut=cut, strength=strength,
         spread=spread, z=comb.z, significant=True, groups=groups, tallest=tallest,
         lower_bound=lower, from_the_other=False, eight=None, found_by="comb", disagreement=said,
+        strength_reason=why,
     )  # fmt: skip
 
 
@@ -806,17 +815,18 @@ def _best_z(axes: list[AxisGrid], period: int | None) -> float:
 
 def _summary(
     axes: list[AxisGrid],
-) -> tuple[float, float, int | None, int | None, str]:
-    """The strength with its spread, the cut from the left and from the top, and the direction
-    of the axes that show one period."""
+) -> tuple[float | None, float | None, int | None, int | None, str]:
+    """The strength with its spread (None when no axis has one), the cut from the left and from
+    the top, and the direction of the axes that show one period."""
     strengths = [a.strength for a in axes if a.strength is not None]
     spreads = [a.spread for a in axes if a.spread is not None]
     left = next((a.cut for a in axes if a.name == "columns"), None)
     top = next((a.cut for a in axes if a.name == "rows"), None)
     direction = "both" if len(axes) == 2 else axes[0].name
     return (
-        float(np.mean(strengths)), math.sqrt(sum(s * s for s in spreads)) / len(spreads), left,
-        top, direction,
+        float(np.mean(strengths)) if strengths else None,
+        math.sqrt(sum(s * s for s in spreads)) / len(spreads) if spreads else None,
+        left, top, direction,
     )  # fmt: skip
 
 
@@ -883,6 +893,8 @@ def _combine(
             for period in sorted({a.period for a in shown}, key=lambda q: -_best_z(shown, q)):
                 kept = [a for a in shown if a.period == period]
                 o_value, o_spread, o_left, o_top, o_direction = _summary(kept)
+                # periods other than 8 come from the borders alone, which always measure one
+                assert o_value is not None and o_spread is not None
                 others.append(OtherGrid(
                     period or 0, o_direction, o_value, o_spread, o_left, o_top,
                     any(a.lower_bound for a in kept),
@@ -926,6 +938,9 @@ def _combine(
             )
             if t
         )
+    why = "; ".join(dict.fromkeys(a.strength_reason for a in same if a.strength_reason))
+    if value is not None or lead.period != JPEG_TILE:
+        why = ""
     sources = {a.found_by or "borders" for a in same}
     found_by = None if lead.period != JPEG_TILE else sources.pop() if len(sources) == 1 else "both"
     note = "; ".join(t for t in (note, _refusal_note(refused)) if t)
@@ -933,7 +948,7 @@ def _combine(
         rows, cols, columns, rows_axis, lead.period, direction, value, spread, left, top, note,
         quiet, any(a.lower_bound for a in same), tried, tile_tried, other,
         any(h for a, h in zip((columns, rows_axis), hidden, strict=True) if a in same), refused,
-        tuple(others), comb, found_by, conflicts,
+        tuple(others), comb, found_by, conflicts, why or None,
     )  # fmt: skip
 
 
@@ -974,6 +989,7 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
         "period": grid.period,
         "direction": grid.direction,
         "strength": grid.strength if tested and not quiet else None,
+        "strength_reason": grid.strength_reason,
         "cut_from_the_left": grid.cut_left,
         "cut_from_the_top": grid.cut_top,
         "grid_starts_at_column": starts_at(grid.cut_left, grid.period),

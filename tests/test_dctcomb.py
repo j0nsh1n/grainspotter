@@ -147,7 +147,7 @@ def test_a_narrow_spread_of_values_does_not_look_like_a_comb():
 def test_what_every_place_shares_is_taken_out_of_the_score():
     # every place has a mean cosine of 0.5 at every frequency and step, a bias that is no comb;
     # the planted place has 0.9 at one step of each frequency. With 400 values each, the excess
-    # over the middle place is (0.9 - 0.5) * sqrt(400 / 2) at the planted place and 0 elsewhere.
+    # over the middle place is (0.9 - 0.5) * sqrt(2 * 400) at the planted place and 0 elsewhere.
     places, frequencies, steps = 64, len(FREQUENCIES), len(STEPS)
     mean_cos = np.full((places, frequencies, steps), 0.5)
     mean_cos[3 * JPEG_TILE + 6, :, 5] = 0.9
@@ -155,7 +155,7 @@ def test_what_every_place_shares_is_taken_out_of_the_score():
     sums = dctcomb.PlaceSums(mean_cos, counts, np.full(places, 700))
     table, usable = dctcomb.place_scores(sums)
     assert usable == frequencies
-    want = 0.4 * math.sqrt(200)
+    want = 0.4 * math.sqrt(800)
     assert table[3, 6] == pytest.approx(want)
     assert np.delete(table.ravel(), 3 * JPEG_TILE + 6) == pytest.approx(0.0)
 
@@ -201,13 +201,25 @@ def test_a_picture_that_was_saved_at_every_place_is_found_at_each():
             assert got.found and (got.cut_left, got.cut_top) == (cut_left, cut_top)
 
 
-def test_the_last_save_of_a_picture_saved_twice_shows():
-    scene = smooth_scene(15)
-    first = jpeg(scene, 95)
-    # cut by (3, 2) and saved again, so the second grid starts at the corner; then cut by (1, 4)
-    second = jpeg(np.ascontiguousarray(first[2:, 3:]), 85)
-    final = second[4:, 1:]
-    got = read(final)
+def saved_twice(seed, first_quality, last_quality):
+    """A scene saved, cut by (3, 2) and saved again so that the second grid starts at the
+    corner, then cut by (1, 4): the last save's grid is at a cut of (1, 4) and the first's at
+    (4, 6)."""
+    first = jpeg(smooth_scene(seed), first_quality)
+    second = jpeg(np.ascontiguousarray(first[2:, 3:]), last_quality)
+    return second[4:, 1:]
+
+
+@pytest.mark.parametrize("seed", range(15, 21))
+def test_a_picture_saved_at_75_and_then_95_shows_the_grid_of_the_first_save(seed):
+    # the stronger comb is the coarser save's, which is the first here, not the last
+    got = read(saved_twice(seed, 75, 95))
+    assert got.found and (got.cut_left, got.cut_top) == (4, 6)
+
+
+@pytest.mark.parametrize("seed", range(15, 21))
+def test_a_picture_saved_at_95_and_then_75_shows_the_grid_of_the_last_save(seed):
+    got = read(saved_twice(seed, 95, 75))
     assert got.found and (got.cut_left, got.cut_top) == (1, 4)
 
 

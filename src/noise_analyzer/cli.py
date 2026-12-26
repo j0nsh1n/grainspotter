@@ -199,7 +199,7 @@ def grid_line(grid: BlockGrid, result: Result) -> str:
     none. Only the cut modulo the period is known, so a cut is spoken of for a period of 8
     alone, the tile of a JPEG, and says it may be more by a whole number of tiles."""
     failed = [c.name for c in result.checks if not c.passed]
-    if result.value is None:
+    if result.value is None and grid.period is None:
         return f"block grid: not measured ({', '.join(failed)})"
     if grid.period is None:
         eight = "" if grid.tile_tried else "; 8, the size of a JPEG tile, was not among them"
@@ -216,6 +216,11 @@ def grid_line(grid: BlockGrid, result: Result) -> str:
             starts.append(f"row {starts_at(grid.cut_top, grid.period)}")
         spread = "" if grid.spread is None else f" +- {grid.spread:.2g}"
         low = " at least" if grid.lower_bound else ""
+        strength = (
+            f"no strength ({grid.strength_reason})"
+            if grid.strength is None
+            else f"strength{low} {grid.strength:.3g}{spread}"
+        )
         head = f"block grid: period {grid.period}"
         if grid.period == JPEG_TILE:
             cuts = []
@@ -224,8 +229,7 @@ def grid_line(grid: BlockGrid, result: Result) -> str:
             if grid.cut_top is not None:
                 cuts.append(f"{grid.cut_top} rows from the top")
             head += (
-                f" (the size of a JPEG tile) in {where}, strength{low} "
-                f"{grid.strength:.3g}{spread}, "
+                f" (the size of a JPEG tile) in {where}, {strength}, "
                 f"the grid starts at {' and '.join(starts)}: a cut of {' and '.join(cuts)}, or "
                 f"that and a multiple of {JPEG_TILE}"
             )
@@ -234,8 +238,7 @@ def grid_line(grid: BlockGrid, result: Result) -> str:
         else:
             head += (
                 f" in {where} (an enlarged JPEG, another codec, a grid in the scene, or the "
-                f"enlargement itself), strength{low} {grid.strength:.3g}{spread}, the grid "
-                f"starts at {' and '.join(starts)}"
+                f"enlargement itself), {strength}, the grid starts at {' and '.join(starts)}"
             )
     if grid.note:
         head += f"; {grid.note}"

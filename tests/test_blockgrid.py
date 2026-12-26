@@ -260,7 +260,7 @@ def test_a_reading_with_a_grid_has_its_strength_and_spread_and_passing_checks():
     assert reading.checks_passed
     assert reading.details["period"] == 8
     assert reading.details["cut_from_the_left"] == 0
-    assert reading.version == READINGS["block_grid"].version == 3
+    assert reading.version == READINGS["block_grid"].version == 4
     assert reading.use == "judge"
 
 
