@@ -61,18 +61,18 @@ READINGS: dict[str, Reading] = {
         "a smooth sum of squares of the pixel differences, so its slope exists wherever "
         "the pictures differ",
     ),
-    "shift_x": Reading(1, "judge", _SEARCHED),
-    "shift_y": Reading(1, "judge", _SEARCHED),
-    "gain": Reading(1, "judge", _FITTED),
-    "offset": Reading(1, "judge", _FITTED),
+    "shift_x": Reading(2, "judge", _SEARCHED),
+    "shift_y": Reading(2, "judge", _SEARCHED),
+    "gain": Reading(2, "judge", _FITTED),
+    "offset": Reading(2, "judge", _FITTED),
     "added_noise": Reading(
-        1, "judge", f"a median of what is left after the reference is taken out, so {_MEDIAN}"
+        2, "judge", f"a median of what is left after the reference is taken out, so {_MEDIAN}"
     ),
     "detail_kept_half": Reading(
-        1, "judge", "the point where a curve crosses one half, which changes in jumps"
+        2, "judge", "the point where a curve crosses one half, which changes in jumps"
     ),
     "unrelated_noise": Reading(
-        1, "judge", "which rings count switches, and smoothing everything lowers it"
+        2, "judge", "which rings count switches, and smoothing everything lowers it"
     ),
     "noise_gain": Reading(
         3,
@@ -103,7 +103,7 @@ READINGS: dict[str, Reading] = {
         "scores best",
     ),
     "stray_pixels_added": Reading(
-        1,
+        2,
         "judge",
         "a count of pixels of the aligned difference past a threshold, which changes in whole "
         "pixels and has no slope, and a picture that is smoothed or copied from the reference "
@@ -121,7 +121,7 @@ READINGS: dict[str, Reading] = {
         "a ratio of mean jumps that is zero when no period stands out and jumps when one does, and "
         "a picture that was saved at high quality, or resized, scores best",
     ),
-    "difference_brightness": Reading(2, "steer", _PART),
-    "difference_detail": Reading(2, "steer", _PART),
-    "difference_unrelated": Reading(2, "steer", _PART),
+    "difference_brightness": Reading(3, "steer", _PART),
+    "difference_detail": Reading(3, "steer", _PART),
+    "difference_unrelated": Reading(3, "steer", _PART),
 }

@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   4 and 0, and no wrong reading lost its only warning. No value moves.
 
 ### Fixed
+- Pictures made of parallel bands that are neither upright nor level were lined up tens of pixels off along
+  the bands with no failed check. They now give no shift_x or shift_y, fail `fixed_in_both_directions`, and
+  give the movement across the bands (`shift_across`, `direction_across_degrees`); gain, added noise and
+  the difference map use the shortest shift that has it.
 - Very smooth pictures with single wrong pixels were lined up tens of pixels off. A shift is now taken only
   when the two pictures agree there.
 - Scenes that repeat every 16, 24 or 32 pixels were called a JPEG grid.

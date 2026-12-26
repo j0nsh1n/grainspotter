@@ -28,6 +28,8 @@
 - The median rule stays the main noise number. The second way only warns, and only when it passes its own
   checks (owner's decision); when it fails one, the check passes and says the two were not compared.
 - The tool is judged by its silent misses: a miss with a warning is accepted, one without is counted.
+- The line-up asks the same of the direction the pictures say least about as of each axis. Slanted parallel
+  bands give no shift_x or shift_y, only the movement across; the readings after it use the shortest shift.
 - Repeating patterns and stray pixels are listed, never called faults, and no picture is changed.
 - Only numpy and Pillow at run time. 16-bit colour PNG is decoded here, because Pillow cuts it to 8 bits.
 - Nothing from a closed upscaler enters the code, the tests or the tuning.
