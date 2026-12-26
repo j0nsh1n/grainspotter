@@ -606,7 +606,7 @@ def test_the_line_says_none_when_nothing_stands_out_and_names_a_failed_check():
     scene = working(edge_scene("axis", shape, 1) + noise(shape, 46, 1.0, 0.0))
     waves = analyze_waves(scene)
     line = periodic_line(waves, periodic_reading(waves, scene), scene)
-    assert "a check failed (bins_follow_the_noise_law)" in line
+    assert "a check failed (bins_follow_the_noise_law" in line
 
 
 def test_the_command_says_why_no_spectrum_was_written_for_a_picture_with_no_floor(tmp_path, capsys):
@@ -1658,3 +1658,68 @@ def test_the_reference_of_a_candidate_that_stands_out_on_the_trend_is_the_median
     over = 1.2 * periodic_module.bar_over_pair_median(3, 2, CHANCE * periodic_module.PAIR_SHARE)
     ok, peak, ref = trend_case(512, 512, 14, ONE_OVER, over)
     assert ok and ref == pytest.approx(100.0)
+
+
+# --- a strong peak that the line test turned away ----------------------------------------------
+
+
+def test_a_wave_turned_away_as_a_streak_is_named_by_a_failed_check_with_its_period_and_direction():
+    luma, _ = wide_wave_picture(0)
+    image, result = reading_of(luma)
+    assert result.value == 0.0
+    failed = check(result, "no_strong_peak_turned_away")
+    assert not failed.passed and failed.value >= 1.0
+    # the peak is 37.6 pixels (a bin of the 512 spectrum next to the wave's 37.1) at 36 degrees
+    # (0.6 radian is 34.4) and over the floor by thousands
+    assert "period 37.6 px at 36.0 degrees" in failed.note
+    assert "a real stripe may be among them" in failed.note
+    found = analyze_waves(image)
+    first = found.turned_away[0]
+    assert first.period == pytest.approx(37.1, rel=0.02)
+    assert first.direction == pytest.approx(math.degrees(0.6), abs=2.0)
+    assert first.height > 1000
+    assert 1 <= len(found.turned_away) <= periodic_module.MAX_TURNED_AWAY <= found.turned_away_count
+
+
+def test_the_turned_away_check_passes_when_no_narrow_peak_was_left_out_by_the_line_test():
+    image, result = reading_of(noise((512, 512), 30, 3.0) + wave((512, 512), 8.0, 20.0, 1.0))
+    passed = check(result, "no_strong_peak_turned_away")
+    assert passed.passed and passed.value == 0.0
+    assert analyze_waves(image).turned_away == ()
+
+
+def test_the_block_names_the_peaks_turned_away_and_how_many():
+    luma, _ = wide_wave_picture(0)
+    image = working(luma)
+    block = periodic_block(analyze_waves(image), image)
+    found = analyze_waves(image)
+    assert block["narrow_peaks_turned_away"] == found.turned_away_count >= 1
+    first = block["narrow_peaks_turned_away_strongest"][0]
+    assert first["period_pixels"] == pytest.approx(found.turned_away[0].period)
+    assert first["height_over_floor"] > 1000
+
+
+def test_a_peak_that_stands_out_is_not_counted_as_turned_away_nor_one_that_is_not_narrow():
+    # the 37.1 px wave of seed 2 is found: nothing narrow was turned away that is the wave
+    luma, (fx, fy) = wide_wave_picture(2)
+    found = waves_of(luma)
+    assert has_wave(found, fx, fy)
+    assert all(abs(h.period - 37.6) > 1.0 for h in found.turned_away)
+
+
+def test_the_peaks_turned_away_are_the_narrow_ones_among_the_humps_left_out_as_streaks():
+    # a hump is listed with why it was left out: "as high as the bins along a line ..." for a
+    # narrow peak the line test turned away, "broader than one wave ..." for the rest. The
+    # strongest hump is the wave and the next ones are broad, stronger than the second peak
+    # that was turned away, which is not counted with them
+    luma, _ = wide_wave_picture(0)
+    found = analyze_waves(working(luma))
+    narrow = [h for h in found.humps if h.reason.startswith("as high as the bins along a line")]
+    broad = [h for h in found.humps if h.reason.startswith("broader")]
+    assert found.turned_away[0].height == pytest.approx(narrow[0].height)
+    assert max(h.height for h in broad) > found.turned_away[1].height
+    assert all(h.height < narrow[0].height for h in found.turned_away[1:])
+    assert found.turned_away_count >= 3
+    note = check(periodic_reading(found, working(luma)), "no_strong_peak_turned_away").note
+    assert f"{found.turned_away_count} narrow peaks" in note
+    assert "(the strongest 3 are named)" in note

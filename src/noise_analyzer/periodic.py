@@ -375,6 +375,10 @@ class Waves:
     passed_at: np.ndarray | None = field(default=None, repr=False)
     rejected_at: np.ndarray | None = field(default=None, repr=False)
     rejected_streak: np.ndarray | None = field(default=None, repr=False)
+    # The narrow peaks (they passed the ring test) that the line test alone left out, how many,
+    # and the strongest MAX_TURNED_AWAY of them.
+    turned_away_count: int = 0
+    turned_away: tuple[Hump, ...] = ()
 
 
 def _empty(height: int, width: int, reason: str, holes: float = 0.0, bins: int = 0) -> Waves:
@@ -460,6 +464,8 @@ def _gather(power: np.ndarray, v: np.ndarray, u: np.ndarray, rows: int, cols: in
 
 
 MAX_HUMPS = 10
+# The peaks of the line test's rejections that the reading's note names.
+MAX_TURNED_AWAY = 3
 
 
 def _humps(
@@ -495,6 +501,31 @@ def _humps(
             why = "broader than one wave and as high as the bins along a line to the centre"
         h = float(power[i] / (floor_median[int(v[i]) % rows, int(u[i])] / math.log(2)))
         out.append(Hump(1 / radius, _direction(float(fx), float(fy)), h, why))
+    return tuple(out)
+
+
+def _turned_away(
+    v: np.ndarray,
+    u: np.ndarray,
+    peak: np.ndarray,
+    floor_median: np.ndarray,
+    away: np.ndarray,
+    rows: int,
+    cols: int,
+) -> tuple[Hump, ...]:
+    """The strongest MAX_TURNED_AWAY of the candidates in the mask `away`: narrow peaks that the
+    line test alone left out. A real stripe over a scene with strong edges is one of them, and so
+    is the streak of such an edge."""
+    chosen = np.nonzero(away)[0]
+    height = peak[chosen] / (floor_median[np.mod(v[chosen], rows), u[chosen]] / math.log(2))
+    out = []
+    for k in np.argsort(-height, kind="stable")[:MAX_TURNED_AWAY]:
+        i = chosen[k]
+        fx, fy = u[i] / cols, v[i] / rows
+        reason = "narrow like a wave, left out by the line test alone"
+        out.append(
+            Hump(1 / math.hypot(fx, fy), _direction(float(fx), float(fy)), float(height[k]), reason)
+        )
     return tuple(out)
 
 
@@ -819,6 +850,8 @@ def _find_whole(
     bar_second = None
     passed_at = rejected_at = np.zeros((0, 2))
     rejected_streak = np.zeros(0, dtype=bool)
+    turned_count = 0
+    turned: tuple[Hump, ...] = ()
     if candidates:
         keep = _local_maxima(cv, cu, cp, rows, cols)
         keep &= _above_neighbours(power, cv, cu, cp, rows, cols)
@@ -838,6 +871,9 @@ def _find_whole(
         narrow = cp > bar_ring * _ring_test(power, cv, cu, rows, cols)
         passed = on_line & narrow
         humps = _humps(cv, cu, cp, floor_median, on_line, narrow, passed, rows, cols)
+        away = narrow & ~on_line
+        turned_count = int(away.sum())
+        turned = _turned_away(cv, cu, cp, floor_median, away, rows, cols)
         rejected_at = np.stack([cu[~passed] / cols, cv[~passed] / rows], axis=1)
         rejected_streak = ~on_line[~passed]
         cv, cu, cp = cv[passed], cu[passed], cp[passed]
@@ -858,6 +894,7 @@ def _find_whole(
         candidates, merged, holes, shares[0], shares[1], shares[2], shares[3], shares[4],
         floor_typical, log_spectrum, humps, None,
         passed_at=passed_at, rejected_at=rejected_at, rejected_streak=rejected_streak,
+        turned_away_count=turned_count, turned_away=turned,
     )  # fmt: skip
 
 
@@ -1393,6 +1430,34 @@ def _law_check(waves: Waves) -> Check:
     )
 
 
+def _turned_away_check(waves: Waves) -> Check:
+    name = "no_strong_peak_turned_away"
+    n = waves.turned_away_count
+    if n == 0:
+        return Check(
+            name,
+            True,
+            "no narrow peak over the first bar was left out by the line test alone",
+            0.0,
+        )
+    named = "; ".join(
+        f"period {h.period:.3g} px at {h.direction:.1f} degrees, {h.height:.3g} times the floor"
+        for h in waves.turned_away
+    )
+    more = (
+        f" (the strongest {len(waves.turned_away)} are named)" if n > len(waves.turned_away) else ""
+    )
+    return Check(
+        name,
+        False,
+        f"{n} narrow peak{'s' if n > 1 else ''} over the first bar {'were' if n > 1 else 'was'} "
+        f"left out by the line test alone{more}: {named}. The line test turns away the streak of "
+        "a straight edge, and it turns away a real stripe that lies where such a streak is "
+        "stronger, so a real stripe may be among them and the count may lack it",
+        float(n),
+    )
+
+
 def periodic_reading(waves: Waves, image: WorkingImage) -> Result:
     """The reading `periodic_peaks`: how many patterns stand out of the picture's spectrum.
 
@@ -1453,6 +1518,7 @@ def periodic_reading(waves: Waves, image: WorkingImage) -> Result:
         ),
         holes_ok,
         _law_check(waves),
+        _turned_away_check(waves),
     )
     return Result(
         "periodic_peaks", float(waves.count), "patterns", math.sqrt(FALSE_RATE), checks, details,
@@ -1543,6 +1609,15 @@ def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
             for h in waves.humps
         ],
         "broad_humps_cap": MAX_HUMPS,
+        "narrow_peaks_turned_away": waves.turned_away_count,
+        "narrow_peaks_turned_away_strongest": [
+            {
+                "period_pixels": h.period,
+                "direction_degrees": h.direction,
+                "height_over_floor": h.height,
+            }
+            for h in waves.turned_away
+        ],
         "note": "a pattern here is a regular repeat in the picture; it may be part of the scene "
         "(a fence, bricks, fabric, blinds, a halftone) or put there by a machine, and nothing "
         "here calls it a fault. Broad humps are the strongest bins over the first bar that were "

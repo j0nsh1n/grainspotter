@@ -1075,6 +1075,16 @@ BREAKS = [
     ('trend: the table of means stops at 6', [(PE, 'np.linspace(math.log(1e-9), math.log(60.0), 1500)', 'np.linspace(math.log(1e-9), math.log(6.0), 1500)')]),
     ('trend: the median of pairs has no choose factor', [(PE, '    weight = math.comb(n, m) * m * under ** (m - 1) * over ** (n - m) * density\n', '    weight = m * under ** (m - 1) * over ** (n - m) * density\n')]),
     ('trend: the median of pairs counts the wrong side', [(PE, '    weight = math.comb(n, m) * m * under ** (m - 1) * over ** (n - m) * density\n', '    weight = math.comb(n, m) * m * under ** (m - 1) * under ** (n - m) * density\n')]),
+    # a strong peak that the line test turned away
+    ('turned away: broad peaks are counted too', [(PE, '        away = narrow & ~on_line\n', '        away = ~on_line\n')]),
+    ('turned away: the peaks that passed the line test are counted', [(PE, '        away = narrow & ~on_line\n', '        away = narrow & on_line\n')]),
+    ('turned away: the check passes whatever was turned away', [(PE, '    if n == 0:\n        return Check(\n            name,\n            True,', '    if n >= 0:\n        return Check(\n            name,\n            True,')]),
+    ('turned away: the weakest peak is named first', [(PE, 'np.argsort(-height, kind="stable")[:MAX_TURNED_AWAY]', 'np.argsort(height, kind="stable")[:MAX_TURNED_AWAY]')]),
+    ('turned away: only one peak is named', [(PE, 'MAX_TURNED_AWAY = 3\n', 'MAX_TURNED_AWAY = 1\n')]),
+    ('turned away: the note does not say a real stripe may be among them', [(PE, 'so a real stripe may be among them and the count may lack it', 'so nothing is wrong and the count lacks nothing')]),
+    ('turned away: the block gives no count', [(PE, '        "narrow_peaks_turned_away": waves.turned_away_count,\n', '        "narrow_peaks_turned_away": 0,\n')]),
+    ('turned away: the check is not among the checks', [(PE, '        _law_check(waves),\n        _turned_away_check(waves),\n', '        _law_check(waves),\n')]),
+    ('turned away: the height of the peak is not given', [(PE, 'float(height[k]), reason)', '1.0, reason)')]),
 ]  # fmt: skip
 
 
