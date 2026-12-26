@@ -1336,6 +1336,8 @@ BREAKS = [
     ('kinds: the end has no line for none', [(C, '    if not wrong and not hide:\n', '    if False:\n')]),
     ('kinds: the end leaves out the comparison', [(C, 'summary_lines(results + (comparison or []))', 'summary_lines(results)')]),
     ('kinds: the end is not printed', [(C, '    print("\\n".join(summary_lines(results + (comparison or []))))\n', '    pass\n')]),
+    ('kinds: a grid too small for a period makes the number wrong', [(CK, '    "borders_enough_for_a_period": _hide(', '    "borders_enough_for_a_period": CheckInfo("wrong", ')]),
+    ('kinds: a grid under the jumps makes the number wrong', [(CK, '    "jumps_are_above_the_floor": _hide(', '    "jumps_are_above_the_floor": CheckInfo("wrong", ')]),
 ]  # fmt: skip
 
 

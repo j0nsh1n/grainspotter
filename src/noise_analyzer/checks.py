@@ -147,15 +147,24 @@ CHECKS: dict[str, CheckInfo] = {
         "is, which one picture cannot tell",
     ),
     # --- the block grid (blockgrid.py) ---
-    "borders_enough_for_a_period": _wrong("too few block borders to test the periods"),
+    "borders_enough_for_a_period": _hide(
+        "too few block borders to test the periods, so a grid of that period would not show",
+        "a picture too small for a period holds no grid that could be read, and the grid found, "
+        "or none, is right for the periods it could test; no number is made wrong by the periods "
+        "left untested",
+    ),
     "few_jumps_left_out": _hide(
         "so many jumps were left out as the picture's own edges that a grid in the rest may not "
         "show",
         "the grid found, or none, is right for the quiet part of the picture; the jumps taken "
         "out as edges are where a grid could hide",
     ),
-    "jumps_are_above_the_floor": _wrong(
-        "the jumps between pixels are too small to say anything about a grid"
+    "jumps_are_above_the_floor": _hide(
+        "the jumps between pixels are too small to say anything about a grid, so a weak grid "
+        "would not show",
+        "a grid weaker than the jumps of the picture itself cannot be told from them, and the "
+        "result, none or a grid, is right for the grids strong enough to read; no number is "
+        "made wrong by a grid that is too weak to see",
     ),
     # --- the comparison with a reference (compare.py) ---
     "few_pixels_left_out": _wrong("too many pixels are left out of the comparison"),

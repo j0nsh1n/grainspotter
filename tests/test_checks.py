@@ -31,7 +31,13 @@ from noise_analyzer.periodic import analyze_waves, periodic_reading
 from noise_analyzer.result import Check, Result
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "noise_analyzer"
-HIDE = {"strays_would_show", "no_strong_peak_turned_away", "few_jumps_left_out"}
+HIDE = {
+    "strays_would_show",
+    "no_strong_peak_turned_away",
+    "few_jumps_left_out",
+    "jumps_are_above_the_floor",
+    "borders_enough_for_a_period",
+}
 
 
 def names_in_the_source() -> set[str]:

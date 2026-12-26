@@ -29,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed check now means one of two things, and the report and the printed lines say which. "May be
   wrong": something the reading assumes does not hold, so the number may be wrong; `checks_passed` is false.
   "Could hide something": the number is right as far as it goes, but the picture has places or strengths
-  where a fault would not show (`strays_would_show`, `no_strong_peak_turned_away`, `few_jumps_left_out`);
+  where a fault would not show (`strays_would_show`, `no_strong_peak_turned_away`, `few_jumps_left_out`,
+  `jumps_are_above_the_floor`, `borders_enough_for_a_period`);
   `checks_passed` stays true and the names are in the new `could_hide` of every reading. Each check's kind
   and short sentence are in `src/noise_analyzer/checks.py`, each check also carries its `kind` in the
   report, and `checks_explained` says it in words. The printed line of a reading names the failed checks
