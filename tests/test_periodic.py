@@ -142,7 +142,7 @@ def test_a_stripe_of_a_tenth_of_sigma_is_found_in_a_1024_picture_with_its_period
     # power over the floor: A^2 M N / (9 sigma^2) from the page, give or take its own scatter
     expected = amplitude**2 * shape[0] * shape[1] / (9 * sigma**2)
     assert p.height == pytest.approx(expected, rel=0.35)
-    assert p.scope == "whole picture" and not p.may_be_scene
+    assert p.scope == "whole picture" and p.even_over_the_picture
     assert p.multiple_of is None and p.multiples == ()
 
 
@@ -311,41 +311,68 @@ def test_a_wave_that_runs_across_the_whole_frame_holds_in_all_four_quarters():
     shape = (512, 512)
     found = waves_of(noise(shape, 21, 4.0) + wave(shape, 8.0, 0.0, 2.0))
     p = found.patterns[0]
-    assert not p.may_be_scene
+    assert p.even_over_the_picture
     assert [q.holds for q in p.quarters] == [True] * 4
     assert [q.name for q in p.quarters] == ["top left", "top right", "bottom left", "bottom right"]
     assert all(q.amplitude == pytest.approx(2.0, abs=4 * q.spread + 0.05) for q in p.quarters)
     assert "all four quarters" in p.why and "along the horizontal axis" in p.why
 
 
-def test_a_wave_that_is_missing_from_one_quarter_may_be_scene_and_names_the_quarter():
+def test_a_wave_missing_from_one_quarter_is_not_even_and_names_the_quarter():
     shape = (512, 512)
     yy, xx = grid(shape)
     missing = (yy >= 256) & (xx >= 256)
     luma = noise(shape, 22, 3.0) + np.where(missing, 0.0, wave(shape, 8.0, 0.0, 3.0))
     found = waves_of(luma)
     p = found.patterns[0]
-    assert p.may_be_scene
+    assert not p.even_over_the_picture
     assert [q.holds for q in p.quarters] == [True, True, True, False]
     assert "bottom right" in p.why and "amplitude" in p.why
 
 
-def test_a_wave_whose_phase_flips_halfway_across_the_picture_may_be_scene():
+def test_an_even_wave_says_what_else_runs_evenly_and_an_uneven_one_does_not():
+    shape = (512, 512)
+    yy = grid(shape)[0]
+    even = waves_of(noise(shape, 23, 3.0) + wave(shape, 8.0, 0.0, 3.0)).patterns[0]
+    assert even.even_over_the_picture
+    assert "runs evenly over the whole picture" in even.why
+    assert "tiles, rows of text and fabric seen square on" in even.why
+    half = np.where(yy >= 256, wave(shape, 8.0, 0.0, 3.0), 0.0)
+    uneven = waves_of(noise(shape, 24, 3.0) + half).patterns[0]
+    assert not uneven.even_over_the_picture
+    assert "runs evenly" not in uneven.why
+
+
+def test_the_line_and_the_block_use_the_even_label_and_not_the_old_one():
+    shape = (512, 512)
+    yy = grid(shape)[0]
+    luma = noise(shape, 25, 3.0) + np.where(yy >= 256, wave(shape, 8.0, 0.0, 3.0), 0.0)
+    image = working(luma)
+    waves = analyze_waves(image)
+    line = periodic_line(waves, periodic_reading(waves, image), image)
+    assert ", not even over the picture" in line
+    block = periodic_block(waves, image)
+    assert block["patterns"][0]["even_over_the_picture"] is False
+    assert "may_be_scene" not in block["patterns"][0]
+    assert "even_over_the_picture" in block["note"]
+
+
+def test_a_wave_whose_phase_flips_halfway_across_the_picture_is_not_even_over_the_picture():
     shape = (512, 512)
     xx = grid(shape)[1]
     flip = np.where(xx < 256, 0.0, np.pi)
     luma = noise(shape, 23, 5.0) + 2 * np.cos(2 * np.pi * xx / 8.0 + flip)
     p = waves_of(luma).patterns[0]
-    assert p.may_be_scene
+    assert not p.even_over_the_picture
     assert not any(q.holds for q in p.quarters)
 
 
-def test_a_wave_in_the_bottom_half_only_may_be_scene_with_the_amplitudes_of_the_quarters():
+def test_a_wave_in_the_bottom_half_only_is_not_even_with_the_amplitudes_of_the_quarters():
     shape = (512, 512)
     yy = grid(shape)[0]
     luma = noise(shape, 24, 5.0) + np.where(yy >= 256, wave(shape, 8.0, 0.0, 2.0), 0.0)
     p = waves_of(luma).patterns[0]
-    assert p.may_be_scene
+    assert not p.even_over_the_picture
     assert "amplitudes in the four quarters" in p.why
 
 
@@ -354,8 +381,8 @@ def test_a_quarter_with_fewer_than_three_cycles_cannot_show_that_the_wave_runs_a
         periodic_module.Quarter(name, None, None, None, False, "fewer than 3 cycles")
         for name in periodic_module.QUARTER_NAMES
     )
-    scene, why = periodic_module._verdict(missing, None)
-    assert scene and "fewer than 3 cycles" in why
+    even, why = periodic_module._verdict(missing, None)
+    assert not even and "fewer than 3 cycles" in why
 
 
 def test_the_slowest_wave_allowed_still_has_three_cycles_in_a_quarter_and_can_hold():
@@ -363,7 +390,7 @@ def test_the_slowest_wave_allowed_still_has_three_cycles_in_a_quarter_and_can_ho
     found = waves_of(noise(shape, 25, 3.0) + wave(shape, 512 / 6.3, 0.0, 3.0))
     p = found.patterns[0]
     assert p.period == pytest.approx(512 / 6.3, rel=0.01)
-    assert not p.may_be_scene
+    assert p.even_over_the_picture
 
 
 def test_a_wave_slower_than_six_cycles_across_the_picture_is_left_to_the_scene():
@@ -374,7 +401,7 @@ def test_a_wave_slower_than_six_cycles_across_the_picture_is_left_to_the_scene()
 # --- patterns of part of the frame ---
 
 
-def test_a_wave_in_a_patch_of_the_picture_is_found_in_the_tiles_and_may_be_scene():
+def test_a_wave_in_a_patch_of_the_picture_is_found_in_the_tiles_and_is_not_even_over_the_picture():
     shape = (512, 512)
     yy, xx = grid(shape)
     luma = noise(shape, 27, 5.0) + np.where(
@@ -383,7 +410,7 @@ def test_a_wave_in_a_patch_of_the_picture_is_found_in_the_tiles_and_may_be_scene
     found = waves_of(luma)
     assert found.count == 1
     p = found.patterns[0]
-    assert p.scope == periodic_module.PART == "part of the picture" and p.may_be_scene
+    assert p.scope == periodic_module.PART == "part of the picture" and not p.even_over_the_picture
     assert p.tiles * 2 <= found.tiles_total
     assert p.period == pytest.approx(8.0, rel=0.05)
     x0, y0, x1, y1 = p.region
@@ -402,7 +429,7 @@ def test_stripes_that_change_period_down_the_picture_are_found_tile_by_tile():
     found = waves_of(luma)
     assert found.whole_count == 0 and found.count >= 1
     p = found.patterns[0]
-    assert p.scope == "part of the picture" and p.may_be_scene
+    assert p.scope == "part of the picture" and not p.even_over_the_picture
     assert p.region[1] >= 256 and p.tiles >= 3
     assert p.period_high > p.period_low
 
@@ -521,7 +548,7 @@ def test_the_block_gives_each_pattern_in_levels_with_the_full_count_beside_the_l
     p = block["patterns"][0]
     assert p["amplitude"] == pytest.approx(8.0, abs=0.2)
     assert p["amplitude_in_8bit_levels"] == pytest.approx(8.0 * 255 / 1023, abs=0.06)
-    assert p["scope"] == "whole picture" and p["may_be_scene"] is False and p["why"]
+    assert p["scope"] == "whole picture" and p["even_over_the_picture"] is True and p["why"]
     assert {q["quarter"] for q in p["quarters"]} == {
         "top left",
         "top right",
@@ -589,7 +616,8 @@ def test_the_command_prints_one_line_writes_the_block_and_the_spectrum(tmp_path,
     text = capsys.readouterr().out
     lines = [ln for ln in text.splitlines() if ln.startswith("repeating patterns:")]
     assert len(lines) == 1
-    assert "1 found" in lines[0] and "period 7.99" in lines[0] and "whole frame" in lines[0]
+    assert "1 found" in lines[0] and "period 7.99" in lines[0]
+    assert ", even over the picture" in lines[0] and "not even" not in lines[0]
     report = json.loads(out.read_text())
     assert report["repeating_patterns"]["patterns_found"] == 1
     assert next(r for r in report["results"] if r["name"] == "periodic_peaks")["value"] == 1
@@ -642,7 +670,7 @@ def test_the_spectrum_picture_rings_a_wave_round_and_orange_and_scene_square_and
     found = find_waves(luma, np.zeros(shape, bool), 255.0, keep_spectrum=True)
     # the wave of the whole frame is the stronger of the two (the other is in half of it)
     assert [round(p.period) for p in found.patterns] == [8, 5]
-    assert [p.may_be_scene for p in found.patterns] == [False, True]
+    assert [p.even_over_the_picture for p in found.patterns] == [True, False]
     picture = render_spectrum(found, "t.png")
     assert picture.mode == "RGB" and picture.width >= 480
     array = np.asarray(picture)
@@ -668,7 +696,7 @@ def test_a_quarter_shifted_in_phase_alone_does_not_hold_and_says_so():
     shift = np.where((yy >= 256) & (xx >= 256), 1.5, 0.0)
     luma = noise(shape, 50, 3.0) + 3 * np.cos(2 * np.pi * xx / 8.0 + shift)
     p = waves_of(luma).patterns[0]
-    assert p.may_be_scene
+    assert not p.even_over_the_picture
     failed = [q for q in p.quarters if not q.holds]
     # One quarter is blamed, for its phase and not its amplitude. It is not always the shifted
     # one: the shifted quarter pulls the frequency the whole picture found by about a tenth of a
@@ -788,7 +816,7 @@ def test_a_wave_with_fewer_than_three_cycles_across_a_quarter_of_an_odd_picture_
     shape = (256, 513)
     luma = noise(shape, 2, 2.0) + wave(shape, 513 / 6.0, 0.0, 5.0)
     found = waves_of(luma)
-    assert found.count == 1 and found.patterns[0].may_be_scene
+    assert found.count == 1 and not found.patterns[0].even_over_the_picture
     assert "fewer than 3 cycles" in found.patterns[0].quarters[0].note
 
 
@@ -809,7 +837,7 @@ def test_a_wave_that_holds_is_ringed_round_and_orange_on_both_sides_of_the_centr
     found = find_waves(
         noise(shape, 64, 4.0) + wave(shape, 8.0, 0.0, 3.0), np.zeros(shape, bool), 255.0
     )
-    assert [p.may_be_scene for p in found.patterns] == [False]
+    assert [p.even_over_the_picture for p in found.patterns] == [True]
     body, zoom = spectrum_body(render_spectrum(found, "t.png"), shape)
     orange, blue = spectrum_colours(body)
     assert blue.sum() == 0
@@ -821,12 +849,12 @@ def test_a_wave_that_holds_is_ringed_round_and_orange_on_both_sides_of_the_centr
     assert not orange[ys.max() - 1 : ys.max() + 1, xs.max() - 1 : xs.max() + 1].all()
 
 
-def test_a_wave_that_may_be_scene_is_ringed_square_and_blue():
+def test_a_wave_not_even_over_the_picture_is_ringed_square_and_blue():
     shape = (256, 256)
     yy = grid(shape)[0]
     luma = noise(shape, 65, 4.0) + np.where(yy >= 128, wave(shape, 5.0, 90.0, 3.0), 0.0)
     found = find_waves(luma, np.zeros(shape, bool), 255.0)
-    assert [p.may_be_scene for p in found.patterns] == [True]
+    assert [p.even_over_the_picture for p in found.patterns] == [False]
     body, _ = spectrum_body(render_spectrum(found, "t.png"), shape)
     orange, blue = spectrum_colours(body)
     assert orange.sum() == 0 and blue.sum() > 40
@@ -898,7 +926,7 @@ def test_a_wave_half_as_strong_in_one_quarter_is_mostly_not_called_scene_when_it
         luma = noise(shape, 80 + seed, 10.0) + np.where((yy < 128) & (xx < 128), 0.5 * w, w)
         patterns = waves_of(luma).patterns
         assert len(patterns) == 1
-        scene += patterns[0].may_be_scene
+        scene += not patterns[0].even_over_the_picture
     # "Mostly not called scene" is at most half of the 20. The quarter's own scatter is allowed
     # for and 4 were called scene; at that rate (0.2) more than 10 of 20 has a chance of 0.0006.
     assert scene <= 10
@@ -953,7 +981,7 @@ def test_a_checkerboard_reads_its_amplitude_once_holds_in_all_quarters_and_is_li
     assert p.amplitude == pytest.approx(2.0, abs=4 * p.amplitude_spread + 0.02)
     assert p.period == pytest.approx(math.sqrt(2), rel=1e-3)
     assert abs(p.direction) == pytest.approx(45.0, abs=0.1)
-    assert not p.may_be_scene
+    assert p.even_over_the_picture
     assert all(q.holds for q in p.quarters)
     assert p.amplitude_spread < 0.02
 
@@ -965,7 +993,7 @@ def test_lines_on_every_second_column_or_row_read_their_amplitude_and_hold(shape
         p = only_pattern(waves_of(luma))
         assert p.amplitude == pytest.approx(2.0, abs=4 * p.amplitude_spread + 0.03)
         assert p.period == pytest.approx(2.0, rel=1e-3)
-        assert p.along_axis == axis and not p.may_be_scene
+        assert p.along_axis == axis and p.even_over_the_picture
         assert all(q.holds for q in p.quarters)
 
 
@@ -976,7 +1004,7 @@ def test_a_wave_close_to_half_a_cycle_per_pixel_reads_its_period_and_amplitude(s
     p = only_pattern(waves_of(luma))
     assert p.period == pytest.approx(period, rel=1e-3)
     assert p.amplitude == pytest.approx(2.0, abs=4 * p.amplitude_spread + 0.06)
-    assert not p.may_be_scene and all(q.holds for q in p.quarters)
+    assert p.even_over_the_picture and all(q.holds for q in p.quarters)
 
 
 @pytest.mark.parametrize("shape", [(1024, 1024), (1023, 1021)])
@@ -989,7 +1017,11 @@ def test_a_wave_within_two_bins_of_its_mirror_is_read_whole_and_not_judged_by_it
     assert p.period == pytest.approx(period, abs=3e-4)
     assert p.amplitude == pytest.approx(2.0, abs=4 * p.amplitude_spread + 0.15)
     # a quarter's lobe is twice as wide, and cannot tell the wave from its mirror image there
-    assert p.may_be_scene and "mirror image" in p.why and "cannot show it running" in p.why
+    assert (
+        not p.even_over_the_picture
+        and "mirror image" in p.why
+        and "cannot show it running" in p.why
+    )
     assert all(q.amplitude is None and "mirror image" in q.note for q in p.quarters)
 
 
@@ -1014,7 +1046,7 @@ def test_waves_with_half_a_cycle_one_way_and_another_frequency_the_other_read_as
         luma = noise(shape, 96, 3.0, 120.0) + cosine(shape, fx, fy, 2.0)
         p = only_pattern(waves_of(luma))
         assert p.amplitude == pytest.approx(2.0, abs=4 * p.amplitude_spread + 0.03), (fx, fy)
-        assert not p.may_be_scene, (fx, fy)
+        assert p.even_over_the_picture, (fx, fy)
 
 
 def test_a_checkerboard_and_a_stripe_are_two_patterns_each_with_its_own_amplitude():
@@ -1234,7 +1266,7 @@ def test_a_pattern_in_most_of_the_tiles_but_not_one_wave_of_the_picture_says_so_
     assert found.whole_count == 0 and found.count == 1
     p = found.patterns[0]
     assert p.tiles * 2 > found.tiles_total
-    assert p.scope == periodic_module.MANY and p.may_be_scene
+    assert p.scope == periodic_module.MANY and not p.even_over_the_picture
     assert "not confirmed as one wave of the whole picture" in p.why
     assert "covers part of the frame" not in p.why
     assert "the whole picture's test left a candidate there out as" in p.why
@@ -1281,10 +1313,10 @@ def test_two_waves_nearer_than_five_bins_are_both_listed_and_their_quarters_say_
     for p in found.patterns:
         if crowded:
             assert all(q.amplitude is None for q in p.quarters)
-            assert p.may_be_scene and "another pattern lies within 5 bins" in p.why
+            assert not p.even_over_the_picture and "another pattern lies within 5 bins" in p.why
         else:
             assert all(q.amplitude is not None and q.holds for q in p.quarters)
-            assert not p.may_be_scene
+            assert p.even_over_the_picture
 
 
 def test_crowding_counts_a_waves_mirror_image_and_leaves_a_lone_wave_alone():

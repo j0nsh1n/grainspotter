@@ -183,8 +183,9 @@ BLIND_SPOTS = (
     "the size of the noise is over fine texture, clouds or small marks at 10 to 40 pixels: no bar "
     "tells it from the scene, and the count then lacks it",
     "a scene that repeats (fences, bricks, fabric, blinds, halftone): it is listed as a pattern "
-    "and marked as maybe scene when it does not hold in all four quarters, and a straight-on "
-    "scene that does hold is listed without that mark",
+    "and is marked as not even over the picture when it does not hold in all four quarters; "
+    "one that does hold is marked even, and so can be tiles, rows of text or fabric seen "
+    "square on as well as a machine pattern",
     "a pattern of two or three frequencies that the picture's size puts closer than 3 bins",
     "a wave at exactly half a cycle per pixel (a checkerboard, lines on every second column or "
     "row), which is seen only at its samples: its amplitude is that of the samples, the wave's "
@@ -321,7 +322,7 @@ class Pattern:
     multiple_order: int | None
     multiples: tuple[int, ...]
     quarters: tuple[Quarter, ...]
-    may_be_scene: bool
+    even_over_the_picture: bool
     why: str
     scope: str = "whole picture"
     tiles: int = 0
@@ -1315,7 +1316,7 @@ def _describe(
             axis = "x"
         elif abs(abs(direction) - 90) <= AXIS_TOLERANCE:
             axis = "y"
-        scene, why = _verdict(quarters[j], axis) if with_quarters else (True, "")
+        scene, why = _verdict(quarters[j], axis) if with_quarters else (False, "")
         patterns.append(
             Pattern(
                 j + 1, float(fx[j]), float(fy[j]), 1 / float(radius[j]),
@@ -1374,24 +1375,25 @@ def _refit_near(
 
 
 def _verdict(quarters: tuple[Quarter, ...], axis: str | None) -> tuple[bool, str]:
-    """Whether a pattern may be part of the scene, and why."""
+    """Whether a pattern runs evenly over the whole picture, and why."""
     if any(q.amplitude is None for q in quarters):
-        return True, (
+        return False, (
             f"its quarters cannot show it running across the whole frame: {quarters[0].note}"
         )
     failed = [q for q in quarters if not q.holds]
     if failed:
         names = ", ".join(q.name for q in failed)
         amplitudes = ", ".join(f"{q.amplitude:.3g}" for q in quarters)
-        return True, (
+        return False, (
             f"it does not hold in the {names} quarter{'s' if len(failed) > 1 else ''} "
             f"({failed[0].note}; amplitudes in the four quarters {amplitudes}), as a pattern of "
             "part of the scene does"
         )
     where = {"x": " along the horizontal axis", "y": " along the vertical axis"}.get(axis or "", "")
-    return False, (
-        f"same amplitude and phase in all four quarters{where}, as a machine pattern is; "
-        "a fence, fabric or blind seen square on does this too"
+    return True, (
+        f"same amplitude and phase in all four quarters{where}: it runs evenly over the whole "
+        "picture, as a machine pattern does, and so do tiles, rows of text and fabric seen "
+        "square on"
     )
 
 
@@ -1535,7 +1537,7 @@ def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
     amplitude in file units and, when levels mean something, in 8-bit levels (a wave of
     amplitude A gives A, window and off-bin loss taken out), its scatter, its height over the
     floor (power over the floor's mean), the patterns that are its multiples, a measurement in
-    each quarter of the picture, and whether it may be part of the scene with the reason.
+    each quarter of the picture, and whether it runs evenly over the whole picture with the reason.
     """
     factor = _in_levels(image)
 
@@ -1569,7 +1571,7 @@ def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
                 "multiple_of": p.multiple_of,
                 "multiple_order": p.multiple_order,
                 "multiples": list(p.multiples),
-                "may_be_scene": p.may_be_scene,
+                "even_over_the_picture": p.even_over_the_picture,
                 "why": p.why,
                 "quarters": [
                     {
@@ -1620,8 +1622,11 @@ def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
         ],
         "note": "a pattern here is a regular repeat in the picture; it may be part of the scene "
         "(a fence, bricks, fabric, blinds, a halftone) or put there by a machine, and nothing "
-        "here calls it a fault. Broad humps are the strongest bins over the first bar that were "
-        "left out of the count because they are broader than one wave or lie on a streak; a "
+        "here calls it a fault. even_over_the_picture says that it holds in all four quarters "
+        "with the same amplitude and phase: a machine pattern does, and so do tiles, rows of "
+        "text and fabric seen square on, so it does not say where the pattern came from. "
+        "Broad humps are the strongest bins over the first bar that were left out of the "
+        "count because they are broader than one wave or lie on a streak; a "
         "pattern that covers only part of the frame, such as a brick floor in perspective, "
         "shows up there",
     }
@@ -1732,7 +1737,7 @@ def _part_patterns(
                 0, best.fx, best.fy, best.period, best.period_x, best.period_y, best.direction,
                 best.along_axis, float(np.median([m[0].amplitude for m in members])),
                 float(np.median([m[0].amplitude_spread for m in members])), best.height,
-                best.neighbour_height, None, None, (), (), True,
+                best.neighbour_height, None, None, (), (), False,
                 _part_why(len(spots), gy * gx, size, region, left_out),
                 PART if 2 * len(spots) <= gy * gx else MANY,
                 len(spots), region, min(periods), max(periods),

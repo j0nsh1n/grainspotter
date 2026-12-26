@@ -162,7 +162,7 @@ LISTED_IN_LINE = 3
 
 def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
     """One line on the repeating patterns: how many, and the strongest few with their period,
-    direction, amplitude, height over the floor and whether they may be scene."""
+    direction, amplitude, height over the floor and whether they run evenly over the picture."""
     if result.value is None:
         return f"repeating patterns: no floor to measure them against ({waves.reason})"
     failed = [c.name for c in result.checks if not c.passed]
@@ -177,7 +177,9 @@ def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
         shown = []
         for p in waves.patterns[:LISTED_IN_LINE]:
             amplitude = p.amplitude * (scale or 1)
-            where = "may be scene" if p.may_be_scene else "whole frame"
+            where = (
+                "even over the picture" if p.even_over_the_picture else "not even over the picture"
+            )
             shown.append(
                 f"{p.rank}) period {p.period:.4g} px at {p.direction:.1f} degrees, amplitude "
                 f"{amplitude:.3g}{unit}, {p.height:.3g} times the floor, {where}"
@@ -345,9 +347,10 @@ def main(argv: list[str] | None = None) -> int:
         "--spectrum",
         help="write the spectrum of the test picture to this PNG file: the log of the power in "
         "grey with the centre in the middle, each listed repeating pattern ringed and numbered, "
-        "a round ring for one that holds in all four quarters of the picture and a square one "
-        "for one that may be part of the scene. It describes the test picture alone, also with "
-        "--reference",
+        "a round ring for one that runs evenly over the whole picture (the same in all four "
+        "quarters: a machine pattern does, and so do tiles, rows of text and fabric seen square "
+        "on) and a square one for one that does not. It describes the test picture alone, also "
+        "with --reference",
     )
     parser.add_argument(
         "--transfer",

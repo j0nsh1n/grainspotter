@@ -5,8 +5,9 @@ spectrum (no change across the picture) in the middle of the image and the horiz
 vertical frequencies out to the edge, which is half a cycle per pixel. A pattern has a peak on
 each side of the centre, so each listed pattern is ringed twice: the ring on the side of the
 number has the rank beside it, the mirror ring has none. A round orange ring is a pattern that
-holds with the same amplitude and phase in all four quarters of the picture; a square blue one
-may be part of the scene. The two differ in shape as well as in colour so that nobody has to
+runs evenly over the picture, with the same amplitude and phase in all four quarters (a machine
+pattern does, and so do tiles, rows of text and fabric seen square on); a square blue one does
+not. The two differ in shape as well as in colour so that nobody has to
 tell the colours apart.
 
 A picture under MIN_WIDTH pixels wide is drawn larger by a whole number, up to MAX_ZOOM, so that
@@ -73,8 +74,8 @@ def render_spectrum(waves: Waves, name: str = "") -> Image.Image:
     font = _font(size)
     centre_x, centre_y = cols // 2, rows // 2
     for p in waves.patterns:
-        shape = draw.rectangle if p.may_be_scene else draw.ellipse
-        colour = tuple(int(c) for c in (LOW if p.may_be_scene else HIGH))
+        shape = draw.ellipse if p.even_over_the_picture else draw.rectangle
+        colour = tuple(int(c) for c in (HIGH if p.even_over_the_picture else LOW))
         for sign, label in ((1, True), (-1, False)):
             cx = (centre_x + sign * p.fx * cols + 0.5) * shrink
             cy = (centre_y + sign * p.fy * rows + 0.5) * shrink
@@ -88,12 +89,14 @@ def render_spectrum(waves: Waves, name: str = "") -> Image.Image:
                 draw.text(at, str(p.rank), fill=(0, 0, 0), font=font)
 
     shown = len(waves.patterns)
-    scene = sum(p.may_be_scene for p in waves.patterns)
+    even = sum(p.even_over_the_picture for p in waves.patterns)
     lines = [
         f"spectrum: {waves.count} patterns found, {shown} ringed"
         + (f" (the list stops at {MAX_LISTED})" if waves.count > shown else ""),
-        f"round orange ring: holds in all four quarters ({shown - scene}); "
-        f"square blue ring: may be scene ({scene}); the same ring on the far side is the mirror",
+        f"round orange ring: runs evenly over the whole picture ({even}), as a machine pattern "
+        "does, and so do tiles, rows of text and fabric seen square on; "
+        f"square blue ring: not even over the picture ({shown - even}); "
+        "the same ring on the far side is the mirror",
         "grey is the log of the power, the centre is no change across the picture and the "
         "edge half a cycle per pixel",
         f"the picture is not changed{(' (' + name + ')') if name else ''}",
