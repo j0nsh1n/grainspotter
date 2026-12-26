@@ -643,11 +643,14 @@ def _line_test(
     rows: int,
     cols: int,
     origin: tuple[int, int],
+    raw: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """For each candidate the median power of the bins along the line to `origin` (see
-    `_line_values`), the highest of them, the second highest of those not next to the highest
-    (a step either side of it), and how many bins that was out of."""
-    raw = _line_values(power, v, u, rows, cols, origin)
+    `_line_values`, whose result may be given as `raw` when the caller has it already), the
+    highest of them, the second highest of those not next to the highest (a step either side of
+    it), and how many bins that was out of."""
+    if raw is None:
+        raw = _line_values(power, v, u, rows, cols, origin)
     stack = np.sort(raw, axis=1)
     counts = np.sum(np.isfinite(stack), axis=1)
     middle = np.maximum((counts + 1) // 2 - 1, 0)
@@ -665,6 +668,7 @@ def _pair_test(
     rows: int,
     cols: int,
     origin: tuple[int, int],
+    raw: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """The same as `_line_test` on the trend of the line instead of on its bins: the bins d steps
     before the candidate and d steps behind it make a pair, and the pair's value is the geometric
@@ -673,7 +677,8 @@ def _pair_test(
     median of the pairs is the trend at the candidate, where the median of the bins is the
     trend at a bin a few steps nearer in. Returns the median pair, the highest pair, the second
     highest of those not next to it, and how many pairs there were (those with both bins)."""
-    raw = _line_values(power, v, u, rows, cols, origin)
+    if raw is None:
+        raw = _line_values(power, v, u, rows, cols, origin)
     near = raw[:, SIDE_STEPS:]
     far = raw[:, SIDE_STEPS - 1 :: -1]
     both = np.isfinite(near) & np.isfinite(far)
@@ -728,13 +733,16 @@ def _line_verdict(
     at a period of TREND_PERIOD or more and `trend` allows it.
     """
     bars = _line_bars(chance)
-    ref, high, apart, n = _line_test(power, v, u, rows, cols, origin)
-    pref, phigh, papart, pairs = _pair_test(power, v, u, rows, cols, origin)
-    slow = np.hypot(u / cols, v / rows) * TREND_PERIOD <= 1.0
-    paired = (pairs >= MIN_PAIRS) & slow & trend
+    raw = _line_values(power, v, u, rows, cols, origin)
+    ref, high, apart, n = _line_test(power, v, u, rows, cols, origin, raw)
     by_bins = peak > _bars_for(bars.bins, n) * ref
-    by_pairs = paired & (peak > _bars_for(bars.pairs, pairs) * pref)
     high_by_bins = ~(apart > STREAK_HIGH * floor) | (peak > _bars_for(bars.bins_high, n) * high)
+    if not trend:
+        return by_bins & high_by_bins, ref
+    pref, phigh, papart, pairs = _pair_test(power, v, u, rows, cols, origin, raw)
+    slow = np.hypot(u / cols, v / rows) * TREND_PERIOD <= 1.0
+    paired = (pairs >= MIN_PAIRS) & slow
+    by_pairs = paired & (peak > _bars_for(bars.pairs, pairs) * pref)
     high_by_pairs = paired & (
         ~(papart > STREAK_HIGH * floor) | (peak > _bars_for(bars.pairs_high, pairs) * phigh)
     )

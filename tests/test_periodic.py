@@ -1902,3 +1902,67 @@ def test_the_rule_names_the_second_route_the_trend_of_the_line():
     result = periodic_reading(analyze_waves(image), image)
     assert "over the trend of the line" in result.details["rule"]
     assert "8 pixels or more" in result.details["rule"]
+
+
+def a_spectrum_with_candidates(seed, rows=200, cols=300, k=60):
+    rng = np.random.default_rng(seed)
+    shape = (rows, cols // 2 + 1)
+    power = np.exp(rng.standard_normal(shape) * 1.2) * (1 + 30 * (rng.random(shape) < 0.02))
+    v = rng.integers(-rows // 2, rows // 2, k)
+    u = rng.integers(2, cols // 2, k)
+    peak = power[np.mod(v, rows), u] * rng.uniform(1, 30, k)
+    return power, v, u, peak, np.ones(k), rows, cols
+
+
+def verdict_from_the_two_tests(power, v, u, peak, floor, rows, cols, origin, trend):
+    """The verdict as the module's docstring states it, from `_line_test` and `_pair_test`
+    called on their own (each reads the line itself)."""
+    bars = periodic_module._line_bars(0.01)
+    ref, high, apart, n = periodic_module._line_test(power, v, u, rows, cols, origin)
+    pref, phigh, papart, pairs = periodic_module._pair_test(power, v, u, rows, cols, origin)
+    slow = np.hypot(u / cols, v / rows) * periodic_module.TREND_PERIOD <= 1.0
+    paired = (pairs >= periodic_module.MIN_PAIRS) & slow & trend
+    by_bins = peak > periodic_module._bars_for(bars.bins, n) * ref
+    by_pairs = paired & (peak > periodic_module._bars_for(bars.pairs, pairs) * pref)
+    streak = periodic_module.STREAK_HIGH * floor
+    high_by_bins = ~(apart > streak) | (peak > periodic_module._bars_for(bars.bins_high, n) * high)
+    high_by_pairs = paired & (
+        ~(papart > streak) | (peak > periodic_module._bars_for(bars.pairs_high, pairs) * phigh)
+    )
+    ok = (by_bins | by_pairs) & (high_by_bins | high_by_pairs)
+    return ok, np.where(by_bins | ~by_pairs, ref, pref)
+
+
+@pytest.mark.parametrize("trend", [True, False])
+def test_the_line_is_read_once_and_pairs_are_made_only_when_the_trend_is_allowed(
+    monkeypatch, trend
+):
+    calls = {"values": 0, "pairs": 0}
+    values, pairs = periodic_module._line_values, periodic_module._pair_test
+
+    def counted_values(*args):
+        calls["values"] += 1
+        return values(*args)
+
+    def counted_pairs(*args):
+        calls["pairs"] += 1
+        return pairs(*args)
+
+    monkeypatch.setattr(periodic_module, "_line_values", counted_values)
+    monkeypatch.setattr(periodic_module, "_pair_test", counted_pairs)
+    power, v, u, peak, floor, rows, cols = a_spectrum_with_candidates(0)
+    periodic_module._line_verdict(power, v, u, peak, floor, rows, cols, (0, 0), 0.01, trend)
+    assert calls == {"values": 1, "pairs": 1 if trend else 0}
+
+
+@pytest.mark.parametrize("trend", [True, False])
+@pytest.mark.parametrize("seed", range(6))
+def test_reading_the_line_once_gives_the_verdict_and_reference_of_the_two_separate_tests(
+    seed, trend
+):
+    power, v, u, peak, floor, rows, cols = a_spectrum_with_candidates(seed)
+    for origin in ((0, 0), (rows, 0), (0, -cols)):
+        args = (power, v, u, peak, floor, rows, cols, origin)
+        ok, ref = periodic_module._line_verdict(*args, 0.01, trend)
+        want_ok, want_ref = verdict_from_the_two_tests(*args, trend)
+        assert np.array_equal(ok, want_ok) and np.array_equal(ref, want_ref)
