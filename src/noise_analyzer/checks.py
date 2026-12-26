@@ -195,6 +195,9 @@ CHECKS: dict[str, CheckInfo] = {
     "gain_known": _wrong("the gain could not be measured, so 1 and 0 are used"),
     "reference_has_contrast": _wrong("the reference has too little contrast to read the gain"),
     "shift_measured": _wrong("the shift could not be measured, so it stays in the difference"),
+    "lined_up_as_said": _wrong(
+        "the pictures were said to lie on each other, but the measured shift says they do not"
+    ),
     "shift_known": _wrong("the shift is not known, so the detail rings cannot be read"),
     "shift_not_needed": _wrong(
         "the shift is unknown and only rings where the reference has no detail are read"

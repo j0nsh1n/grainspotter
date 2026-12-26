@@ -98,6 +98,12 @@ MAX_HOLE_SHARE = 0.002
 SAME_FRACTION = 1e-6
 # A shift scatter above a quarter pixel cannot tell a half-pixel shift from none.
 MAX_SHIFT_SPREAD = 0.25
+# Pictures said to lie on each other (aligned=True) may show a measured shift of this many
+# pixels, plus LINED_UP_SCATTERS of its own scatters, before the check lined_up_as_said fails.
+# A wave of f cycles per pixel moved by s leaves 2 sin(pi f s) of its height in the difference;
+# at s = 0.05 that is 3% for a period of 10 pixels and 8% for one of 4.
+LINED_UP_SHIFT = 0.05
+LINED_UP_SCATTERS = 3.0
 # The direction in which the pictures say least about the shift counts as an axis when it
 # lies within this many degrees of one; the checks of the two axes then say what is wanted.
 # Upright and level bands lean 0.0 to 0.1 degree in the planted pictures; a lean of this
@@ -717,6 +723,15 @@ class Alignment:
     # only that part is known (parallel bands, a shift along them changes nothing). The
     # readers of the pictures use it where x and y are None; the shift readings do not.
     across_step: tuple[float, float] | None = None
+    # Set by `align(aligned=True)`: what was measured, while the rest of this alignment is the
+    # shift (0, 0) that the user said the pictures have, which the readers use. `shift_readings`
+    # still reports the measured one.
+    measured: "Alignment | None" = None
+
+    @property
+    def said(self) -> bool:
+        """True when the user said the pictures lie on each other."""
+        return self.measured is not None
 
     @property
     def read_x(self) -> float | None:
@@ -1159,7 +1174,7 @@ def _across_part(
     return across * unit[0], across * unit[1]
 
 
-def align(pair: Pair) -> Alignment:
+def _measure(pair: Pair) -> Alignment:
     """Whole pixel part from the whitened cross-spectrum, then a plane fit for the rest.
 
     The candidate steps are taken in the order of what they leave of y, and the first whose
@@ -1387,7 +1402,119 @@ def align(pair: Pair) -> Alignment:
     )
 
 
+def _lined_up_check(measured: Alignment) -> Check:
+    """Whether the measured shift agrees with the user's word that the pictures lie on each other.
+
+    It fails when a shift could be measured and is off 0 by more than LINED_UP_SHIFT plus
+    LINED_UP_SCATTERS of its own scatters (for parallel bands, the movement across them), or when
+    the pictures' detail does not follow each other. It passes, and says so, when nothing could be
+    measured. The value is the largest measured size of the shift, or None.
+    """
+    cases: list[tuple[str, float, float]] = []
+    for name, value, spread in (
+        ("x", measured.x, measured.spread_x),
+        ("y", measured.y, measured.spread_y),
+    ):
+        if value is not None:
+            cases.append((f"along {name}", abs(value), spread or 0.0))
+    across = measured.details.get("shift_across")
+    if isinstance(across, float):
+        spread = measured.details.get("shift_across_spread")
+        cases.append(
+            ("across the bands", abs(across), spread if isinstance(spread, float) else 0.0)
+        )
+    off = [
+        f"{what} {size:.3g} pixels, more than {LINED_UP_SHIFT:g} plus {LINED_UP_SCATTERS:g} of "
+        f"its scatters ({spread:.2g})"
+        for what, size, spread in cases
+        if size > LINED_UP_SHIFT + LINED_UP_SCATTERS * spread
+    ]
+    correlation = next((c for c in measured.plane if c.name == "pictures_correlate"), None)
+    if correlation is not None and correlation.value is not None and not correlation.passed:
+        off.append(
+            f"the test picture's detail does not follow the reference's (correlation "
+            f"{correlation.value:.2g})"
+        )
+    largest = max((size for _, size, _ in cases), default=None)
+    head = "the pictures were said to lie on each other"
+    if off:
+        return Check(
+            "lined_up_as_said",
+            False,
+            f"{head}, but the measured shift says they do not: " + "; ".join(off),
+            largest,
+        )
+    if not cases:
+        return Check(
+            "lined_up_as_said",
+            True,
+            f"{head}; could not be checked here: no shift could be measured, so nothing in the "
+            "pictures speaks against it",
+        )
+    sizes = ", ".join(f"{what} {size:.3g}" for what, size, _ in cases)
+    rest = ""
+    if across is not None:
+        rest = (
+            "; only the movement across the parallel bands can be known, since a shift along "
+            "them changes nothing in the pictures"
+        )
+    elif len(cases) < 2:
+        rest = "; the shift along the other axis could not be measured"
+    return Check(
+        "lined_up_as_said",
+        True,
+        f"{head}; the measured shift ({sizes} pixels) is within {LINED_UP_SHIFT:g} pixel plus "
+        f"{LINED_UP_SCATTERS:g} of its scatters of 0{rest}",
+        largest,
+    )
+
+
+def _lined_up(pair: Pair, measured: Alignment) -> Alignment:
+    """The alignment the readers use when the pictures are said to lie on each other.
+
+    The shift is exactly (0, 0): no whole step, no fraction, so nothing is resampled or cropped
+    and the scatter of the shift adds nothing. Its spectra are those of the uncropped pictures;
+    the measured ones may be those of a crop. The plane checks judge the measured shift, so
+    `lined_up_as_said` takes their place.
+    """
+    spectra = measured.spectra if measured.whole == (0, 0) else None
+    shared = int(np.count_nonzero(pair.usable))
+    if spectra is None and min(pair.shape) >= MIN_SIDE and shared >= MIN_PIXELS:
+        spectra = _spectra(pair.x, pair.y, pair.usable)
+    return Alignment(
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        (0, 0),
+        measured.bins,
+        measured.misfit,
+        measured.checks_x,
+        measured.checks_y,
+        spectra,
+        measured.details,
+        (_lined_up_check(measured),),
+        None,
+        measured,
+    )
+
+
+def align(pair: Pair, *, aligned: bool = False) -> Alignment:
+    """The shift of y against x, measured; with `aligned` the one the readers use is 0.
+
+    `aligned` says the user knows the pictures lie on each other. The shift is measured as
+    always (`shift_readings` reports it), and every reading after it is made at (0, 0).
+    """
+    measured = _measure(pair)
+    return _lined_up(pair, measured) if aligned else measured
+
+
+LINED_UP_SAID = "the pictures were said to lie on each other, so the shift is taken as 0 and known"
+
+
 def shift_readings(alignment: Alignment) -> tuple[Result, Result]:
+    if alignment.measured is not None:
+        alignment = alignment.measured
     results = []
     for value, spread, checks, name in (
         (alignment.x, alignment.spread_x, alignment.checks_x, "shift_x"),
@@ -1622,7 +1749,9 @@ def gain_offset(pair: Pair, alignment: Alignment) -> tuple[Result, Result]:
             Check(
                 "shift_known",
                 transfer.unknown_share <= MAX_UNKNOWN_SHARE,
-                "bins that vary along an axis whose shift could not be measured are left out; "
+                LINED_UP_SAID
+                if alignment.said
+                else "bins that vary along an axis whose shift could not be measured are left out; "
                 f"they may hold at most {MAX_UNKNOWN_SHARE:.0%} of the band's power",
                 transfer.unknown_share,
             )
@@ -1740,6 +1869,9 @@ def added_noise(pair: Pair, gain: Result, alignment: Alignment) -> Result:
             else c
             for c in checks
         )
+    if alignment.said:
+        # Only the check of the user's word: the plane checks belong to the measured shift.
+        checks += alignment.plane
     predicted = alignment.leak()
     allowed = max(MAX_LEAK_SHARE * (level.value or 0.0), SIGMA_FLOOR)
     leak_note = (
@@ -1863,7 +1995,9 @@ def detail_readings(
     shift_check = Check(
         "shift_known",
         shift_read,
-        "the rings need the shift along both axes, to take it out of the phase",
+        LINED_UP_SAID
+        if alignment.said
+        else "the rings need the shift along both axes, to take it out of the phase",
     )
     half_base = [*checks, shift_check]
     if shift_read or found is None:
@@ -2226,8 +2360,10 @@ def difference_map(
         Check(
             "shift_measured",
             shift_read,
-            "the map moves the reference by the measured shift along both axes; an axis whose "
-            "shift could not be measured is not moved, so the shift stays in the difference",
+            LINED_UP_SAID
+            if alignment.said
+            else "the map moves the reference by the measured shift along both axes; an axis "
+            "whose shift could not be measured is not moved, so the shift stays in the difference",
         ),
         _limits_check(pair),
         _holes_check(pair),
@@ -2387,6 +2523,8 @@ class Comparison:
     curve: list[dict[str, Any]]
     difference_map: diffmap.DifferenceMap | None
     pair: Pair
+    # What was measured, when the pictures were said to lie on each other (aligned=True).
+    measured: Alignment | None = None
 
     @property
     def levels_factor(self) -> float | None:
@@ -2394,14 +2532,17 @@ class Comparison:
         return None if _scale_unknown(self.pair) else 255.0
 
 
-def compare_all(test: WorkingImage, reference: WorkingImage) -> Comparison:
+def compare_all(
+    test: WorkingImage, reference: WorkingImage, *, aligned: bool = False
+) -> Comparison:
     """All readings of `test` against `reference`, the detail curve and the difference map.
 
+    `aligned` says the pictures lie on each other (see `align`).
     Raises ValueError when the pictures differ in size or in transfer.
     """
     pair = pair_images(test, reference)
     mean, rms = difference_readings(pair)
-    alignment = align(pair)
+    alignment = align(pair, aligned=aligned)
     shift_x, shift_y = shift_readings(alignment)
     gain, offset = gain_offset(pair, alignment)
     noise = added_noise(pair, gain, alignment)
@@ -2409,26 +2550,26 @@ def compare_all(test: WorkingImage, reference: WorkingImage) -> Comparison:
     noise = _with_agreement(noise, unrelated)
     parts, found = difference_map(pair, alignment, gain, offset, curve)
     results = [mean, rms, shift_x, shift_y, gain, offset, noise, kept, unrelated, *parts]
-    return Comparison(results, curve, found, pair)
+    return Comparison(results, curve, found, pair, alignment.measured)
 
 
 def compare_with_curve(
-    test: WorkingImage, reference: WorkingImage
+    test: WorkingImage, reference: WorkingImage, *, aligned: bool = False
 ) -> tuple[list[Result], list[dict[str, Any]]]:
     """All readings of `test` against `reference`, and the rows of the detail curve.
 
     Raises ValueError when the pictures differ in size or in transfer.
     """
-    found = compare_all(test, reference)
+    found = compare_all(test, reference, aligned=aligned)
     return found.results, found.curve
 
 
-def compare(test: WorkingImage, reference: WorkingImage) -> list[Result]:
+def compare(test: WorkingImage, reference: WorkingImage, *, aligned: bool = False) -> list[Result]:
     """All readings of `test` against `reference`.
 
     Raises ValueError when the pictures differ in size or in transfer.
     """
-    return compare_all(test, reference).results
+    return compare_all(test, reference, aligned=aligned).results
 
 
 def comparison_block(
@@ -2436,11 +2577,13 @@ def comparison_block(
     results: list[Result],
     curve: list[dict[str, Any]] | None = None,
     difference_map: dict[str, Any] | None = None,
+    aligned: bool = False,
 ) -> dict[str, Any]:
     """The `comparison` entry of the report: the reference's description and the readings.
 
     `detail_curve` is a list of rows, one for each ring of frequency, with nulls where a
     value could not be read. `difference_map` is the map of `map_block`, when there is one.
+    `aligned_by_the_user` is there when the pictures were said to lie on each other.
     """
     block = {
         "reference": {
@@ -2462,4 +2605,6 @@ def comparison_block(
     }
     if difference_map is not None:
         block["difference_map"] = difference_map
+    if aligned:
+        block["aligned_by_the_user"] = True
     return block

@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the second reading passed all of its own checks.
 - Comparison with a clean reference (`--reference`): shift, gain, offset, added noise, detail kept per
   scale, noise that is not in the reference, and a map of where the pictures differ (`--map`).
+- `--aligned` (and `aligned=True` on `align`, `compare`, `compare_with_curve`, `compare_all` and
+  `analyze_pairs`): says that the test picture and its reference already lie on each other, as renders at
+  the same resolution and upscaler outputs do. The shift is still measured and reported, but every reading
+  after it uses a shift of exactly 0, so very smooth pictures and parallel bands give their stray pixels,
+  patterns, gain and noise against the reference. The new check `lined_up_as_said` fails on those readings
+  when the measured shift says otherwise, and the report's comparison says `aligned_by_the_user`.
 - 16-bit colour PNG files.
 - A version and a use (steer training, or only judge) on every reading, SHA-256 of every input, and
   `analyze_pairs` for many pictures in memory.
