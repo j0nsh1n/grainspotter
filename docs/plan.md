@@ -87,7 +87,8 @@ load file -> working image -> detectors -> report -> pictures
 | `value`, `unit` | The reading, in gray levels or as a plain ratio |
 | `spread` | Expected scatter of the reading, from the math |
 | `checks` | Whether each assumption held: clipped fraction, whiteness ratio, one bell curve, share of windows with scene detail, agreement with a second method |
-| `checks_passed` | True when there is a reading and no check failed. Not a promise that the reading is right |
+| `checks_passed` | True when there is a reading and no check of the kind "number may be wrong" failed. Not a promise that the reading is right |
+| `could_hide` | The failed checks of the kind "something could be hiding": the number is right as far as it goes, but the picture has places or strengths where a fault would not show |
 | `blind_spots` | What the checks cannot see, in plain sentences |
 | `map` | Optional grid of local readings, with its window size |
 | `findings` | Optional list of located things: a frequency and its height, a grid period and offset, flagged pixel positions |

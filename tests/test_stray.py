@@ -799,7 +799,8 @@ def test_the_command_prints_one_line_and_the_report_carries_the_block_and_the_re
 def test_the_line_names_the_checks_that_failed_and_a_picture_without_a_window():
     pixels = np.random.default_rng(12).standard_normal((1500, 1500)) * 4 + 100
     image, found, reading = analysed(pixels)
-    assert "a check failed (more_than_noise_alone)" in stray_line(found, reading)
+    line = stray_line(found, reading)
+    assert "may be wrong" in line and "(more_than_noise_alone)" in line
     tiny, f, r = analysed(np.zeros((2, 2), np.uint8))
     assert stray_line(f, r) == "stray pixels: no pixel has a full 3 x 3 window of valid values"
 

@@ -449,7 +449,8 @@ def test_a_picture_whose_every_group_is_under_the_floor_is_quiet_in_all_three_pl
     # 0.004 of a level a pixel: under the floor of 0.01 level whatever the groups' order
     grid, reading, block, line = measured_all_ways(np.tile(np.linspace(100, 102, 512), (384, 1)))
     assert grid.quiet and reading.value is None and not block["measured"]
-    assert line.startswith("block grid: not measured") and "jumps_are_above_the_floor" in line
+    assert line.startswith("block grid: not measured")
+    assert "too small to say anything about a grid" in line
 
 
 def test_a_noise_free_ramp_gives_no_grid_and_not_a_strength_of_a_millionth():

@@ -9,6 +9,7 @@ from PIL import Image
 
 from noise_analyzer.blockgrid import JPEG_TILE, BlockGrid, grid_block, starts_at
 from noise_analyzer.brightness import TREND_SCATTERS, NoiseCurve, noise_curve_block, trend
+from noise_analyzer.checks import failed_words, kind_of, plain_of, verdict_words
 from noise_analyzer.compare import compare_all, comparison_block, map_block
 from noise_analyzer.curveimage import render_noise_curve
 from noise_analyzer.diffmap import DifferenceMap
@@ -33,15 +34,60 @@ def _describe(image: WorkingImage) -> str:
     return "\n".join(lines)
 
 
+def not_measured_reason(result: Result) -> str:
+    """Why a reading has no value: its own reason, else the sentences of the checks that failed."""
+    reason = result.details.get("reason")
+    if reason:
+        return str(reason)
+    failed = [plain_of(c.name) for c in result.checks if not c.passed]
+    return "; ".join(failed) or "no reason given"
+
+
 def _print_results(results: list[Result]) -> None:
     for r in results:
-        value = "no reading" if r.value is None else f"{r.value:.4g} {r.unit}"
-        if r.value is None and r.details.get("reason"):
-            value += f", {r.details['reason']}"
-        spread = "" if r.spread is None else f" (scatter {r.spread:.2g})"
-        failed = [c.name for c in r.checks if not c.passed]
-        verdict = "failed: " + ", ".join(failed) if failed else "all checks passed"
-        print(f"  {r.name}: {value}{spread} [{verdict}]")
+        if r.value is not None:
+            spread = "" if r.spread is None else f" (scatter {r.spread:.2g})"
+            print(f"  {r.name}: {r.value:.4g} {r.unit}{spread} [{verdict_words(r.checks)}]")
+            continue
+        # A number that is not there cannot be wrong; only what could hide is still worth saying.
+        hide = failed_words(c for c in r.checks if kind_of(c.name) == "hide")
+        more = f"; {hide}" if hide else ""
+        print(f"  {r.name}: no reading [not measured: {not_measured_reason(r)}{more}]")
+
+
+def _with_checks(head: str, result: Result) -> str:
+    """`head`, then what the failed checks of the reading say, in the two kinds, when any failed."""
+    words = failed_words(result.checks)
+    return f"{head}; {words}" if words else head
+
+
+def summary_lines(results: list[Result]) -> list[str]:
+    """The end of the command's output for the whole picture: which numbers may be wrong (readings
+    with a value only), where something could be hiding, and which readings were not measured and
+    why (one line for the readings that share a reason); or one line that there is none."""
+    wrong = [
+        f"  {r.name}: {plain_of(n)} ({n})"
+        for r in results
+        if r.value is not None
+        for n in r.may_be_wrong
+    ]
+    hide = [f"  {r.name}: {plain_of(n)} ({n})" for r in results for n in r.could_hide]
+    by_reason: dict[str, list[str]] = {}
+    for r in results:
+        if r.value is None:
+            # The first clause only: the full reason is on the reading's own line.
+            by_reason.setdefault(not_measured_reason(r).split(";")[0].strip(), []).append(r.name)
+    missing = [f"  {', '.join(names)}: {reason}" for reason, names in by_reason.items()]
+    if not (wrong or hide or missing):
+        return ["every number was measured, none may be wrong and nothing is known to be hiding"]
+    lines = []
+    if wrong:
+        lines += ["numbers that may be wrong:", *wrong]
+    if hide:
+        lines += ["places where something could be hiding:", *hide]
+    if missing:
+        lines += ["not measured:", *missing]
+    return lines
 
 
 def second_opinion_line(found: Patches, level: Result, second: Result) -> str:
@@ -50,16 +96,15 @@ def second_opinion_line(found: Patches, level: Result, second: Result) -> str:
     if level.value is None:
         return "noise two ways: no median reading, so nothing to compare"
     if second.value is None:
-        failed = [c.name for c in second.checks if not c.passed]
-        why = str(second.details.get("reason") or f"a check failed ({', '.join(failed)})")
+        why = not_measured_reason(second)
         return f"noise two ways: median rule {level.value:.4g}; patches give no reading, {why}"
     head = (
         f"noise two ways: median rule {level.value:.4g} (scatter {level.spread or 0.0:.2g}), "
         f"patches {second.value:.4g} (scatter {second.spread or 0.0:.2g}), "
         f"{found.kept} of {DIM} eigenvalues kept"
     )
-    failed = [c.name for c in second.checks if not c.passed]
-    weak = f"; patches: a check failed ({', '.join(failed)})" if failed else ""
+    words = failed_words(second.checks)
+    weak = f"; patches: {words}" if words else ""
     agrees = next((c for c in level.checks if c.name == "agrees_with_second_opinion"), None)
     if agrees is None:
         return head + weak
@@ -88,10 +133,8 @@ def local_line(local: LocalNoise | None, result: Result) -> str:
         f"{d['window_pixels']} x {d['window_pixels']} pixels read, {d['windows_marked']} marked "
         f"as scene detail or smoothed noise, {d['windows_kept']} kept"
     )
-    failed = [c.name for c in result.checks if not c.passed]
     if result.value is None:
-        why = f"a check failed ({', '.join(failed)})" if failed else str(result.details["reason"])
-        return f"{head}; not compared, {why}"
+        return f"{head}; not compared, {not_measured_reason(result)}"
     in_levels = d["level_p10_in_8bit_levels"] is not None
     low, high = (
         (d["level_p10_in_8bit_levels"], d["level_p90_in_8bit_levels"])
@@ -101,17 +144,19 @@ def local_line(local: LocalNoise | None, result: Result) -> str:
     level = (
         f"{low:.3g} to {high:.3g}{' levels' if in_levels else ''} at the 10th to 90th percentile"
     )
-    if failed:
+    if result.may_be_wrong:
         return (
-            f"{head}; not compared, a check failed ({', '.join(failed)}); "
+            f"{head}; not compared, {failed_words(result.checks)}; "
             f"unevenness {result.value:.2f}, level {level}"
         )
     spread = result.spread or 0.0
     differs = f"{result.value:.0%} (scatter {spread:.0%})"
     if result.value <= 3 * spread:
         same = f"about the same in every window kept, differing by {differs}"
-        return f"{head}; the noise is {same}, level {level}"
-    return f"{head}; the noise differs between windows by {differs}, level {level}"
+        return _with_checks(f"{head}; the noise is {same}, level {level}", result)
+    return _with_checks(
+        f"{head}; the noise differs between windows by {differs}, level {level}", result
+    )
 
 
 def curve_line(curve: NoiseCurve | None, image: WorkingImage) -> str:
@@ -153,14 +198,13 @@ def stray_line(found: StrayPixels, result: Result) -> str:
     """One line on the stray pixels: the count flagged, bright and dark, and what chance gives."""
     if result.value is None:
         return "stray pixels: no pixel has a full 3 x 3 window of valid values"
-    failed = [c.name for c in result.checks if not c.passed]
     head = (
         f"stray pixels: {found.flagged} of {found.tested} pixels tested flagged "
         f"({found.bright} bright, {found.dark} dark), honest noise alone gives about "
         f"{found.expected:.2g}; {found.touching} touch another flagged pixel; {found.page_only} "
         "more pass only the page's test and are not counted"
     )
-    return f"{head}; a check failed ({', '.join(failed)})" if failed else head
+    return _with_checks(head, result)
 
 
 LISTED_IN_LINE = 3
@@ -184,7 +228,6 @@ def added_periodic_line(waves: Waves | None, result: Result, factor: float | Non
 def waves_line(label: str, waves: Waves, result: Result, scale: float | None) -> str:
     if result.value is None:
         return f"{label}: no floor to measure them against ({waves.reason})"
-    failed = [c.name for c in result.checks if not c.passed]
     unit = "" if scale is None else " levels"
     if waves.count == 0:
         head = (
@@ -215,16 +258,15 @@ def waves_line(label: str, waves: Waves, result: Result, scale: float | None) ->
                 "(the scene's loud places held down)"
             )
         head = f"{label}: {waves.count} found; " + "; ".join(shown) + tail
-    return f"{head}; a check failed ({', '.join(failed)})" if failed else head
+    return _with_checks(head, result)
 
 
 def grid_line(grid: BlockGrid, result: Result) -> str:
     """One line on the block grid: its period, strength and where it starts, or why there is
     none. Only the cut modulo the period is known, so a cut is spoken of for a period of 8
     alone, the tile of a JPEG, and says it may be more by a whole number of tiles."""
-    failed = [c.name for c in result.checks if not c.passed]
     if result.value is None and grid.period is None:
-        return f"block grid: not measured ({', '.join(failed)})"
+        return f"block grid: not measured ({not_measured_reason(result)})"
     if grid.period is None:
         eight = "" if grid.tile_tried else "; 8, the size of a JPEG tile, was not among them"
         head = (
@@ -265,7 +307,7 @@ def grid_line(grid: BlockGrid, result: Result) -> str:
             )
     if grid.note:
         head += f"; {grid.note}"
-    return f"{head}; a check failed ({', '.join(failed)})" if failed else head
+    return _with_checks(head, result)
 
 
 def _same_file_as(path: Path, written: list[tuple[str, Path]]) -> str | None:
@@ -620,6 +662,7 @@ def main(argv: list[str] | None = None) -> int:
             status = 1
         else:
             print(f"report written to {out}")
+    print("\n".join(summary_lines(results + (comparison or []))))
     return status
 
 

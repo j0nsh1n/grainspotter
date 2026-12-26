@@ -438,7 +438,7 @@ def with_second_opinion(level: Result, second: Result) -> Result:
         larger = "equal"
     else:
         larger = "median rule" if level.value > second.value else "patches"
-    failed = [c.name for c in second.checks if not c.passed]
+    failed = list(second.may_be_wrong)
     reason = why_they_differ(
         larger, failed, second.details.get("noise_under_half_a_stored_step") is True
     )

@@ -115,7 +115,7 @@ def test_where_borders_and_comb_disagree_the_comb_place_is_given_and_the_disagre
     assert block["jpeg_grid"]["places_disagree"] == list(grid.conflicts)
     assert block["columns"]["places_disagree"] == grid.conflicts[0]
     assert block["rows"]["places_disagree"] is None
-    assert "a check failed" in grid_line(grid, reading)
+    assert "may be wrong" in grid_line(grid, reading)
 
 
 def test_a_weak_comb_does_not_overturn_the_place_of_the_borders():
@@ -147,7 +147,7 @@ def test_the_borders_place_kept_against_a_weak_comb_is_said_with_both_places_and
     assert block["jpeg_grid"]["places_disagree"] == list(grid.kept)
     assert block["columns"]["places_disagree"] == grid.kept[0]
     assert block["rows"]["places_disagree"] is None
-    assert "a check failed" in grid_line(grid, reading)
+    assert "may be wrong" in grid_line(grid, reading)
     agreeing = find_grid(luma, np.zeros(luma.shape, bool), 255.0, comb_at(3, 5, margin=margin))
     assert agreeing.kept == ()
 

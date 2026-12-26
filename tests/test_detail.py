@@ -345,10 +345,13 @@ def test_the_command_line_writes_the_curve(tmp_path, capsys):
     )
     assert code == 0
     line = next(s for s in capsys.readouterr().out.splitlines() if "detail_kept_half" in s)
-    assert "no reading, the curve stays at or above one half" in line
-    assert line.endswith("[all checks passed]")
+    assert "no reading [not measured: the curve stays at or above one half" in line
+    assert line.endswith("the highest ring that could be read]")  # its reason alone, no check
     comparison = json.loads(out.read_text())["comparison"]
     assert comparison["detail_curve"]
+    half = next(r for r in comparison["results"] if r["name"] == "detail_kept_half")
+    assert half["value"] is None
+    assert all(c["passed"] for c in half["checks"])
     unrelated = next(r for r in comparison["results"] if r["name"] == "unrelated_noise")
     assert unrelated["value"] == pytest.approx(5 / 255, rel=0.15)
 

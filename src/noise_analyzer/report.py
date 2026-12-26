@@ -9,6 +9,7 @@ import numpy as np
 
 from noise_analyzer.blockgrid import BlockGrid, analyze_grid, grid_reading
 from noise_analyzer.brightness import NoiseCurve, brightness_readings, read_curve
+from noise_analyzer.checks import KINDS_EXPLAINED
 from noise_analyzer.image import PIXEL_HASH_COVERS, WorkingImage, pixel_sha256
 from noise_analyzer.localmap import LocalNoise, analyze_local, noise_unevenness
 from noise_analyzer.measure import clipped_fraction, compute_bands, noise_level, whiteness_ratio
@@ -162,6 +163,7 @@ def build_report(
             "sha256_pixels": pixel_sha256(image),
             "sha256_pixels_covers": PIXEL_HASH_COVERS,
         },
+        "checks_explained": KINDS_EXPLAINED,
         "results": [r.to_dict() for r in results],
     }
     if comparison is not None:

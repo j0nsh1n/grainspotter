@@ -11,6 +11,7 @@
 - `docs/plan.md`: owner's decisions, build order, pass marks, what each step taught.
 - `docs/math-walkthrough.html`: the maths of every reading, step by step, for a careful beginner.
 - `src/noise_analyzer/readings.py`: one table of every reading with its version and its use.
+- `src/noise_analyzer/checks.py`: one table of every check with its kind ("wrong" or "hide") and its plain sentence.
 - `tools/break_checks.py`: deliberate breaks; each has to turn a test red (`--share I/N` splits the run).
 - `tools/miss_rate.py`: miss rate on a pack with known truth; run once on a pack of 56 stills (2026-12-25).
   The miss rates of all checks and the known limits are in `docs/plan.md`, "Build order".
@@ -20,6 +21,9 @@
 ## Domain Model
 - A reading has a value, a scatter, checks, blind spots, a version and a use (steer or judge).
 - "No check failed" does not mean "right". What the checks cannot see is written in the blind spots.
+- A failed check is of one of two kinds (the table is `checks.py`): "wrong" (the number may be wrong;
+  `checks_passed` false) or "hide" (the number is right as far as it goes, but a fault could hide where the
+  picture does not show it; `checks_passed` stays true, the names are in `could_hide`).
 - With a reference x, a test picture is y(p) = g x(p - s) + b + n.
 
 ## Non-Obvious Decisions
