@@ -36,7 +36,8 @@ KINDS_EXPLAINED = (
     "not hold here; `checks_passed` is false when one of these failed. A check of the kind "
     '"hide" failing means the number is right as far as it goes, but the picture has places or '
     "strengths where a fault would not show; `checks_passed` is not touched, and the names of "
-    "the failed ones are in `could_hide`."
+    "the failed ones are in `could_hide`. A reading with no value was not measured: its `value` is "
+    "null, `checks_passed` is false and `details.reason` or the failed checks say why."
 )
 
 

@@ -9,7 +9,7 @@ from PIL import Image
 
 from noise_analyzer.blockgrid import JPEG_TILE, BlockGrid, grid_block, starts_at
 from noise_analyzer.brightness import TREND_SCATTERS, NoiseCurve, noise_curve_block, trend
-from noise_analyzer.checks import failed_words, plain_of, verdict_words
+from noise_analyzer.checks import failed_words, kind_of, plain_of, verdict_words
 from noise_analyzer.compare import compare_all, comparison_block, map_block
 from noise_analyzer.curveimage import render_noise_curve
 from noise_analyzer.diffmap import DifferenceMap
@@ -33,13 +33,25 @@ def _describe(image: WorkingImage) -> str:
     return "\n".join(lines)
 
 
+def not_measured_reason(result: Result) -> str:
+    """Why a reading has no value: its own reason, else the sentences of the checks that failed."""
+    reason = result.details.get("reason")
+    if reason:
+        return str(reason)
+    failed = [plain_of(c.name) for c in result.checks if not c.passed]
+    return "; ".join(failed) or "no reason given"
+
+
 def _print_results(results: list[Result]) -> None:
     for r in results:
-        value = "no reading" if r.value is None else f"{r.value:.4g} {r.unit}"
-        if r.value is None and r.details.get("reason"):
-            value += f", {r.details['reason']}"
-        spread = "" if r.spread is None else f" (scatter {r.spread:.2g})"
-        print(f"  {r.name}: {value}{spread} [{verdict_words(r.checks)}]")
+        if r.value is not None:
+            spread = "" if r.spread is None else f" (scatter {r.spread:.2g})"
+            print(f"  {r.name}: {r.value:.4g} {r.unit}{spread} [{verdict_words(r.checks)}]")
+            continue
+        # A number that is not there cannot be wrong; only what could hide is still worth saying.
+        hide = failed_words(c for c in r.checks if kind_of(c.name) == "hide")
+        more = f"; {hide}" if hide else ""
+        print(f"  {r.name}: no reading [not measured: {not_measured_reason(r)}{more}]")
 
 
 def _with_checks(head: str, result: Result) -> str:
@@ -49,17 +61,31 @@ def _with_checks(head: str, result: Result) -> str:
 
 
 def summary_lines(results: list[Result]) -> list[str]:
-    """The end of the command's output for the whole picture: which numbers may be wrong and where
-    something could be hiding, each with the plain sentence of its check; or one line that none."""
-    wrong = [f"  {r.name}: {plain_of(n)} ({n})" for r in results for n in r.may_be_wrong]
+    """The end of the command's output for the whole picture: which numbers may be wrong (readings
+    with a value only), where something could be hiding, and which readings were not measured and
+    why (one line for the readings that share a reason); or one line that there is none."""
+    wrong = [
+        f"  {r.name}: {plain_of(n)} ({n})"
+        for r in results
+        if r.value is not None
+        for n in r.may_be_wrong
+    ]
     hide = [f"  {r.name}: {plain_of(n)} ({n})" for r in results for n in r.could_hide]
-    if not wrong and not hide:
-        return ["no number may be wrong and nothing is known to be hiding"]
+    by_reason: dict[str, list[str]] = {}
+    for r in results:
+        if r.value is None:
+            # The first clause only: the full reason is on the reading's own line.
+            by_reason.setdefault(not_measured_reason(r).split(";")[0].strip(), []).append(r.name)
+    missing = [f"  {', '.join(names)}: {reason}" for reason, names in by_reason.items()]
+    if not (wrong or hide or missing):
+        return ["every number was measured, none may be wrong and nothing is known to be hiding"]
     lines = []
     if wrong:
         lines += ["numbers that may be wrong:", *wrong]
     if hide:
         lines += ["places where something could be hiding:", *hide]
+    if missing:
+        lines += ["not measured:", *missing]
     return lines
 
 
@@ -69,7 +95,7 @@ def second_opinion_line(found: Patches, level: Result, second: Result) -> str:
     if level.value is None:
         return "noise two ways: no median reading, so nothing to compare"
     if second.value is None:
-        why = str(second.details.get("reason") or failed_words(second.checks))
+        why = not_measured_reason(second)
         return f"noise two ways: median rule {level.value:.4g}; patches give no reading, {why}"
     head = (
         f"noise two ways: median rule {level.value:.4g} (scatter {level.spread or 0.0:.2g}), "
@@ -107,10 +133,7 @@ def local_line(local: LocalNoise | None, result: Result) -> str:
         f"as scene detail or smoothed noise, {d['windows_kept']} kept"
     )
     if result.value is None:
-        why = "; ".join(
-            p for p in (str(result.details.get("reason") or ""), failed_words(result.checks)) if p
-        )
-        return f"{head}; not compared, {why}"
+        return f"{head}; not compared, {not_measured_reason(result)}"
     in_levels = d["level_p10_in_8bit_levels"] is not None
     low, high = (
         (d["level_p10_in_8bit_levels"], d["level_p90_in_8bit_levels"])
@@ -224,7 +247,7 @@ def grid_line(grid: BlockGrid, result: Result) -> str:
     none. Only the cut modulo the period is known, so a cut is spoken of for a period of 8
     alone, the tile of a JPEG, and says it may be more by a whole number of tiles."""
     if result.value is None:
-        return f"block grid: not measured ({failed_words(result.checks) or 'no reason given'})"
+        return f"block grid: not measured ({not_measured_reason(result)})"
     if grid.period is None:
         eight = "" if grid.tile_tried else "; 8, the size of a JPEG tile, was not among them"
         head = (

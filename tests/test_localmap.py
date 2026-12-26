@@ -249,7 +249,7 @@ def test_blurred_noise_marks_nearly_every_window_so_the_check_fails_and_it_is_no
     failed = {c.name for c in result.checks if not c.passed}
     assert "share_kept" in failed
     line = local_line(local, result)
-    assert "not compared" in line and "share_kept" in line
+    assert "not compared" in line and "fewer than 2 windows kept" in line
     assert "the noise is about the same" not in line and "the noise differs" not in line
     spots = " ".join(result.blind_spots)
     assert "smoothed" in spots and "share kept" in spots

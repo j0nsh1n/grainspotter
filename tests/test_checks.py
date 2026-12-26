@@ -188,14 +188,86 @@ def test_the_end_of_the_output_lists_the_numbers_that_may_be_wrong_and_where_som
     only_wrong = summary_lines([make("noise_is_white", name="x")])
     assert only_wrong[0] == "numbers that may be wrong:" and len(only_wrong) == 2
     assert summary_lines([make(name="x")]) == [
-        "no number may be wrong and nothing is known to be hiding"
+        "every number was measured, none may be wrong and nothing is known to be hiding"
     ]
-    assert summary_lines([]) == ["no number may be wrong and nothing is known to be hiding"]
+    assert summary_lines([]) == [
+        "every number was measured, none may be wrong and nothing is known to be hiding"
+    ]
 
 
-def test_a_reading_with_no_value_and_a_failed_check_is_listed_as_a_number_that_may_be_wrong():
-    lines = summary_lines([make("noise_is_white", value=None, name="x")])
-    assert lines[0] == "numbers that may be wrong:"
+def gone(name: str, reason: str | None, *failed: str, passed: bool = False) -> Result:
+    """A reading with no value, with a reason in its details or only the failed checks."""
+    checks = tuple(Check(n, False, "no") for n in failed) or (Check("enough_blocks", passed, "x"),)
+    return Result(name, None, "levels", None, checks, {"reason": reason} if reason else {})
+
+
+def test_a_reading_with_no_value_is_not_measured_and_never_may_be_wrong(capsys):
+    r = gone("x", "no 2 x 2 block", "noise_is_white")
+    assert r.checks_passed is False and r.may_be_wrong == ("noise_is_white",)
+    _print_results([r])
+    line = capsys.readouterr().out.strip()
+    assert line == "x: no reading [not measured: no 2 x 2 block]"
+    assert "may be wrong" not in line
+    assert summary_lines([r]) == ["not measured:", "  x: no 2 x 2 block"]
+    assert r.to_dict()["value"] is None and r.to_dict()["checks_passed"] is False
+    assert r.to_dict()["checks"][0]["passed"] is False
+
+
+def test_a_reading_with_no_value_and_all_checks_passed_is_listed_with_its_reason(capsys):
+    r = gone("detail_kept_half", "the curve stays above one half", passed=True)
+    _print_results([r])
+    line = capsys.readouterr().out
+    assert "[not measured: the curve stays above one half]" in line
+    assert "all checks passed" not in line
+    assert summary_lines([r]) == [
+        "not measured:",
+        "  detail_kept_half: the curve stays above one half",
+    ]
+
+
+def test_without_a_reason_the_not_measured_line_gives_the_sentences_of_the_failed_checks(capsys):
+    r = gone("g", None, "jumps_are_above_the_floor")
+    _print_results([r])
+    assert "not measured: the jumps between pixels are too small" in capsys.readouterr().out
+    assert summary_lines([gone("g", None, passed=True)]) == [
+        "not measured:",
+        "  g: no reason given",
+    ]
+
+
+def test_readings_with_the_same_reason_share_one_line_in_the_not_measured_list():
+    lines = summary_lines(
+        [
+            gone("noise_gain", "the values are tone curved (srgb); the variance follows f'(x)^2"),
+            gone("read_noise", "the values are tone curved (srgb); no gain is read"),
+            gone("noise_unevenness", "no 2 x 2 block"),
+            make("noise_is_white", name="noise_level"),
+        ]
+    )
+    assert lines == [
+        "numbers that may be wrong:",
+        "  noise_level: " + plain_of("noise_is_white") + " (noise_is_white)",
+        "not measured:",
+        "  noise_gain, read_noise: the values are tone curved (srgb)",
+        "  noise_unevenness: no 2 x 2 block",
+    ]
+
+
+def test_the_three_lists_come_in_one_order_and_a_missing_reading_can_still_hide_something():
+    lines = summary_lines(
+        [
+            gone("a", "no block", "few_jumps_left_out"),
+            make("strays_would_show", name="b"),
+            make("noise_is_white", name="c"),
+        ]
+    )
+    heads = [line for line in lines if not line.startswith("  ")]
+    assert heads == [
+        "numbers that may be wrong:",
+        "places where something could be hiding:",
+        "not measured:",
+    ]
+    assert any(line.startswith("  a: ") and "few_jumps_left_out" in line for line in lines)
 
 
 def test_the_pattern_line_reads_a_second_kind_failure_and_a_first_kind_one():
@@ -240,6 +312,7 @@ def test_the_report_explains_both_kinds_and_every_reading_has_could_hide(tmp_pat
     report = json.loads(out.read_text(encoding="utf8"))
     assert report["checks_explained"] == KINDS_EXPLAINED
     assert "could_hide" in KINDS_EXPLAINED and "checks_passed" in KINDS_EXPLAINED
+    assert "no value was not measured" in KINDS_EXPLAINED
     assert report["results"]
     for r in report["results"]:
         assert isinstance(r["could_hide"], list), r["name"]
@@ -250,20 +323,22 @@ def test_the_report_explains_both_kinds_and_every_reading_has_could_hide(tmp_pat
     assert "failed" not in capsys.readouterr().out
 
 
-def test_the_command_ends_with_the_two_lists_or_one_line_that_there_are_none(tmp_path, capsys):
-    rng = np.random.default_rng(5)
-    path = tmp_path / "a.npy"
-    np.save(path, rng.standard_normal((160, 160)) * 3 + 100)
-    assert main([str(path), "--white", "255"]) == 0
+def test_the_command_ends_with_the_lists_and_names_every_reading_it_could_not_measure(
+    tmp_path, capsys
+):
+    np.save(tmp_path / "t.npy", np.linspace(0, 255, 40)[None, :])
+    assert main([str(tmp_path / "t.npy"), "--transfer", "linear", "--white", "255"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    start = max(
-        i
-        for i, line in enumerate(lines)
-        if line.startswith(("numbers that may be wrong", "places where", "no number may be wrong"))
+    start = lines.index("not measured:")
+    assert lines[start:][0] == "not measured:" and not any(
+        s and not s.startswith("  ") for s in lines[start + 1 :]
     )
-    block = lines[start:]
-    assert block[0].startswith(("numbers that may be wrong", "places where", "no number may"))
-    assert all(line.startswith(("  ", "places where")) for line in block[1:])
+    missing = {s.split(":")[0].strip() for s in lines[start + 1 :]}
+    printed = {s.split(":")[0].strip() for s in lines[:start] if "[not measured: " in s}
+    assert {"noise_unevenness", "noise_gain", "read_noise"} <= printed
+    assert all(any(n in m for m in missing) for n in printed)
+    # A number that is not there is not listed as one that may be wrong.
+    assert "numbers that may be wrong:" not in lines
 
 
 def test_the_end_lists_the_readings_of_the_comparison_too(tmp_path, capsys):

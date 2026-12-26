@@ -35,8 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and short sentence are in `src/noise_analyzer/checks.py`, each check also carries its `kind` in the
   report, and `checks_explained` says it in words. The printed line of a reading names the failed checks
   with a plain sentence under "may be wrong" and "could hide something", and the command ends with the
-  numbers that may be wrong and where something could be hiding, or one line that there are none. No value
-  moves and no version changes.
+  numbers that may be wrong and where something could be hiding, and the readings that were not measured
+  (no value) with their reason, or one line that there are none. A reading with no value says "not measured"
+  on its line and is never listed as a number that may be wrong; its checks and `checks_passed` stay in
+  the report as they were. No value moves and no version changes.
 - The two noise readings are compared only when the second one passes all of its own checks. When it fails
   one, `agrees_with_second_opinion` passes and its text says that nothing was compared and which check
   failed. Over 670 test readings the alarm fell from 211 of 393 wrong readings and 21 of 277 right ones to
