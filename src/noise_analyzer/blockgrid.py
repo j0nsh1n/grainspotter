@@ -46,6 +46,14 @@ another even period left in the rest reads taller than the 8: such a period shar
 so its leftover falls unevenly on the 8 groups and reads as a grid of 8 that is not there (an
 enlarged JPEG's 12 did this in most pictures). An odd period falls evenly and cannot.
 
+A scene that repeats every 16, 24 or 32 px also reads as a grid of 8, since its repeat falls
+unevenly on the 8 places, and no JPEG is in it. So an 8 is accepted, as the period found and as
+the one hidden under another, only when for each such Q the lowest group on its place stands over
+the groups of the other places by more than the Q groups differ among themselves (see
+`_refusing_repeat` and REPEAT_BARS); when the other period is a multiple of 8 nothing is taken
+out and the 8 is read from the full scan. An 8 that stood over its bar and is refused is said
+(`BlockGrid.refused`), never dropped in silence.
+
 After a picture has been enlarged the grid has the period of the enlargement (a whole factor
 only; 1.5 gives 12), after a resize to another factor it is smeared and not found, and a picture
 that was never cut into tiles has none. This module works on arrays only.
@@ -77,6 +85,17 @@ BAR_MARGIN = 0.3
 MAX_CUT = 0.5
 # The strength is never taken against less than this many levels of 255.
 FLOOR_LEVELS = 0.01
+# A scene that repeats every Q px (Q 16, 24 or 32) falls unevenly on the 8 places of a JPEG grid,
+# and the scatter between single borders is the wrong yardstick for that. For each Q the lowest
+# group on a place of 8 must stand over the median of the groups on the other places by c times
+# the scatter of the Q groups round the mean of their own place. c is the point that leaves 1 in
+# 1600 of the draws of Q equal normal groups (FALSE_RATE over 8 places and 2 directions): 3.28,
+# 1.77 and 1.22, from 300,000 draws each; five repeats of the run gave 3.17 to 3.27, 1.75 to 1.80
+# and 1.22 to 1.26, so the figures are within the noise of a quantile that far out.
+REPEAT_BARS = {16: 3.28, 24: 1.77, 32: 1.22}
+# A repetition of Q px says nothing about the 8 when its scatter is under this many times the
+# scatter that the border ranks alone give a group.
+REPEAT_SAYS_AT = 1.5
 
 BLIND_SPOTS = (
     "a picture that was resized by another factor than a whole number, whose grid is smeared "
@@ -91,8 +110,12 @@ BLIND_SPOTS = (
     "very low quality on smooth sky, where the steps across a border exceed the cut-off and "
     "are left out",
     "a picture saved twice with different crops, whose two grids lie on top of each other",
-    "a grid of 8 that is weak next to a strong grid of another period: it is read only among the "
-    "borders left after the strong one is taken out, which are fewer, so a weak one is missed",
+    "a grid of 8 that is weak next to a strong grid of another period that is not a multiple of "
+    "8: it is read only among the borders left after the strong one is taken out, which are "
+    "fewer, so a weak one is missed",
+    "a grid of 8 behind a repetition of 16, 24 or 32 px in the scene: such a repetition can make "
+    "a grid of 8 by itself, so an 8 is refused unless its groups stand over the repetition's "
+    "scatter, and one behind a repetition of 16 px is often refused (the report says so)",
 )
 
 
@@ -110,6 +133,23 @@ class PeriodStat(NamedTuple):
     spread: float
     reference: float
     means: np.ndarray
+
+
+class Refusal(NamedTuple):
+    """A period of 8 that stood over its bar and was refused because the scene repeats every
+    `repeat` px: its z and the bar it had to stand over."""
+
+    repeat: int
+    z: float
+    bar: float
+
+
+class RefusedEight(NamedTuple):
+    """A refusal as it is reported: in which direction, by which repetition, with the 8's z."""
+
+    direction: str
+    repeat: int
+    z: float
 
 
 @dataclass(frozen=True)
@@ -147,6 +187,11 @@ class AxisGrid:
     eight: PeriodStat | None = None
     eight_bar: float | None = None
     taken_out: int = 0
+    # The 8 that this direction would have shown (found, or read among the borders left) when the
+    # repetition of Q px refused it, and the repetition that refuses the 8 at the place where the
+    # full scan has it, which the other direction needs to know.
+    eight_refusal: Refusal | None = None
+    full_refusal: int | None = None
 
 
 @dataclass(frozen=True)
@@ -189,6 +234,8 @@ class BlockGrid:
     other: OtherGrid | None = None
     # Whether the grid of 8 was found only after the borders of the other period were taken out.
     eight_beside_other: bool = False
+    # The 8s that stood out and were refused for a repetition of 16, 24 or 32 px.
+    refused: tuple[RefusedEight, ...] = ()
 
 
 def _tail(z: float) -> float:
@@ -199,6 +246,12 @@ def _median_variance(count: int) -> float:
     """The variance of the median of `count` normal values, in units of one value's variance,
     from the large-sample pi / (2 count), and 1 for a single value."""
     return 1.0 if count <= 1 else math.pi / (2 * count)
+
+
+def _bar_for_eight() -> float:
+    """The bar for the 8 offsets of period 8 in two directions, BAR_MARGIN on top, as for a
+    search of every period."""
+    return NormalDist().inv_cdf(1 - FALSE_RATE / (2 * JPEG_TILE)) + BAR_MARGIN
 
 
 def _periods(borders: int) -> list[int]:
@@ -269,6 +322,42 @@ def _is_not_a_repeat(
         if z < bar:
             return False
     return True
+
+
+def _refusing_repeat(
+    lifts: dict[int, tuple[int, float, np.ndarray, np.ndarray, float]],
+    place: int,
+    borders: int,
+    known: int | None = None,
+) -> int | None:
+    """The first repetition of 16, 24 or 32 px that refuses a grid of 8 whose tallest place is
+    `place`, or None when none does. `known` is a repetition that stood over its own bar as the
+    period of the direction; it is asked without the "says nothing" gate, because a repeat that
+    lies on one place alone leaves the other places as even as noise (the gate looks at those)
+    while it is plainly there.
+
+    A scene that repeats every Q px puts its Q groups on the 8 places unevenly (Q / 8 of them on
+    each), so the 8 reads as a grid when the groups on one place happen to be the tall ones. For
+    each Q: s is the scatter of the groups round the mean of their own place, over the 7 other
+    places, with 7 x (Q / 8 - 1) degrees of freedom. When s is under REPEAT_SAYS_AT times the
+    scatter that the border ranks alone give a group, Q says nothing. Otherwise the lowest group
+    on `place` must stand over the median of the groups on the other places by c x max(s, that
+    scatter), c from REPEAT_BARS. A JPEG's grid raises all the groups of its place, so it passes;
+    a repeat raises some of them."""
+    for q, c in REPEAT_BARS.items():
+        if q not in lifts:
+            continue
+        _, _, means, members, variance = lifts[q]
+        on = np.arange(q) % JPEG_TILE == place
+        table = means.reshape(q // JPEG_TILE, JPEG_TILE)
+        off = np.delete(table - table.mean(axis=0), place, axis=1)
+        scatter = math.sqrt(float(np.sum(off**2)) / (7 * (q // JPEG_TILE - 1)))
+        ranks = math.sqrt(_spread_of_mean_rank(variance, float(np.median(members)), borders))
+        if scatter < REPEAT_SAYS_AT * ranks and q != known:
+            continue
+        if float(means[on].min()) - float(np.median(means[~on])) < c * max(scatter, ranks):
+            return q
+    return None
 
 
 def _within_scatter(series: np.ndarray, ok: np.ndarray, p: int, k: int) -> tuple[float, float]:
@@ -374,7 +463,7 @@ def _eight_beside(
     valid = int(ok.sum())
     groups = _groups_over_the_bar(lift, valid, bar)
     rest = ok & ~np.isin(np.arange(ok.size) % p, groups)
-    bar_eight = NormalDist().inv_cdf(1 - FALSE_RATE / (2 * JPEG_TILE)) + BAR_MARGIN
+    bar_eight = _bar_for_eight()
     n_rest = int(rest.sum())
     in_rest = np.where(rest, total, 0.0), np.where(rest, count, 0.0)
     read = _period_stat(*in_rest, series, rest, JPEG_TILE, floor, n_rest)
@@ -451,6 +540,15 @@ def scan_axis(
         if _is_not_a_repeat(f.period, lifts, valid_borders, bar)
         or all(f.z > g.z for g in passing if g.period < f.period and f.period % g.period == 0)
     ]
+    # An 8 that the scene's own repetition of 16, 24 or 32 px can explain is no JPEG grid.
+    full_refusal = None
+    refusal = None
+    if JPEG_TILE in lifts:
+        full_refusal = _refusing_repeat(lifts, lifts[JPEG_TILE][0], valid_borders)
+        at_eight = next(f for f in found if f.period == JPEG_TILE)
+        if full_refusal is not None and any(f.period == JPEG_TILE for f in real):
+            real = [f for f in real if f.period != JPEG_TILE]
+            refusal = Refusal(full_refusal, at_eight.z, bar)
     # The longest real period: a shorter one that it contains is a part of its pattern.
     chosen = max(real, key=lambda f: f.period) if real else max(found, key=lambda f: f.z)
     others = sorted((f for f in found if f.period != chosen.period), key=lambda f: -f.z)
@@ -462,15 +560,28 @@ def scan_axis(
     p = chosen.period
     eight, bar_eight, taken = None, None, 0
     if real and p != JPEG_TILE and JPEG_TILE in lifts and JPEG_TILE % p != 0:
-        eight, bar_eight, taken = _eight_beside(
-            total, count, series, ok, lifts[p], p, bar, floor, periods
+        if p % JPEG_TILE == 0:
+            # the groups of the longer period fall on the 8's own groups, so nothing can be taken
+            # out that is not the 8's: it is read from the full scan
+            eight = next(f for f in found if f.period == JPEG_TILE)
+            bar_eight = _bar_for_eight()
+        else:
+            eight, bar_eight, taken = _eight_beside(
+                total, count, series, ok, lifts[p], p, bar, floor, periods
+            )
+        repeat = (
+            None if eight is None else _refusing_repeat(lifts, eight.offset, valid_borders, known=p)
         )
+        if eight is not None and bar_eight is not None and repeat is not None:
+            if eight.z >= bar_eight - BAR_MARGIN and eight.gap >= floor:
+                refusal = Refusal(repeat, eight.z, bar_eight)
+            eight = None
     return AxisGrid(
         name, borders, used, left_out, cut, len(periods), tried, bar, p, chosen.offset,
         (p - 1 - chosen.offset) % p, chosen.strength, chosen.spread, chosen.z, bool(real),
         tuple(float(v) for v in chosen.means), runner, None, float(np.median(series[ok])),
         float(chosen.means[chosen.offset]), chosen.reference <= floor, tuple(found), False,
-        eight, bar_eight, taken,
+        eight, bar_eight, taken, refusal, full_refusal,
     )  # fmt: skip
 
 
@@ -525,6 +636,8 @@ def _in_the_other_direction(axis: AxisGrid, period: int, floor: float) -> AxisGr
     stat = next((s for s in axis.per_period if s.period == period), None)
     if axis.significant or stat is None:
         return axis
+    if period == JPEG_TILE and axis.full_refusal is not None:
+        return axis
     bar = NormalDist().inv_cdf(1 - FALSE_RATE / (2 * period))
     if stat.z < bar or stat.gap < floor:
         return axis
@@ -574,6 +687,37 @@ def _jpeg_view(axis: AxisGrid, floor: float, loose: bool) -> AxisGrid | None:
     )  # fmt: skip
 
 
+def _refusals(
+    originals: tuple[AxisGrid, AxisGrid], finals: tuple[AxisGrid, AxisGrid], floor: float
+) -> tuple[RefusedEight, ...]:
+    """The 8s that stood over their bar and were refused for the scene's repetition of 16, 24 or
+    32 px, as the reading says them: nothing is refused without a word. The bar is the loose one
+    (no BAR_MARGIN) beside a direction that shows a grid of 8, as it is when an 8 is accepted."""
+    beside = any(f.period == JPEG_TILE for f in finals)
+    said: list[RefusedEight] = []
+    for a, f in zip(originals, finals, strict=True):
+        if f.period == JPEG_TILE and f.significant:
+            continue
+        r = a.eight_refusal
+        if r is not None and r.z >= r.bar - (BAR_MARGIN if beside else 0.0):
+            said.append(RefusedEight(a.name, r.repeat, r.z))
+            continue
+        stat = next((s for s in a.per_period if s.period == JPEG_TILE), None)
+        if beside and a.full_refusal is not None and not a.significant and stat is not None:
+            bar = _bar_for_eight() - BAR_MARGIN
+            if stat.z >= bar and stat.gap >= floor:
+                said.append(RefusedEight(a.name, a.full_refusal, stat.z))
+    return tuple(said)
+
+
+def _refusal_note(refused: tuple[RefusedEight, ...]) -> str:
+    return "; ".join(
+        f"period 8 stands out too (z {r.z:.3g} in the {r.direction}), but the repetition of "
+        f"{r.repeat} px can do that, so a JPEG grid cannot be told from it"
+        for r in refused
+    )
+
+
 def _summary(
     axes: list[AxisGrid],
 ) -> tuple[float, float, int | None, int | None, str]:
@@ -617,10 +761,11 @@ def _combine(
             _in_the_other_direction(a, sig[0].period or 0, floor) for a in (columns, rows_axis)
         )
         sig = [a for a in (columns, rows_axis) if a.significant and a.period is not None]
+    refused = _refusals(originals, (columns, rows_axis), floor)
     if not sig:
         return BlockGrid(
-            rows, cols, columns, rows_axis, None, None, 0.0, None, None, None, "", quiet, False,
-            tried, tile_tried,
+            rows, cols, columns, rows_axis, None, None, 0.0, None, None, None,
+            _refusal_note(refused), quiet, False, tried, tile_tried, refused=refused,
         )  # fmt: skip
     # A grid of 8 leads over any other period, since only 8 is a JPEG's tile.
     lead = max(sig, key=lambda a: (a.period == JPEG_TILE, a.z if a.z is not None else 0.0))
@@ -660,10 +805,11 @@ def _combine(
     elif len(sig) == 2 and len(same) == 1:
         other_axis = next(a for a in sig if a is not lead)
         note = f"the {other_axis.name} show a grid of period {other_axis.period} instead"
+    note = "; ".join(t for t in (note, _refusal_note(refused)) if t)
     return BlockGrid(
         rows, cols, columns, rows_axis, lead.period, direction, value, spread, left, top, note,
         quiet, any(a.lower_bound for a in same), tried, tile_tried, other,
-        any(h for a, h in zip((columns, rows_axis), hidden, strict=True) if a in same),
+        any(h for a, h in zip((columns, rows_axis), hidden, strict=True) if a in same), refused,
     )  # fmt: skip
 
 
@@ -717,6 +863,10 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
         "other_direction": None if grid.other is None else grid.other.direction,
         "other_strength": None if grid.other is None else grid.other.strength,
         "eight_found_beside_another_period": int(grid.eight_beside_other),
+        "eight_refused_for_a_repetition": "; ".join(
+            f"{r.repeat} px in the {r.direction} (z {r.z:.3g})" for r in grid.refused
+        )
+        or None,
         "rule": (
             "for each period from 2 to 32 the column borders (and the row borders) fall into "
             "groups by position; the tallest group's mean jump over the median of the others, "
@@ -857,6 +1007,11 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
             else "the only period found"
         ),
         "jpeg_grid": _jpeg_grid_block(grid),
+        "eight_refused": [
+            {"direction": r.direction, "repetition_period": r.repeat, "z": r.z}
+            for r in grid.refused
+        ]
+        or None,
         "repetition": None if grid.other is None else _other_block(grid.other),
         "measured": not grid.quiet,
         "strength_is_a_lower_bound": grid.lower_bound if found else None,

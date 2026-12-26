@@ -792,3 +792,199 @@ def test_a_grid_of_another_even_period_beside_a_longer_one_is_not_read_as_a_grid
         luma += tiles(shape, other, 3.0, tau, seed * 5 + 2, 1, 1)
         grid = found(luma)
         assert grid.period != JPEG_TILE and grid.other is None and not grid.eight_beside_other
+
+
+def repeating_scene(period, seed, amp, shape=(320, 384)):
+    """Noise of sd 3 on a texture of sd `amp` that repeats every `period` px both ways: no JPEG,
+    no tile of 8, only a scene that repeats."""
+    rng = np.random.default_rng(1000 + seed)
+    texture = amp * rng.standard_normal((period, period))
+    tiled = np.tile(texture, (shape[0] // period + 1, shape[1] // period + 1))[
+        : shape[0], : shape[1]
+    ]
+    return np.clip(np.rint(128 + 3 * rng.standard_normal(shape) + tiled), 0, 255)
+
+
+def evenly(groups_of_q, raised, by, wiggle=0.0):
+    """Mean ranks of the groups of a repetition of Q px, in units of the rank scatter of one
+    group: `raised` groups stand `by` over the rest; `wiggle` alternates the rest by +- wiggle."""
+    means = np.where(np.arange(groups_of_q) % 2 == 0, wiggle, -wiggle).astype(float)
+    means[list(raised)] += by
+    return means
+
+
+def lifts_of(means_by_q):
+    """What `_refusing_repeat` reads: for each Q the tallest group, its z (unused), the mean ranks,
+    the borders in each group (100) and the variance of a rank, set so that the scatter that
+    ranks alone give a group is 1 (variance / n x (1 - n / borders) with n = 100)."""
+    return {q: (int(np.argmax(m)), 0.0, m, np.full(q, 100.0), 100.0) for q, m in means_by_q.items()}
+
+
+@pytest.mark.parametrize(
+    ("q", "place_values", "repeat_at", "refused"),
+    [
+        # A repeat on one group of place 0 alone leaves the other places flat: it says nothing
+        # unless it is known; known, the lowest group of the place is no taller than the rest.
+        (16, {0: 20.0}, None, False),
+        (16, {0: 20.0}, 16, True),
+        # a true grid of 8 raises both groups of its place; a repeat that raises group 3 by 12
+        # puts +-6 on the two groups of place 3: s = sqrt(72 / 7) = 3.21, bar 3.28 x 3.21 = 10.5
+        (16, {0: 20.0, 8: 20.0, 3: 12.0}, None, False),
+        (16, {0: 5.0, 8: 5.0, 3: 12.0}, None, True),
+        # Q = 24: group 3 up by 12 gives 8, -4, -4 on its place: s = sqrt(96 / 14) = 2.62,
+        # bar 1.77 x 2.62 = 4.63
+        (24, {0: 6.0, 8: 6.0, 16: 6.0, 3: 12.0}, None, False),
+        (24, {0: 4.0, 8: 4.0, 16: 4.0, 3: 12.0}, None, True),
+        # Q = 32: 9, -3, -3, -3: s = sqrt(108 / 21) = 2.27, bar 1.22 x 2.27 = 2.77
+        (32, {0: 3.0, 8: 3.0, 16: 3.0, 24: 3.0, 3: 12.0}, None, False),
+        (32, {0: 2.0, 8: 2.0, 16: 2.0, 24: 2.0, 3: 12.0}, None, True),
+    ],
+)
+def test_a_repetition_refuses_an_8_unless_the_lowest_group_of_its_place_stands_over_the_scatter(
+    q, place_values, repeat_at, refused
+):
+    means = np.zeros(q)
+    for group, value in place_values.items():
+        means[group] = value
+    got = grid_module._refusing_repeat(lifts_of({q: means}), 0, 100000, known=repeat_at)
+    assert got == (q if refused else None)
+
+
+def test_a_repetition_with_even_groups_says_nothing_about_the_8():
+    # flat groups alternating by +-0.2 scatters: s = 0.2, under 1.5 times the rank scatter of 1
+    means = evenly(16, [], 0.0, wiggle=0.2)
+    assert grid_module._refusing_repeat(lifts_of({16: means}), 0, 10**9) is None
+
+
+def test_the_bars_for_the_repetitions_are_the_points_that_leave_one_in_1600_of_equal_groups():
+    rng = np.random.default_rng(7)
+    draws = 200000
+    for q, bar in grid_module.REPEAT_BARS.items():
+        rows = q // 8
+        a = rng.standard_normal((draws, rows, 8))
+        median = np.median(a[:, :, 1:].reshape(draws, -1), axis=1)
+        off = (a - a.mean(axis=1, keepdims=True))[:, :, 1:].reshape(draws, -1)
+        s = np.sqrt((off**2).sum(axis=1) / (7 * (rows - 1)))
+        over = (a[:, :, 0].min(axis=1) - median) / s > bar
+        # 1 in 1600 of 200000 is 125 draws, scattering by 11; the bars are rounded up a little
+        assert 60 <= over.sum() <= 190, (q, int(over.sum()))
+
+
+@pytest.mark.parametrize("period", [16, 24, 32])
+def test_a_texture_that_repeats_every_16_24_or_32_px_is_no_jpeg_grid_and_the_refusal_is_said(
+    period,
+):
+    # a repeat of 32 also shows on the groups of 16, so the finest repetition that refuses is named
+    allowed = {period} | {q for q in grid_module.REPEAT_BARS if period % q == 0}
+    said = 0
+    for seed in range(6):
+        luma = repeating_scene(period, seed, 3.0)
+        grid = found(luma)
+        assert grid.period != JPEG_TILE, (period, seed)
+        block = grid_block(grid, working(luma))
+        assert block["jpeg_grid"] is None and not block["jpeg_tile_size"]
+        for r in block["eight_refused"] or ():
+            said += 1
+            assert r["repetition_period"] in allowed
+            assert r["z"] > 3.0
+            assert f"the repetition of {r['repetition_period']} px can do that" in block["note"]
+            assert "a JPEG grid cannot be told from it" in block["note"]
+    # period 8 stands out in most of these (z 4 to 7 in 4 of 6 pictures or more), and is said
+    assert said >= 4
+
+
+def test_a_refused_8_is_in_the_details_and_the_line_with_its_z():
+    luma = repeating_scene(16, 0, 3.0)
+    grid = found(luma)
+    result = grid_reading(grid, working(luma))
+    refused = grid.refused
+    assert refused and result.details["eight_refused_for_a_repetition"]
+    assert f"z {refused[0].z:.3g}" in result.details["eight_refused_for_a_repetition"]
+    assert "period 8 stands out too" in grid_line(grid, result)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_a_grid_of_8_under_a_repetition_of_24_is_read_from_the_full_scan_with_nothing_taken_out(
+    seed,
+):
+    luma = under_a_longer_period(seed, period=24, tau_period=10.0)
+    grid = found(luma)
+    # 24 is a multiple of 8: its groups fall on the 8's own, so taking them out would take out the
+    # grid itself, and the 8 is read from all the borders
+    assert (grid.period, grid.direction) == (JPEG_TILE, "both")
+    assert (grid.cut_left, grid.cut_top) == (3, 5) and grid.eight_beside_other
+    assert grid.strength == pytest.approx(planted_strength(3.0, 4.0), abs=4 * grid.spread)
+    assert grid.other is not None and grid.other.period == 24
+    assert grid.columns.taken_out == grid.rows.taken_out == 0
+    assert not grid.refused
+
+
+def test_a_weak_8_under_a_repetition_of_16_that_the_repeat_can_explain_is_refused_and_said():
+    # seed 0: tiles of 16 with sd 10 and tiles of 8 with sd 4 (planted): 8 stands out in the
+    # columns, but the groups of 16 on its place differ by more than the scatter allows
+    luma = under_a_longer_period(0, period=16, tau_period=10.0)
+    grid = found(luma)
+    assert grid.period == 16 and grid.other is None
+    assert grid.refused and all(r.repeat == 16 for r in grid.refused)
+    assert "the repetition of 16 px can do that" in grid.note
+
+
+def test_a_refused_8_under_its_bar_is_said_only_beside_a_direction_that_shows_a_grid_of_8():
+    base = found(under_a_longer_period(0)).columns
+    bar = 4.0
+    refused = grid_module.Refusal(16, bar - 0.1, bar)
+    axis = grid_module.replace(base, period=21, significant=True, eight_refusal=refused)
+    elsewhere = grid_module.replace(base, period=JPEG_TILE, significant=True)
+    lonely = grid_module.replace(base, period=21, significant=True)
+    for other, said in ((elsewhere, True), (lonely, False)):
+        got = grid_module._refusals((axis, other), (axis, other), 0.01)
+        assert bool(got) is said
+        if said:
+            assert got == (grid_module.RefusedEight("columns", 16, bar - 0.1),)
+    over = grid_module.replace(axis, eight_refusal=grid_module.Refusal(16, bar + 0.1, bar))
+    assert grid_module._refusals((over, lonely), (over, lonely), 0.01)
+
+
+def test_an_8_that_is_the_best_period_but_not_a_grid_and_was_refused_is_said():
+    # 24 px texture, seed 1: the rows' best period is 8 at z 6.9, over the bar, but it is no grid
+    # because the repetition of 24 px can do that; it is said though the axis names period 8
+    luma = repeating_scene(24, 1, 3.0)
+    grid = found(luma)
+    assert grid.period != JPEG_TILE and not grid.rows.significant
+    assert any(r.direction == "rows" and r.repeat == 24 and r.z > 6 for r in grid.refused)
+
+
+def tiles_of_8_in_the_columns_over_rows_that_repeat(seed, amp, tau=4.0, shape=(320, 384)):
+    """A grid of 8 in the columns alone (offsets of sd tau by column tile) and, in the rows, a
+    pattern of sd amp that repeats every 16 rows: no tile of 8 in the rows."""
+    rng = np.random.default_rng(seed)
+    rows = amp * rng.standard_normal(16)[np.arange(shape[0]) % 16]
+    by_tile = tau * rng.standard_normal(shape[1] // 8 + 1)[np.arange(shape[1]) // 8]
+    return 128 + rows[:, None] + by_tile[None, :] + 3 * rng.standard_normal(shape)
+
+
+def test_the_rows_that_repeat_every_16_are_not_asked_for_an_8_beside_a_grid_of_8_in_the_columns():
+    grid = found(tiles_of_8_in_the_columns_over_rows_that_repeat(3, 3.0))
+    # the rows' period 8 stands at z 10.6 over the bar, as the 16 can make it
+    assert (grid.period, grid.direction) == (JPEG_TILE, "columns")
+    assert not grid.rows.significant and grid.rows.period == JPEG_TILE
+    assert [(r.direction, r.repeat) for r in grid.refused] == [("rows", 16)]
+    assert grid.refused[0].z > 10
+
+
+def test_an_8_refused_with_no_other_grid_found_is_said_in_the_line_and_the_note():
+    # 32 px texture, seed 7: nothing stands over the bar as a grid, but the rows' 8 does, at z 7.1,
+    # and the repetition (16 px, the finest that refuses) can make it
+    luma = repeating_scene(32, 7, 3.0)
+    grid = found(luma)
+    assert grid.period is None and [(r.direction, r.repeat) for r in grid.refused] == [("rows", 16)]
+    assert "the repetition of 16 px can do that" in grid.note
+    line = grid_line(grid, grid_reading(grid, working(luma)))
+    assert line.startswith("block grid: none found") and "period 8 stands out too" in line
+
+
+def test_the_blind_spots_say_an_8_behind_a_repetition_of_16_px_is_often_refused():
+    luma = repeating_scene(16, 0, 3.0)
+    result = grid_reading(found(luma), working(luma))
+    assert any("behind a repetition of 16, 24 or 32 px" in text for text in result.blind_spots)
+    assert any("one behind a repetition of 16 px is often refused" in t for t in result.blind_spots)

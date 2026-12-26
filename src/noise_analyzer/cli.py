@@ -231,8 +231,8 @@ def grid_line(grid: BlockGrid, result: Result) -> str:
                 f"enlargement itself), strength{low} {grid.strength:.3g}{spread}, the grid "
                 f"starts at {' and '.join(starts)}"
             )
-        if grid.note:
-            head += f"; {grid.note}"
+    if grid.note:
+        head += f"; {grid.note}"
     return f"{head}; a check failed ({', '.join(failed)})" if failed else head
 
 
