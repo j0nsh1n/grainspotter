@@ -405,8 +405,6 @@ BREAKS = [
     ("a step must leave under half of what no shift leaves", [(CMP, "        if left_0 <= 0 or left >= left_0:\n", "        if left_0 <= 0 or 2 * left >= left_0:\n")]),
     ("a step must beat no shift by a chance margin", [(CMP, "        if left_0 <= 0 or left >= left_0:\n", "        if left_0 <= 0 or (left_0 / left - 1) * 50 < 20:\n")]),
     ("a step that leaves more than no shift is kept", [(CMP, "        if left_0 <= 0 or left >= left_0:\n", "        if left_0 <= 0:\n")]),
-    ("a shift that cannot be fitted keeps the step", [(CMP, '        details["whole_pixels_x"] = details["whole_pixels_y"] = 0\n        return replace(\n            empty,\n            spectra=first,', '        return replace(\n            empty,\n            whole=whole,\n            spectra=spectra,')]),
-    ("a shift that cannot be fitted keeps its step in the details", [(CMP, '        details["whole_pixels_x"] = details["whole_pixels_y"] = 0\n', "")]),
     ("offset blind spot about a ramp left out", [(CMP, '"a ramp across the picture cannot tell a shift from an offset: the offset takes up the "', '"a picture cannot tell a shift from an offset: the offset takes up the "')]),
     ("png long thin files not limited", [(PNG, "    if width + height > MAX_SIDE_SUM:\n", "    if False:\n")]),
     ("png long thin limit counts only the width", [(PNG, "    if width + height > MAX_SIDE_SUM:\n", "    if width > MAX_SIDE_SUM:\n")]),

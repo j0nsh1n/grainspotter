@@ -998,9 +998,6 @@ def align(pair: Pair) -> Alignment:
     }
     if fit is None:
         none = Check("has_structure", False, "too few bins rise above the noise to fit a shift")
-        # No shift is read on either axis, so no step is known: the step that was a pick among
-        # candidates would crop the pictures for whatever reads them after this.
-        details["whole_pixels_x"] = details["whole_pixels_y"] = 0
         return replace(
             empty,
             spectra=first,

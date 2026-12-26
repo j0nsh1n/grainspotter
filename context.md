@@ -38,6 +38,8 @@
   `run/second-measurement` (the version measured last)
 - Done: the first wave of `docs/plan.md` (steps 1 to 7) and the fixes of its weak checks, each with tests, one
   review and its maths on the page; measured twice on new pictures, by this project and by a separate agent.
-- Next: the owner decides on merging into `main` and on what comes after (the limits listed in the plan, second wave, viewer app, or Rust for the slow parts).
+- Next: the owner decides on merging into `main` and on what comes after (the limits listed in the plan,
+  second wave, viewer app, or Rust for the slow parts).
 - Full run of the deliberate breaks at `run/second-measurement`: 1,134 of 1,136 turn a test red. The other two
-  change a line in `compare.py` that has no effect since the line-up fix (step already (0, 0)); it can go.
+  changed a line in `compare.py` that had no effect since the line-up fix (step already (0, 0)); the line and
+  both entries are gone.
