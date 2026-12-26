@@ -1249,6 +1249,7 @@ BREAKS = [
     ('comb: the angle is half a turn per step', [(DC, '    angle = (2 * np.pi / STEPS).astype(np.float32)\n', '    angle = (np.pi / STEPS).astype(np.float32)\n')]),
     ('comb: the high frequencies are read', [(DC, 'FREQUENCIES = tuple((u, v) for u in range(8) for v in range(8) if 1 <= u + v <= 7)\n', 'FREQUENCIES = tuple((u, v) for u in range(8) for v in range(8) if 8 <= u + v <= 12)\n')]),
     ('comb: the draw leaves places out of the picture', [(DC, '    rows, cols = (height - 8) // 8, (width - 8) // 8\n', '    rows, cols = height // 8, width // 8\n')]),
+    ('comb: a place with too few values scores its R of 0 over the middle', [(DC, '    best = np.where(enough, r - middle, 0.0).max(axis=2)\n', '    best = (np.where(enough, r, 0.0) - middle).max(axis=2)\n')]),
     # the comb joined with the borders
     ('join: the comb is never used', [(BG, '    if comb is not None and comb.found:\n', '    if False:\n')]),
     ('join: the comb is never read from the picture', [(BG, '    comb = find_comb(image.stored, image.invalid)\n', '    comb = None\n')]),

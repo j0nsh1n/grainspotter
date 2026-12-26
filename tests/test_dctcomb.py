@@ -34,14 +34,20 @@ def picture_of_coefficients(coefficients):
     return np.rint(pixels).astype(np.uint8)
 
 
-def planted(step_of, quantised=True, scale=10.0, seed=0, size=(60, 70)):
+def planted(step_of, quantised=True, scale=10.0, seed=0, size=(60, 70), normal=False):
     """A picture made of coefficients that are whole multiples of `step_of(u, v)` (when
     `quantised`) at the low frequencies, cut so that the first tile border is at row 3, column 6.
 
     The coefficients are Laplace with sd `scale` * sqrt(2), a sharp-peaked bell shape, rounded to
-    the step; `quantised` False leaves them as drawn, which is the same picture with no comb."""
+    the step; `quantised` False leaves them as drawn, which is the same picture with no comb.
+    `normal` draws them from a normal law of the same sd instead: a tile that mixes 64 of them
+    at another place is then of the same law, where a Laplace tile mixes into a different shape
+    (so the planted place alone would stand out with no comb)."""
     rng = np.random.default_rng(seed)
-    drawn = rng.laplace(0.0, scale, (size[0], size[1], JPEG_TILE, JPEG_TILE))
+    shape = (size[0], size[1], JPEG_TILE, JPEG_TILE)
+    drawn = (
+        rng.normal(0.0, scale * math.sqrt(2), shape) if normal else rng.laplace(0.0, scale, shape)
+    )
     coefficients = np.zeros_like(drawn)
     for u, v in FREQUENCIES:
         step = step_of(u, v)
@@ -134,9 +140,9 @@ def test_a_step_above_the_top_of_the_range_shows_through_its_divisor():
 
 
 def test_a_narrow_spread_of_values_does_not_look_like_a_comb():
-    # sd 4 x sqrt 2 on steps up to 24: few values reach half a step, and what does is the same
-    # at every place
-    picture = planted(lambda u, v: 24, quantised=False, scale=3.0)
+    # sd 3 x sqrt 2 on steps up to 24: few values reach half a step, and what does is the same
+    # at every place (normal, which a mixed tile keeps)
+    picture = planted(lambda u, v: 24, quantised=False, scale=3.0, normal=True)
     sums = dctcomb.place_sums(picture, no_invalid(picture))
     # values under half a step (12) are left out of step 24, so they cannot stand for a comb
     assert (sums.counts[:, :, 24 - 2] < dctcomb.MIN_VALUES).all()
@@ -158,6 +164,20 @@ def test_what_every_place_shares_is_taken_out_of_the_score():
     want = 0.4 * math.sqrt(800)
     assert table[3, 6] == pytest.approx(want)
     assert np.delete(table.ravel(), 3 * JPEG_TILE + 6) == pytest.approx(0.0)
+
+
+def test_a_place_with_too_few_values_says_nothing_instead_of_standing_over_a_bias():
+    # every place with enough values has a mean cosine of -0.5 (a narrow spread of values, which
+    # is no comb); one place has too few values to say, with a mean of 0. It must score 0, not
+    # 0.5 * sqrt(2 * 400) over the others.
+    places, frequencies, steps = 64, len(FREQUENCIES), len(STEPS)
+    mean_cos = np.full((places, frequencies, steps), -0.5)
+    counts = np.full((places, frequencies, steps), 400)
+    mean_cos[3 * JPEG_TILE + 6, :, :] = 0.0
+    counts[3 * JPEG_TILE + 6, :, :] = dctcomb.MIN_VALUES - 1
+    table, usable = dctcomb.place_scores(dctcomb.PlaceSums(mean_cos, counts, np.full(places, 700)))
+    assert usable == frequencies
+    assert table.ravel() == pytest.approx(0.0)
 
 
 # --- JPEG by Pillow: colour with the chroma halved, grey, qualities -----------------------------

@@ -52,6 +52,7 @@ detail has too few coefficients to say anything, which is reported as unknown wi
 not as no grid.
 """
 
+import warnings
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -184,8 +185,14 @@ def place_scores(sums: PlaceSums) -> tuple[np.ndarray, int]:
     values at the middle place to be read at all."""
     enough = sums.counts >= MIN_VALUES
     # R = sqrt(2 / n) * sum cos = sqrt(2 n) * mean cos, which has variance 1 without a comb
-    r = np.where(enough, sums.mean_cos * np.sqrt(2 * sums.counts), 0.0)
-    best = (r - np.median(r, axis=0)).max(axis=2)
+    r = sums.mean_cos * np.sqrt(2 * sums.counts)
+    # The middle place is taken over the places that have enough values, and a place without
+    # enough scores 0 (it says nothing). Left at an R of 0 it would stand far over the rest
+    # wherever a narrow spread of values puts R well under 0 at every other place.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        middle = np.nan_to_num(np.nanmedian(np.where(enough, r, np.nan), axis=0))
+    best = np.where(enough, r - middle, 0.0).max(axis=2)
     usable = int((enough.any(axis=2).mean(axis=0) > 0.5).sum())
     score = np.sort(best, axis=1)[:, -BEST:].mean(axis=1)
     return score.reshape(JPEG_TILE, JPEG_TILE), usable
