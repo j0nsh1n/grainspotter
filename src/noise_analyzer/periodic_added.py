@@ -39,10 +39,15 @@ ADDED_WAVES_BLIND_SPOTS = (
     "leaves the scene's edges in the difference as streaks",
 )
 
-RULE = (
+_RULE = (
     "the aligned difference y - g x_s - b, the test picture less the reference moved to its "
-    "place by the measured shift at the measured gain and offset, is searched like a picture "
+    "place by {shift} at the measured gain and offset, is searched like a picture "
     "(see periodic_peaks); a pattern in it is in the test picture and not in the reference"
+)
+RULE = _RULE.format(shift="the measured shift")
+# With the option aligned the reference is not moved: the user said the pictures lie on each other.
+RULE_SAID = _RULE.format(
+    shift="the shift (taken as 0 because the user said the pictures lie on each other)"
 )
 
 NOTE = (
@@ -79,23 +84,29 @@ def added_waves(difference: np.ndarray, usable: np.ndarray, step: float | None) 
 
 
 def added_waves_reading(
-    waves: Waves | None, checks: tuple[Check, ...], factor: float | None, reason: str | None = None
+    waves: Waves | None,
+    checks: tuple[Check, ...],
+    factor: float | None,
+    reason: str | None = None,
+    said: bool = False,
 ) -> Result:
     """The reading `periodic_peaks_added`: how many patterns the aligned difference holds, with
     the checks that make the difference valid first. `waves` is None, and `reason` says why, when
-    the difference was not searched: there is then no value."""
+    the difference was not searched: there is then no value. `said` is True when the user said the
+    pictures lie on each other, which the rule in the details then states."""
+    rule = RULE_SAID if said else RULE
     if waves is None:
-        details: dict[str, float | int | str | None] = {"reason": reason, "rule": RULE}
+        details: dict[str, float | int | str | None] = {"reason": reason, "rule": rule}
         return Result(
             ADDED_WAVES_NAME, None, "patterns", None, checks, details, ADDED_WAVES_BLIND_SPOTS
         )
     if waves.reason == AGREE_REASON:
-        details = {"reason": waves.reason, "rule": RULE, "patterns": 0}
+        details = {"reason": waves.reason, "rule": rule, "patterns": 0}
         return Result(
             ADDED_WAVES_NAME, 0.0, "patterns", None, checks, details, ADDED_WAVES_BLIND_SPOTS
         )
     result = waves_reading(ADDED_WAVES_NAME, waves, factor, checks, ADDED_WAVES_BLIND_SPOTS)
-    return replace(result, details={**result.details, "rule": RULE})
+    return replace(result, details={**result.details, "rule": rule})
 
 
 def added_waves_block(waves: Waves, factor: float | None) -> dict[str, Any]:

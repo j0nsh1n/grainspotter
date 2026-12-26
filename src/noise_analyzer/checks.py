@@ -200,7 +200,8 @@ CHECKS: dict[str, CheckInfo] = {
     ),
     "shift_measured": _wrong("the shift could not be measured, so it stays in the difference"),
     "lined_up_as_said": _wrong(
-        "the pictures were said to lie on each other, but the measured shift says they do not"
+        "the pictures were said to lie on each other, but the measured shift, the drift towards "
+        "the edge or the detail says they do not"
     ),
     "shift_known": _wrong("the shift is not known, so the detail rings cannot be read"),
     "shift_not_needed": _wrong(

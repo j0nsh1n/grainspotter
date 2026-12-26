@@ -22,7 +22,7 @@ from noise_analyzer.detail import (
     plateau_rings,
     ring_table,
 )
-from noise_analyzer.image import PIXEL_HASH_COVERS, WorkingImage, pixel_sha256
+from noise_analyzer.image import LUMA_WEIGHTS, PIXEL_HASH_COVERS, WorkingImage, pixel_sha256
 from noise_analyzer.measure import (
     MAD_K,
     MAX_EXCLUDED,
@@ -104,6 +104,15 @@ MAX_SHIFT_SPREAD = 0.25
 # at s = 0.05 that is 3% for a period of 10 pixels and 8% for one of 4.
 LINED_UP_SHIFT = 0.05
 LINED_UP_SCATTERS = 3.0
+# A zoom or a turn about the centre has a mean shift of 0 and shows only as a strain. The
+# pictures may be this many pixels apart at the edge, the strain times half the longer side.
+# Upscales by 2x to 4x (bilinear, bicubic, Lanczos, noise 0 and 2, two kinds of scene) read at
+# most 0.08 at 1920 x 1080 and 0.30 at 512 x 384, and 0.68 at 192 x 144 (6 of 288, the 4x ones of
+# a scene of discs and boxes); a zoom of 0.4% and a turn of 0.25 degree read 1.0 at 512 x 384.
+LINED_UP_EDGE = 0.5
+# A low correlation of the rings does not count when the correlation of all the bins below BAND,
+# each weighted by its power, is this or more: the broad brightness then follows.
+LINED_UP_BROAD = 0.9
 # The direction in which the pictures say least about the shift counts as an axis when it
 # lies within this many degrees of one; the checks of the two axes then say what is wanted.
 # Upright and level bands lean 0.0 to 0.1 degree in the planted pictures; a lean of this
@@ -1410,13 +1419,43 @@ def _measure(pair: Pair) -> Alignment:
     )
 
 
-def _lined_up_check(measured: Alignment) -> Check:
+LINED_UP_HEAD = "the pictures were said to lie on each other"
+LINED_UP_FAILED = f"{LINED_UP_HEAD}, but the measured shift says they do not: "
+BROAD_AGREES = "the broad brightness of the two agrees"
+
+
+def _broad_agreement(sp: Spectra) -> float | None:
+    """The correlation of the two pictures over all bins below BAND at no shift, each bin
+    weighted by its power: sum Re(S) / sqrt(sum |X|^2 x sum |Y|^2), both half planes.
+
+    The rings' correlation compares the pictures' fine detail, which two roundings of a very
+    smooth picture differ in; this one is led by the broad brightness that carries the power.
+    """
+    radius = np.hypot(sp.fx, sp.fy)
+    band = (radius > 0) & (radius <= BAND)
+    weight = sp.multiplicity[band]
+    together = float((sp.cross.real[band] * weight).sum())
+    alone = float((sp.power[band] * weight).sum()) * float(
+        ((np.abs(sp.test[band]) ** 2) * weight).sum()
+    )
+    return together / math.sqrt(alone) if alone > 0 else None
+
+
+def _lined_up_check(
+    measured: Alignment, shape: tuple[int, int] | None = None, spectra: Spectra | None = None
+) -> Check:
     """Whether the measured shift agrees with the user's word that the pictures lie on each other.
 
     It fails when a shift could be measured and is off 0 by more than LINED_UP_SHIFT plus
-    LINED_UP_SCATTERS of its own scatters (for parallel bands, the movement across them), or when
-    the pictures' detail does not follow each other. It passes, and says so, when nothing could be
-    measured. The value is the largest measured size of the shift, or None.
+    LINED_UP_SCATTERS of its own scatters (for parallel bands, the movement across them); when
+    the strain of the shift times half the longer side of the picture `shape`, how far apart the
+    pictures are at the edge (a zoom or a turn about the centre has a mean shift of 0), is over
+    LINED_UP_EDGE, where the rings correlate (else the strain is scatter); or when the pictures'
+    detail does not follow each other, unless the broad brightness still does (`_broad_agreement`
+    of the `spectra` at no shift is LINED_UP_BROAD or more), as two roundings of a very smooth
+    picture do not. It passes, and says so, when no shift could be measured. The value is the
+    largest measured size of the shift, with the drift at the edge when that is over the limit,
+    or None.
     """
     cases: list[tuple[str, float, float]] = []
     for name, value, spread in (
@@ -1431,35 +1470,58 @@ def _lined_up_check(measured: Alignment) -> Check:
         cases.append(
             ("across the bands", abs(across), spread if isinstance(spread, float) else 0.0)
         )
+    correlation = next((c for c in measured.plane if c.name == "pictures_correlate"), None)
+    unread = correlation is not None and correlation.value is not None
+    # A shift or a strain is read from the same phases as the correlation: where the rings do not
+    # correlate (very smooth pictures, two roundings) they are fits to scatter, and the verdict
+    # rests on the correlation and the broad brightness alone.
+    followed = unread and correlation is not None and correlation.passed
+    ring_failed = unread and not followed
     off = [
         f"{what} {size:.3g} pixels, more than {LINED_UP_SHIFT:g} plus {LINED_UP_SCATTERS:g} of "
         f"its scatters ({spread:.2g})"
         for what, size, spread in cases
-        if size > LINED_UP_SHIFT + LINED_UP_SCATTERS * spread
+        if size > LINED_UP_SHIFT + LINED_UP_SCATTERS * spread and not ring_failed
     ]
-    correlation = next((c for c in measured.plane if c.name == "pictures_correlate"), None)
+    sizes_seen = [size for _, size, _ in cases]
+    strain = next((c.value for c in measured.plane if c.name == "plane_fits"), None)
+    if strain is not None and shape is not None and followed:
+        edge = strain * max(shape) / 2
+        if edge > LINED_UP_EDGE:
+            sizes_seen.append(edge)
+            off.append(
+                f"the pictures drift apart by {edge:.2g} pixels at the edge, more than "
+                f"{LINED_UP_EDGE:g} (a zoom or a turn: the shift changes by {strain:.2g} pixel "
+                "per pixel of distance)"
+            )
+    excused = ""
     if correlation is not None and correlation.value is not None and not correlation.passed:
-        off.append(
-            f"the test picture's detail does not follow the reference's (correlation "
-            f"{correlation.value:.2g})"
-        )
-    largest = max((size for _, size, _ in cases), default=None)
-    head = "the pictures were said to lie on each other"
+        broad = None if spectra is None else _broad_agreement(spectra)
+        if broad is not None and broad >= LINED_UP_BROAD:
+            excused = (
+                f"; the correlation of the rings is {correlation.value:.2g}, but {BROAD_AGREES} "
+                f"(correlation {broad:.2g} below {BAND:g} cycles per pixel) and their fine detail "
+                "could not be compared"
+            )
+        else:
+            more = "" if broad is None else f", of the broad brightness {broad:.2g}"
+            off.append(
+                "the test picture's detail does not follow the reference's (correlation "
+                f"{correlation.value:.2g}{more})"
+            )
+    largest = max(sizes_seen, default=None)
     if off:
-        return Check(
-            "lined_up_as_said",
-            False,
-            f"{head}, but the measured shift says they do not: " + "; ".join(off),
-            largest,
-        )
+        return Check("lined_up_as_said", False, LINED_UP_FAILED + "; ".join(off), largest)
     if not cases:
         return Check(
             "lined_up_as_said",
             True,
-            f"{head}; could not be checked here: no shift could be measured, so nothing in the "
-            "pictures speaks against it",
+            f"{LINED_UP_HEAD}; could not be checked here: no shift could be measured, so nothing "
+            f"in the pictures speaks against it{excused}",
+            largest,
         )
     sizes = ", ".join(f"{what} {size:.3g}" for what, size, _ in cases)
+    up_to = max(LINED_UP_SHIFT + LINED_UP_SCATTERS * spread for _, _, spread in cases)
     rest = ""
     if across is not None:
         rest = (
@@ -1471,8 +1533,9 @@ def _lined_up_check(measured: Alignment) -> Check:
     return Check(
         "lined_up_as_said",
         True,
-        f"{head}; the measured shift ({sizes} pixels) is within {LINED_UP_SHIFT:g} pixel plus "
-        f"{LINED_UP_SCATTERS:g} of its scatters of 0{rest}",
+        f"{LINED_UP_HEAD}; the measured shift ({sizes} pixels) is within the limit of "
+        f"{up_to:.2g} pixel ({LINED_UP_SHIFT:g} plus {LINED_UP_SCATTERS:g} of its scatters): a "
+        f"shift up to that size could not be told from 0{rest}{excused}",
         largest,
     )
 
@@ -1501,7 +1564,7 @@ def _lined_up(pair: Pair, measured: Alignment) -> Alignment:
         measured.checks_y,
         spectra,
         measured.details,
-        (_lined_up_check(measured),),
+        (_lined_up_check(measured, pair.shape, spectra),),
         None,
         measured,
     )
@@ -1727,8 +1790,14 @@ def _rounding_check(pair: Pair, sp: Spectra) -> Check:
 
     The rounding of a picture whose brightness varies by under a few levels is smooth and
     lies in the same band as the scene, and the test picture does not have it. Its power over
-    all bins is that of white noise of one step, pixels * step^2 / 12 * E, and the share is
-    that over the reference's power in the band below BAND, both half planes; it sizes the pull.
+    all bins is that of white noise of one step, pixels * step^2 / 12 * E (times the sum of the
+    squared luma weights, 0.562, for a picture of three channels, each rounded by itself), and the
+    share is that over the reference's power in the band below BAND, both half planes; it sizes
+    the pull.
+
+    It is a warning, not a verdict. It cannot tell where the rounding error lies: it fires up to a
+    spread of about two levels, and also on dark, textured references whose gain is right, where
+    the error is spread over many bands and pulls little.
     """
     name = "reference_finer_than_its_steps"
     note = (
@@ -1745,7 +1814,10 @@ def _rounding_check(pair: Pair, sp: Spectra) -> Check:
     power = float((sp.power * sp.multiplicity)[band].sum())
     if power <= 0:
         return Check(name, True, note + "; the reference has no power in the band")
-    rounding = sp.pixels * (step / pair.reference.white) ** 2 / 12 * sp.energy
+    # The three channels are rounded each by itself, so the brightness (their weighted sum) holds
+    # the sum of the squared weights of one step's variance.
+    mixed = sum(w * w for w in LUMA_WEIGHTS) if pair.reference.channels == 3 else 1.0
+    rounding = sp.pixels * mixed * (step / pair.reference.white) ** 2 / 12 * sp.energy
     share = rounding / power
     return Check(name, share <= MAX_ROUNDING_SHARE, note, share)
 
@@ -1911,8 +1983,13 @@ def added_noise(pair: Pair, gain: Result, alignment: Alignment) -> Result:
         checks += alignment.plane
     predicted = alignment.leak()
     allowed = max(MAX_LEAK_SHARE * (level.value or 0.0), SIGMA_FLOOR)
+    shift_words = (
+        "the shift (taken as 0 because the user said the pictures lie on each other)"
+        if alignment.said
+        else "the measured shift"
+    )
     leak_note = (
-        f"scene texture left by the measured shift must stay under {MAX_LEAK_SHARE:.0%} "
+        f"scene texture left by {shift_words} must stay under {MAX_LEAK_SHARE:.0%} "
         "of the reading; a shift that could not be measured counts as unknown"
     )
     if predicted is None:
@@ -2505,6 +2582,7 @@ def difference_map(
             if across_only
             else "the shift could not be read along both axes, so the reference was not moved "
             "to the test picture's place and its scene stays in the difference",
+            alignment.said,
         ),
     )
     return results, diffmap.DifferenceMap(
@@ -2560,8 +2638,10 @@ class Comparison:
     curve: list[dict[str, Any]]
     difference_map: diffmap.DifferenceMap | None
     pair: Pair
-    # What was measured, when the pictures were said to lie on each other (aligned=True).
+    # What was measured, and the check of the user's word, when the pictures were said to lie on
+    # each other (aligned=True).
     measured: Alignment | None = None
+    lined_up: Check | None = None
 
     @property
     def levels_factor(self) -> float | None:
@@ -2587,7 +2667,14 @@ def compare_all(
     noise = _with_agreement(noise, unrelated)
     parts, found = difference_map(pair, alignment, gain, offset, curve)
     results = [mean, rms, shift_x, shift_y, gain, offset, noise, kept, unrelated, *parts]
-    return Comparison(results, curve, found, pair, alignment.measured)
+    return Comparison(
+        results,
+        curve,
+        found,
+        pair,
+        alignment.measured,
+        alignment.plane[0] if alignment.said else None,
+    )
 
 
 def compare_with_curve(

@@ -12,6 +12,7 @@ import math
 
 import numpy as np
 import pytest
+from PIL import Image
 from test_bands import across_of, field
 from test_compare import noisy, scene, smooth_wallpaper
 
@@ -19,10 +20,15 @@ from noise_analyzer import analyze_pairs, from_array
 from noise_analyzer.checks import CHECKS
 from noise_analyzer.cli import aligned_line, main
 from noise_analyzer.compare import (
+    BROAD_AGREES,
+    LINED_UP_BROAD,
+    LINED_UP_EDGE,
     LINED_UP_SCATTERS,
     LINED_UP_SHIFT,
     Alignment,
+    _broad_agreement,
     _lined_up_check,
+    _spectra,
     align,
     compare,
     compare_all,
@@ -32,6 +38,7 @@ from noise_analyzer.compare import (
 )
 from noise_analyzer.result import Check
 
+R = Image.Resampling
 SHAPE = (256, 256)
 NOISE = 2.0
 NAME = "lined_up_as_said"
@@ -385,10 +392,7 @@ def test_the_command_names_the_check_when_the_pictures_are_not_lined_up(tmp_path
     assert main([test, "--reference", reference, "--aligned"]) == 0
     text = capsys.readouterr().out
     assert "the measured shift is x 2" in text
-    assert (
-        "the pictures were said to lie on each other, but the measured shift says they do not"
-        in text
-    )
+    assert "but the check lined_up_as_said failed: along x" in text
     assert "gain: the pictures were said to lie on each other" in text
 
 
@@ -495,6 +499,283 @@ def test_the_check_of_the_rounding_is_in_the_table_as_wrong():
 
 
 def test_the_line_says_in_words_that_the_word_could_not_be_checked_when_no_shift_was_measured():
-    line = aligned_line(by_hand())
+    nothing = by_hand()
+    line = aligned_line(nothing, _lined_up_check(nothing))
     assert line.endswith("no shift could be measured, so your word could not be checked")
-    assert "measured shift is x 0.5, y -0.25 pixels" in aligned_line(by_hand(0.5, -0.25))
+    half = by_hand(0.5, -0.25, 0.0, 0.0)
+    assert "measured shift is x 0.500 (scatter 0), y -0.250 (scatter 0) pixels" in aligned_line(
+        half, _lined_up_check(half)
+    )
+
+
+# ---------- a zoom or a turn about the centre: no mean shift, a strain ----------
+
+BIG = (384, 504)
+
+
+def warped(values, zoom=1.0, turn=0.0):
+    """`values` zoomed by `zoom` and turned by `turn` degrees about its centre (bicubic)."""
+    h, w = values.shape
+    t = math.radians(turn)
+    c, s = math.cos(t) / zoom, math.sin(t) / zoom
+    cy, cx = (h - 1) / 2, (w - 1) / 2
+    m = (
+        c,
+        s,
+        (cx + 0.5) - c * (cx + 0.5) - s * (cy + 0.5),
+        -s,
+        c,
+        (cy + 0.5) + s * (cx + 0.5) - c * (cy + 0.5),
+    )
+    out = Image.fromarray(values.astype(np.float32)).transform(
+        (w, h), Image.Transform.AFFINE, m, Image.Resampling.BICUBIC
+    )
+    return np.asarray(out, dtype=float)
+
+
+def upscaled(values, factor, kind):
+    """The picture shrunk by `factor` (block means, in 8 bits) and enlarged back by `kind`."""
+    h, w = values.shape
+    small = np.rint(values.reshape(h // factor, factor, w // factor, factor).mean((1, 3)) * 255)
+    big = Image.fromarray(small.astype(np.float32)).resize(
+        (w, h),
+        {"bilinear": R.BILINEAR, "bicubic": R.BICUBIC, "lanczos": R.LANCZOS}[kind],
+    )
+    return np.asarray(big, dtype=float) / 255
+
+
+# The strain times half the longer side (256 pixels here) is how far apart the pictures are at
+# the edge: a zoom of z is z - 1 times that, a turn of t degrees is t in radians times that.
+@pytest.mark.parametrize(
+    "zoom, turn, edge",
+    [
+        (1.004, 0.0, 0.004 * 252),
+        (1.015, 0.0, 0.015 * 252),
+        (1.0, 0.25, math.radians(0.25) * 252),
+        (1.0, 0.5, math.radians(0.5) * 252),
+    ],
+)
+def test_a_zoom_or_a_turn_fails_the_check_on_every_reading_and_names_the_drift(zoom, turn, edge):
+    x = scene(BIG, seed=1)
+    r = read(noisy(warped(x, zoom, turn), NOISE, 9), x, True)
+    for name in AFTER_THE_SHIFT:
+        (check,) = named(r[name], NAME)
+        assert not check.passed, name
+        assert "drift apart by" in check.note and "pixels at the edge" in check.note
+        assert NAME in r[name].may_be_wrong
+        # the check of the plane itself stays out of the reading; its finding does not
+        assert not {"plane_fits", "pictures_correlate"} & {c.name for c in r[name].checks}
+        assert check.value >= 0.9 * edge, name
+    if zoom == 1.004 or turn:
+        assert r["gain"].checks and named(r["gain"], NAME)[0].value == pytest.approx(edge, rel=0.15)
+
+
+@pytest.mark.parametrize("kind", ["bilinear", "bicubic", "lanczos"])
+@pytest.mark.parametrize("factor", [2, 3])
+@pytest.mark.parametrize("sigma", [0.0, 2.0])
+def test_an_aligned_upscale_does_not_drift_at_the_edge_and_passes(kind, factor, sigma):
+    x = scene(BIG, seed=1)
+    y = upscaled(x, factor, kind)
+    y = noisy(y, sigma, 9) if sigma else y
+    r = read(y, x, True)
+    for name in AFTER_THE_SHIFT:
+        (check,) = named(r[name], NAME)
+        assert check.passed, (name, check.note)
+        assert check.value is None or check.value < LINED_UP_EDGE
+
+
+def test_the_drift_at_the_edge_is_the_strain_times_half_the_longer_side():
+    assert LINED_UP_EDGE == 0.5
+    rings = Check("pictures_correlate", True, "x", 0.9)
+
+    def with_strain(strain, shape):
+        plane = [Check("plane_fits", False, "x", strain), rings]
+        return _lined_up_check(by_hand(0.0, 0.0, 0.0, 0.0, plane=plane), shape)
+
+    # 0.0019 x 200 = 0.38 passes, 0.0026 x 200 = 0.52 fails, on either orientation
+    for shape in ((100, 400), (400, 100)):
+        assert with_strain(0.0019, shape).passed
+        failing = with_strain(0.0026, shape)
+        assert not failing.passed and failing.value == pytest.approx(0.52)
+        assert "drift apart by 0.52 pixels at the edge" in failing.note
+    # the same strain over a small picture is a small drift
+    assert with_strain(0.0026, (100, 100)).passed
+    # a strain with no value, or with no picture size, says nothing
+    assert _lined_up_check(
+        by_hand(0.0, 0.0, 0.0, 0.0, plane=[Check("plane_fits", False, "x", None), rings]),
+        (100, 400),
+    ).passed
+    assert _lined_up_check(
+        by_hand(0.0, 0.0, 0.0, 0.0, plane=[Check("plane_fits", False, "x", 0.01), rings])
+    ).passed
+
+
+def test_a_strain_read_where_the_rings_do_not_correlate_is_scatter_and_says_nothing():
+    low = Check("pictures_correlate", False, "x", 0.1)
+    strain = Check("plane_fits", False, "x", 0.01)
+    x = broad_pair(0.0)[0]
+    sp = _spectra(x, x, np.ones(x.shape, dtype=bool))
+    check = _lined_up_check(by_hand(0.9, 0.0, 0.0, 0.0, plane=[strain, low]), (400, 400), sp)
+    assert check.passed and "drift" not in check.note and BROAD_AGREES in check.note
+
+
+# ---------- very smooth pictures: two roundings, same broad brightness ----------
+
+
+def lowpass(seed, shape=(64, 64), top=0.2):
+    rng = np.random.default_rng(seed)
+    f = np.hypot(np.fft.fftfreq(shape[0])[:, None], np.fft.fftfreq(shape[1])[None])
+    spectrum = np.fft.fft2(rng.standard_normal(shape)) * (f <= top)
+    wave = np.fft.ifft2(spectrum).real
+    return wave / wave.std()
+
+
+def broad_pair(noise_share, seed=3):
+    """(x, y): y is x plus a band-limited noise of `noise_share` of x's variance, as planted."""
+    x = lowpass(seed)
+    return x, x + math.sqrt(noise_share) * lowpass(seed + 100)
+
+
+@pytest.mark.parametrize("share", [0.0, 0.1, 0.4])
+def test_the_broad_agreement_is_the_planted_correlation_of_the_pictures_below_a_quarter(share):
+    x, y = broad_pair(share)
+    value = _broad_agreement(_spectra(x, y, np.ones(x.shape, dtype=bool)))
+    # signal and noise share the band and the noise is independent: 1 / sqrt(1 + share)
+    assert value == pytest.approx(1 / math.sqrt(1 + share), abs=0.04)
+
+
+def test_unrelated_pictures_have_no_broad_agreement():
+    x, y = lowpass(1), lowpass(2)
+    assert abs(_broad_agreement(_spectra(x, y, np.ones(x.shape, dtype=bool)))) < 0.3
+
+
+@pytest.mark.parametrize("share, passes", [(0.0, True), (0.1, True), (0.4, False), (1.0, False)])
+def test_a_low_ring_correlation_is_excused_only_by_a_broad_agreement_of_0_9(share, passes):
+    assert LINED_UP_BROAD == 0.9
+    x, y = broad_pair(share)
+    sp = _spectra(x, y, np.ones(x.shape, dtype=bool))
+    low = Check("pictures_correlate", False, "x", 0.2)
+    check = _lined_up_check(by_hand(plane=[low]), (64, 64), sp)
+    assert check.passed is passes
+    if passes:
+        assert BROAD_AGREES in check.note and "fine detail could not be compared" in check.note
+    else:
+        assert (
+            "does not follow the reference's (correlation 0.2, of the broad brightness"
+            in check.note
+        )
+    # a ring correlation that is fine is never judged by the broad one
+    assert _lined_up_check(
+        by_hand(plane=[Check("pictures_correlate", True, "x", 0.9)]), (64, 64), sp
+    ).passed
+
+
+def test_a_shift_read_where_the_rings_do_not_correlate_counts_for_nothing_when_the_broad_agrees():
+    low = Check("pictures_correlate", False, "x", 0.2)
+    x, _ = broad_pair(0.0)
+    sp = _spectra(x, x, np.ones(x.shape, dtype=bool))
+    wild = by_hand(0.9, -0.7, 0.0, 0.0, plane=[low])
+    assert _lined_up_check(wild, (64, 64), sp).passed
+    # with no spectra to vouch for it, the low correlation fails the pictures
+    assert not _lined_up_check(wild, (64, 64)).passed
+    # where the rings do correlate the same shift fails
+    fine = by_hand(0.9, -0.7, 0.0, 0.0, plane=[Check("pictures_correlate", True, "x", 0.9)])
+    assert not _lined_up_check(fine, (64, 64), sp).passed
+
+
+def smooth_8bit(spread, seed, gain=0.95, offset=3.0):
+    x = smooth_levels(spread, seed)
+    return np.rint(gain * x + offset).clip(0, 255) / 255, np.rint(x).clip(0, 255).astype(np.uint8)
+
+
+@pytest.mark.parametrize("spread, seed", [(10.0, 0), (20.0, 0), (20.0, 1)])
+def test_a_very_smooth_8_bit_picture_without_noise_passes_and_says_detail_was_not_compared(
+    spread, seed
+):
+    y, x = smooth_8bit(spread, seed)
+    r = read(y, x, True)
+    for name in AFTER_THE_SHIFT:
+        (check,) = named(r[name], NAME)
+        assert check.passed, (name, check.note)
+        assert BROAD_AGREES in check.note
+
+
+def test_two_unrelated_very_smooth_8_bit_pictures_fail():
+    y, _ = smooth_8bit(10.0, 0)
+    _, x = smooth_8bit(10.0, 1)
+    r = read(y, x, True)
+    for name in AFTER_THE_SHIFT:
+        (check,) = named(r[name], NAME)
+        assert not check.passed, name
+
+
+def test_the_line_and_the_check_say_the_same_when_the_check_fails_without_a_measured_shift():
+    low = by_hand(plane=[Check("pictures_correlate", False, "x", 0.1)])
+    check = _lined_up_check(low)
+    assert not check.passed
+    line = aligned_line(low, check)
+    assert "no shift could be measured; but the check lined_up_as_said failed: " in line
+    assert "the test picture's detail does not follow the reference's" in line
+    x, _ = broad_pair(0.0)
+    sp = _spectra(x, x, np.ones(x.shape, dtype=bool))
+    excused = _lined_up_check(low, (64, 64), sp)
+    said = aligned_line(low, excused)
+    assert "broad brightness of the two agrees and their fine detail could not be compared" in said
+    assert "failed" not in said
+
+
+# ---------- the rounding check on a colour reference ----------
+
+
+def test_a_colour_reference_has_a_third_of_the_error_a_grey_one_has_in_the_luma():
+    y, x = rounding_pair(smooth_levels(1.0), 1.0, as_floats=False)
+    grey = read(y, x, True)
+    colour = {
+        r.name: r for r in compare(*images(np.dstack([y] * 3), np.dstack([x] * 3)), aligned=True)
+    }
+    factor = sum(w * w for w in (0.2126, 0.7152, 0.0722))
+    assert factor == pytest.approx(0.562, abs=1e-3)
+    for name in ("gain", "offset"):
+        assert two(colour[name]).value == pytest.approx(factor * two(grey[name]).value, rel=1e-6)
+        assert two(grey[name]).value == pytest.approx(0.1129, abs=1e-3)
+        assert not two(grey[name]).passed and not two(colour[name]).passed
+
+
+def test_the_rounding_check_is_called_a_warning_and_says_where_it_fires():
+    from noise_analyzer.compare import _rounding_check
+
+    doc = _rounding_check.__doc__
+    assert "warning" in doc and "about two levels" in doc and "dark" in doc
+
+
+# ---------- words ----------
+
+
+def test_a_shift_of_a_few_trillionths_prints_as_zero_with_its_scatter_and_no_sign():
+    tiny = by_hand(-1.4e-19, 0.0004, 0.0012, 0.00004)
+    line = aligned_line(tiny, _lined_up_check(tiny))
+    assert "x 0.000 (scatter 0.0012), y 0.000 (scatter 4e-05)" in line
+    assert "e-19" not in line and "-0.000" not in line
+    small = by_hand(-0.0014, 0.0, 0.0012, 0.0)
+    assert "x -0.001 (scatter 0.0012)" in aligned_line(small, _lined_up_check(small))
+
+
+def test_the_rule_of_the_added_waves_and_the_texture_note_say_the_shift_was_taken_as_0():
+    x = scenes()["ordinary"]
+    said = "taken as 0 because the user said the pictures lie on each other"
+    on = read(noisy(x, NOISE, 9), x, True)
+    off = read(noisy(x, NOISE, 9), x, False)
+    assert said in on["periodic_peaks_added"].details["rule"]
+    assert "the measured shift" not in on["periodic_peaks_added"].details["rule"]
+    assert "measured shift" in off["periodic_peaks_added"].details["rule"]
+    assert said not in off["periodic_peaks_added"].details["rule"]
+    note = named(on["added_noise"], "texture_cancels")[0].note
+    assert said in note and "by the measured shift" not in note
+    assert "by the measured shift" in named(off["added_noise"], "texture_cancels")[0].note
+
+
+def test_a_shift_within_a_large_scatter_names_the_size_that_could_not_be_told_from_0():
+    check = _lined_up_check(by_hand(0.2, 0.0, 0.1, 0.1))
+    assert check.passed
+    assert "within the limit of 0.35 pixel" in check.note
+    assert "a shift up to that size could not be told from 0" in check.note

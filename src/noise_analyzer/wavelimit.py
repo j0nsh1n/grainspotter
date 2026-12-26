@@ -156,10 +156,16 @@ def _places(
     return fy[keep] * rows, fx[keep] * cols
 
 
-def wave_limits(first: Searched, second: Searched | None = None) -> tuple[BandLimit, ...]:
+def wave_limits(
+    first: Searched, second: Searched | None = None, white: float | None = None
+) -> tuple[BandLimit, ...]:
     """The height of a wave over the whole picture that 19 of 20 are found at, for each of
     LIMIT_BANDS (periods in pixels), in file units, from the first search and, when the second
-    pass was used, the second (`second`, whose heights are turned back to the picture's)."""
+    pass was used, the second (`second`, whose heights are turned back to the picture's).
+
+    `white` is the picture's full range in file units. A cosine of a height over half of it does
+    not fit into the range (it goes below 0 or above the full scale), so a band whose stated
+    height would be over that gets no height; None leaves the heights as they are."""
     rows, cols = first.spec.rows, first.spec.cols
     rng = np.random.default_rng(SEED)
     out = []
@@ -190,7 +196,19 @@ def wave_limits(first: Searched, second: Searched | None = None) -> tuple[BandLi
             heights = np.minimum(heights, again)
         heights = np.where(np.isnan(heights), np.inf, heights)
         stated = float(np.quantile(heights, SHARE, method="higher"))
-        if math.isfinite(stated):
+        if math.isfinite(stated) and white is not None and stated > white / 2:
+            out.append(
+                BandLimit(
+                    low,
+                    high,
+                    None,
+                    int(u.size),
+                    f"a wave found 19 times in 20 here would need a height over half the full "
+                    f"range ({white / 2:g} in file units), and no wave that fits into the "
+                    "picture's range would be found 19 times in 20",
+                )
+            )
+        elif math.isfinite(stated):
             out.append(BandLimit(low, high, stated, int(u.size)))
         else:
             out.append(

@@ -2457,6 +2457,7 @@ def find_waves(
         None
         if second is None
         else Searched(*second, whole_rate * QUIET_SHARE, made.gain, made.kept),
+        white,
     )
     whole = replace(whole, limits=limits)
     # the second spectrum and the gain are as large as the picture: not kept through the tiles

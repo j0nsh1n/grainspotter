@@ -26,11 +26,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same resolution and upscaler outputs do. The shift is still measured and reported, but every reading
   after it uses a shift of exactly 0, so very smooth pictures and parallel bands give their stray pixels,
   patterns, gain and noise against the reference. The new check `lined_up_as_said` fails on those readings
-  when the measured shift says otherwise, and the report's comparison says `aligned_by_the_user`.
+  when the measured shift says otherwise, and the report's comparison says `aligned_by_the_user`. It also
+  fails when the pictures drift apart by more than half a pixel at the edge (the measured strain times half
+  the longer side), which a zoom of 0.4% or a turn of 0.25 degrees about the centre does with a mean shift
+  of 0. A low correlation of the pictures' fine detail does not fail it when the broad brightness of the
+  two still agrees (correlation 0.9 or more below 0.25 cycles per pixel), as with two roundings of a very
+  smooth picture; the note then says that the fine detail could not be compared. The command's line prints
+  a shift as `x -0.001 (scatter 0.0012)` and says why the check failed, or that no shift could be measured,
+  and the rule of `periodic_peaks_added` and the note of `texture_cancels` say that the shift was taken as 0
+  because the user said so.
 - The check `reference_finer_than_its_steps` on `gain` and `offset`: a reference stored in whole levels whose
   brightness varies by about a level or less has its own rounding counted as contrast, which pulled the gain
   down (0.667 and 0.927 where 1 was planted) with no check failing. It fails when the rounding holds over 2%
-  of the reference's power in the band the gain is read from. No value or version moves.
+  of the reference's power in the band the gain is read from; for a colour reference the rounding is counted
+  at the weight of the luma (0.562 of a grey one's). It is a warning, not a verdict: it fires up to a spread
+  of about two levels, and also on dark, textured references whose gain is right, because it cannot tell
+  where the rounding error lies. No value or version moves.
+- A band of the stripe limit whose stated height would be over half the full range (127.5 of 255 in 8-bit
+  levels) gets no height and a reason: a wave of that height does not fit into the picture, so none that
+  fits would be found 19 times in 20.
 - 16-bit colour PNG files.
 - A version and a use (steer training, or only judge) on every reading, SHA-256 of every input, and
   `analyze_pairs` for many pictures in memory.

@@ -622,3 +622,36 @@ def test_the_search_gives_what_main_gave_before_the_limit(name):
     assert [x for p in got[5] for x in p] == pytest.approx(
         [x for p in want[5] for x in p], rel=1e-6
     )
+
+
+# --- a height that does not fit the picture's range ---
+
+
+def test_a_band_whose_height_is_over_half_the_full_range_gets_no_height_and_the_reason():
+    luma = disc_scene(4, shape=(192, 256), discs=40)
+    search = Searched(
+        _spectrum(luma, np.zeros(luma.shape, bool)),
+        whole(luma, quiet=False),
+        FALSE_RATE * WHOLE_SHARE,
+    )
+    free = wave_limits(search)
+    assert [b.height is not None for b in free] == [True] * 4
+    # the stated height of the last band is 50.93; the first three are lower
+    capped = wave_limits(search, None, 100.0)
+    assert [b.height for b in capped[:3]] == [b.height for b in free[:3]]
+    last = capped[3]
+    assert last.height is None and last.places == free[3].places
+    assert "half the full range (50 in file units)" in last.reason
+    assert "no wave that fits into the picture's range would be found 19 times in 20" in last.reason
+    # just over half of the range the height stands; none means no cap
+    assert wave_limits(search, None, 2 * free[3].height + 0.01)[3].height == free[3].height
+    assert wave_limits(search, None, 2 * free[3].height - 0.01)[3].height is None
+    assert [b.height for b in wave_limits(search, None, None)] == [b.height for b in free]
+
+
+def test_find_waves_passes_the_full_range_to_the_limits():
+    luma = disc_scene(4, shape=(192, 256), discs=40)
+    wide = find_waves(luma, np.zeros(luma.shape, bool), 255.0, keep_spectrum=False, quiet=False)
+    narrow = find_waves(luma, np.zeros(luma.shape, bool), 100.0, keep_spectrum=False, quiet=False)
+    assert heights(narrow)[:3] == heights(wide)[:3]
+    assert heights(wide)[3] is not None and heights(narrow)[3] is None

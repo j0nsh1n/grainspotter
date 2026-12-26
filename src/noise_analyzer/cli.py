@@ -10,7 +10,14 @@ from PIL import Image
 from noise_analyzer.blockgrid import JPEG_TILE, BlockGrid, grid_block, starts_at
 from noise_analyzer.brightness import TREND_SCATTERS, NoiseCurve, noise_curve_block, trend
 from noise_analyzer.checks import failed_words, kind_of, plain_of, verdict_words
-from noise_analyzer.compare import Alignment, compare_all, comparison_block, map_block
+from noise_analyzer.compare import (
+    BROAD_AGREES,
+    LINED_UP_FAILED,
+    Alignment,
+    compare_all,
+    comparison_block,
+    map_block,
+)
 from noise_analyzer.curveimage import render_noise_curve
 from noise_analyzer.diffmap import DifferenceMap
 from noise_analyzer.image import WorkingImage, load_image
@@ -20,7 +27,7 @@ from noise_analyzer.patches import DIM, Patches, patches_block
 from noise_analyzer.periodic import QUIET, Waves, periodic_block
 from noise_analyzer.periodic_added import ADDED_WAVES_NAME
 from noise_analyzer.report import analyze_all, build_report, write_report
-from noise_analyzer.result import Result
+from noise_analyzer.result import Check, Result
 from noise_analyzer.spectrumimage import render_spectrum
 from noise_analyzer.stray import StrayPixels, stray_block
 from noise_analyzer.strayimage import render_stray_map
@@ -359,21 +366,44 @@ def _write_picture(
     return 0
 
 
-def aligned_line(measured: Alignment) -> str:
-    """One line that says the pictures were taken as lying on each other, with the shift that
-    was measured where there is one."""
+def _shown(value: float) -> str:
+    """A shift to three decimals, with no sign on a zero (-0.0004 is 0.000)."""
+    return f"{round(value, 3) + 0.0:.3f}"
+
+
+def aligned_line(measured: Alignment, check: Check) -> str:
+    """One line that says the pictures were taken as lying on each other, the shift that was
+    measured where there is one with its scatter, and, when the check lined_up_as_said failed or
+    only passed for want of a measurement, why."""
     head = "the pictures are taken as lying on each other, as you said"
     across = measured.details.get("shift_across")
+    spread = measured.details.get("shift_across_spread")
     if across is not None:
-        return f"{head}; the measured shift across the bands is {across:.2g} pixels"
-    known = [
-        f"{axis} {value:.2g}"
-        for axis, value in (("x", measured.x), ("y", measured.y))
-        if value is not None
-    ]
-    if not known:
-        return f"{head}; no shift could be measured, so your word could not be checked"
-    return f"{head}; the measured shift is {', '.join(known)} pixels"
+        scatter = "" if spread is None else f" (scatter {spread:.2g})"
+        shift = f"the measured shift across the bands is {_shown(float(across))} pixels{scatter}"
+    else:
+        known = [
+            f"{axis} {_shown(value)}" + ("" if scatter is None else f" (scatter {scatter:.2g})")
+            for axis, value, scatter in (
+                ("x", measured.x, measured.spread_x),
+                ("y", measured.y, measured.spread_y),
+            )
+            if value is not None
+        ]
+        shift = f"the measured shift is {', '.join(known)} pixels" if known else ""
+    if not check.passed:
+        why = check.note.removeprefix(LINED_UP_FAILED)
+        return (
+            f"{head}; {shift or 'no shift could be measured'}; "
+            f"but the check lined_up_as_said failed: {why}"
+        )
+    if not shift:
+        shift = "no shift could be measured, so your word could not be checked"
+    if BROAD_AGREES in check.note:
+        shift += (
+            "; the broad brightness of the two agrees and their fine detail could not be compared"
+        )
+    return f"{head}; {shift}"
 
 
 def where_line(found: DifferenceMap, factor: float | None) -> str:
@@ -559,8 +589,8 @@ def main(argv: list[str] | None = None) -> int:
     print(grid_line(grid, next(r for r in results if r.name == "block_grid")))
     if reference is not None and comparison is not None:
         print(f"compared with {_describe(reference)}")
-        if compared.measured is not None:
-            print(aligned_line(compared.measured))
+        if compared.measured is not None and compared.lined_up is not None:
+            print(aligned_line(compared.measured, compared.lined_up))
         _print_results(comparison)
         factor = compared.levels_factor
         if found is not None:

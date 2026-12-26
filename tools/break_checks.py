@@ -1417,7 +1417,7 @@ BREAKS = [
     ('added waves: rounding is not said to agree', [(PD, '    if waves.reason == AGREE_REASON:\n', '    if False:\n')]),
     ('added waves: the unusable pixels are searched', [(PD, '    return find_waves(difference, ~usable, 1.0, keep_spectrum=False)\n', '    return find_waves(np.nan_to_num(difference), np.zeros_like(usable), 1.0, keep_spectrum=False)\n')]),
     ('added waves: an unknown shift is searched', [(CMP, '            if shift_read:\n                patterns = added_waves(difference, usable, step)\n', '            patterns = added_waves(difference, usable, step)\n')]),
-    ('added waves: an unknown shift gives no reason', [(PD, '        details: dict[str, float | int | str | None] = {"reason": reason, "rule": RULE}\n', '        details: dict[str, float | int | str | None] = {"rule": RULE}\n')]),
+    ('added waves: an unknown shift gives no reason', [(PD, '        details: dict[str, float | int | str | None] = {"reason": reason, "rule": rule}\n', '        details: dict[str, float | int | str | None] = {"rule": rule}\n')]),
     ('added waves: the reading comes before the stray one', [(CMP, '    results.insert(\n        1,\n        added_waves_reading(', '    results.insert(\n        0,\n        added_waves_reading(')]),
     ('added waves: the block is not in the map', [(CMP, '        else added_waves_block(found.waves, None if _scale_unknown(pair) else 255.0),\n', '        else None,\n')]),
     ('added waves: the block has no levels factor', [(CMP, '        else added_waves_block(found.waves, None if _scale_unknown(pair) else 255.0),\n', '        else added_waves_block(found.waves, None),\n')]),
@@ -1425,7 +1425,7 @@ BREAKS = [
     ("added waves: the block note is the picture's", [(PD, '    return {**block, "note": NOTE + str(block["note"])}\n', '    return block\n')]),
     ('added waves: the checks of the difference do not come first', [(PD, '    result = waves_reading(ADDED_WAVES_NAME, waves, factor, checks, ADDED_WAVES_BLIND_SPOTS)\n', '    result = waves_reading(ADDED_WAVES_NAME, waves, factor, (), ADDED_WAVES_BLIND_SPOTS)\n')]),
     ('added waves: the blind spot of lost detail is dropped', [(PD, '    "scene that the difference still holds, where the test picture blurred, sharpened or "\n    "denoised the reference (the check fine_detail_kept): lines, edges and texture it lost "\n    "remain as patterns of their own, which are not added",\n', '')]),
-    ("added waves: the rule is the picture's", [(PD, '    return replace(result, details={**result.details, "rule": RULE})\n', '    return result\n')]),
+    ("added waves: the rule is the picture's", [(PD, '    return replace(result, details={**result.details, "rule": rule})\n', '    return result\n')]),
     ('added waves: the line is not printed', [(C, '            print(added_periodic_line(found.waves, added, factor))\n', '            pass\n')]),
     ('added waves: the line does not say it is of the added patterns', [(C, '    return waves_line("repeating patterns added by the test picture", waves, result, factor)\n', '    return waves_line("repeating patterns", waves, result, factor)\n')]),
     ("added waves: the reading's version stays after its numbers move", [(RD, '    "periodic_peaks_added": Reading(\n        1,\n', '    "periodic_peaks_added": Reading(\n        2,\n')]),
@@ -1524,6 +1524,15 @@ BREAKS = [
     ('aligned: the reference\'s rounding may be 50% of its power before the gain is doubted', [(CMP, "MAX_ROUNDING_SHARE = 0.02\n", "MAX_ROUNDING_SHARE = 0.5\n")]),
     ('aligned: a reference with no stored step is counted as one of a whole level', [(CMP, "    step = _credible_step(pair.reference)\n    if step is None:\n        return Check(name, True,", "    step = _credible_step(pair.reference) or 1.0\n    if False:\n        return Check(name, True,")]),
     ('aligned: the rounding of a step is counted as a tenth of its variance', [(CMP, "(step / pair.reference.white) ** 2 / 12 * sp.energy", "(step / pair.reference.white) ** 2 / 1200 * sp.energy")]),
+    ('aligned: a drift of 50 pixels at the edge is allowed', [(CMP, "LINED_UP_EDGE = 0.5\n", "LINED_UP_EDGE = 50.0\n")]),
+    ('aligned: the strain counts where the rings do not correlate', [(CMP, "    if strain is not None and shape is not None and followed:\n", "    if strain is not None and shape is not None:\n")]),
+    ('aligned: a broad agreement of 1.1 is asked for', [(CMP, "LINED_UP_BROAD = 0.9\n", "LINED_UP_BROAD = 1.1\n")]),
+    ('aligned: a shift read where the rings do not correlate still counts', [(CMP, "        if size > LINED_UP_SHIFT + LINED_UP_SCATTERS * spread and not ring_failed\n", "        if size > LINED_UP_SHIFT + LINED_UP_SCATTERS * spread\n")]),
+    ('aligned: a colour reference rounds like a grey one', [(CMP, "    mixed = sum(w * w for w in LUMA_WEIGHTS) if pair.reference.channels == 3 else 1.0\n", "    mixed = 1.0\n")]),
+    ('aligned: a height over half the full range is still stated', [(WL, "if math.isfinite(stated) and white is not None and stated > white / 2:", "if False:")]),
+    ('aligned: the line leaves out why the check failed', [(C, '            f"but the check lined_up_as_said failed: {why}"\n', '            f"but the check lined_up_as_said failed"\n')]),
+    ('aligned: the added waves rule says the shift was measured', [(PD, "    rule = RULE_SAID if said else RULE\n", "    rule = RULE\n")]),
+    ('aligned: a shift of 1e-19 prints with its exponent', [(C, "    return f\"{round(value, 3) + 0.0:.3f}\"", "    return f\"{value:.3g}\"")]),
 ]  # fmt: skip
 
 
