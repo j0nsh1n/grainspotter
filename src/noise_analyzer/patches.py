@@ -88,11 +88,17 @@ _PLASTIC = 1.32471795724474602596
 # sqrt(1.166^2 - 0.707^2) / sqrt(N) = 0.93 / sqrt(N) for independent values, N = patches x kept
 # directions. Measured on white noise (64 x 64 to 700 x 700) it stayed between 0.6 and 1.33 of
 # that, so the scatter is taken as BELL_SCATTER / sqrt(N). Rounding of whole-step data moves the
-# ratio by under 0.002 (8 bit, noise 1 to 5 levels, 16 levels apart; below half a level it
-# falls under 1, which this one-sided check does not mind), so BELL_ALLOWANCE covers it.
+# ratio by under 0.002 from half a stored step of noise up (8 bit, noise 1 to 5 levels, 16
+# levels apart), so BELL_ALLOWANCE covers it. Under half a step the projections turn into a
+# few distinct values and the ratio is over the limit: 1.10 at noise 0.3, 1.03 at 0.4 and
+# 280 and more at 0.2 of flat grey. The check fails there for the rounding alone, which
+# ROUNDING_AT and WHY_ROUNDING say.
 BELL_SCATTER = 1.2
 BELL_SCATTERS = 3.0
 BELL_ALLOWANCE = 0.002
+# The rounding of the stored values decides the readings when the patches read noise under this
+# share of the stored step (half a step: the rounding adds a variance of step^2 / 12 to sigma^2).
+ROUNDING_AT = 0.5
 
 # What a user can do about two readings that disagree, chosen by the failed check of the second
 # reading, in the same words in the printed line, the note of the check and the blind spots.
@@ -104,6 +110,11 @@ WHY_SMOOTHED = "smoothed noise lowers both readings, by different amounts"
 WHY_MARKS = (
     "marks, edges, uneven noise or wild pixels: the patches are not all alike, so the tail is "
     "not noise alone and the median rule, which reads the typical patch, is the better reading"
+)
+WHY_ROUNDING = (
+    "the noise is under half a stored step, where the rounding of the values, not marks or "
+    "edges, decides both readings: they read it unequally and low, and the bell check fails "
+    "for the rounding alone"
 )
 WHY_UNEVEN = (
     "uneven noise or a few wild pixels lift the patches, which take a mean of squares where the "
@@ -117,7 +128,9 @@ ROUNDING_BLIND_SPOT = (
     "noise under about half a stored step (0.5 level of 8 bits) is not read with its rounding "
     "alike by the two: flat grey with noise 0.3 reads 0.310 by the patches and 0.246 by the "
     "median rule, where both would read 0.416 with rounding as white noise; at 0.5 both are "
-    "within 3%"
+    "within 3%; the bell check also fails there for the rounding alone (ratio 1.10 at 0.3 and "
+    "1.03 at 0.4, over 100 at 0.2, against a limit of about 1.005), and the reason given is "
+    "the rounding, not marks or edges"
 )
 NARROW_BLIND_SPOT = "on narrow strips (5 to 7 rows high) the stated scatter is up to twice too wide"
 PATCHES_BLIND_SPOTS = (
@@ -145,10 +158,13 @@ PATCHES_BLIND_SPOTS = (
     "high; they sit in some patches and not in others, noise is in all, so the tail "
     "projections have a long tail and the check tail_follows_a_bell_curve fails (the ratio of "
     "their root mean square to their median rule was 1.05 at noise 25 and 10.8 at noise 1 on "
-    "marks, against 1.000 to 1.003 on noise alone); marks that fill every patch alike do not "
-    "show in it: fine random grain read up to 6.6 times too high with a ratio of 1.002 to 1.005, "
-    "about the limit, and only the flat tail check marks it; and edges, which also lift the "
-    "tail, fail it even where the reading is right to within 10% (shapes at noise 5)",
+    "marks, against 0.998 to 1.002 on noise alone at 300 x 300 and 0.98 to 1.01 at 60 x 60); "
+    "marks that fill every patch alike do not show in it: fine random grain read up to 6.6 "
+    "times too high with a ratio of 1.002 to 1.005, about the limit, and only the flat tail "
+    "check marks it; and edges, which also lift the "
+    "tail, fail it even where the reading is right to within 10% (30 seeds of the page's shapes: "
+    "at noise 8 and 10 all 30 fail, at 15 29, at 20 19 and at 25 4; at noise 5 the reading is "
+    "high and the flat tail check marks it)",
     ROUNDING_BLIND_SPOT,
     f"a picture of fewer than {MIN_VALUE_PATCHES} usable patches gives no value, and one of "
     f"fewer than {MIN_PATCHES} a value with a failed check: the eigenvalues scatter widely",
@@ -156,13 +172,18 @@ PATCHES_BLIND_SPOTS = (
 )
 
 
-def why_they_differ(larger: str, failed: tuple[str, ...] | list[str]) -> str:
+def why_they_differ(
+    larger: str, failed: tuple[str, ...] | list[str], rounding: bool = False
+) -> str:
     """The reason to give for the larger reading, from the checks of the second reading that
-    failed. When the patches are the larger: texture when the flat tail was too short, smoothed
+    failed. When the noise is under half a stored step (`rounding`) it is the rounding, whichever
+    is larger. When the patches are the larger: texture when the flat tail was too short, smoothed
     noise when only its tail is not white (both read low), marks, edges, uneven noise or wild
     pixels when the tail does not follow a bell curve, and the same without a check to show it
     when none failed. When the median rule is the larger: smoothed noise when the tail is
     not white, else fine texture lifts it."""
+    if rounding:
+        return WHY_ROUNDING
     if larger == "patches":
         if "flat_tail_long_enough" in failed:
             return WHY_TEXTURE
@@ -345,6 +366,8 @@ def patches_reading(found: Patches, image: WorkingImage) -> Result:
     details["reading_before_correction"] = found.uncorrected
     if not (image.white_assumed and image.above_white) and found.sigma > 0:
         details["in_8bit_levels"] = found.sigma / image.white * 255
+    if image.step is not None:
+        details["noise_under_half_a_stored_step"] = found.sigma < ROUNDING_AT * image.step
     checks += (
         Check(
             "flat_tail_long_enough",
@@ -376,7 +399,8 @@ def patches_reading(found: Patches, image: WorkingImage) -> Result:
                 f"whole-step data, and {BELL_SCATTERS:g} scatters measured on white noise for "
                 f"{found.patches_used} patches); marks that sit in some patches and not in "
                 "others, uneven noise and wild pixels make the tail long, and then the reading "
-                "is a blend",
+                f"is a blend; noise under {ROUNDING_AT:g} of a stored step fails it for the "
+                "rounding alone",
                 found.tail_ratio,
             ),
         )
@@ -410,7 +434,9 @@ def with_second_opinion(level: Result, second: Result) -> Result:
     else:
         larger = "median rule" if level.value > second.value else "patches"
     failed = [c.name for c in second.checks if not c.passed]
-    reason = why_they_differ(larger, failed)
+    reason = why_they_differ(
+        larger, failed, second.details.get("noise_under_half_a_stored_step") is True
+    )
     note = (
         "the median rule (noise_level) and the eigenvalues of 5 x 5 patches "
         "(noise_level_second_opinion) should agree within "

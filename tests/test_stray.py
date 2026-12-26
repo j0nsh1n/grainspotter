@@ -1960,3 +1960,71 @@ def test_the_rows_of_the_blind_share_are_all_or_evenly_spread_and_none_at_a_mill
     assert rows.size == 667
     assert rows[0] == int(0.5 * 2000 / 667) and rows[-1] == int(666.5 * 2000 / 667)
     assert np.all(np.diff(rows) >= 2) and np.all(np.diff(rows) <= 3)
+
+
+def centre_only(pic, sigma=1.0, untested=None):
+    """The blind count of the middle pixel of a 5 x 5 picture, all nine inside being tested
+    (but the one at `untested`, a (row, column) of those nine, when given)."""
+    counted = np.zeros((3, 3), bool)
+    counted[1, 1] = True
+    ok = np.ones((3, 3), bool)
+    if untested is not None:
+        ok[untested] = False
+    return stray_module.blind_sides(pic, ok, sigma, counted=counted)
+
+
+def five(cells):
+    """A 5 x 5 picture of zeros with the given values at (row, column)."""
+    pic = np.zeros((5, 5))
+    for (row, column), value in cells.items():
+        pic[row, column] = value
+    return pic
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+@pytest.mark.parametrize(
+    "cells, blind_expected, why",
+    [
+        # a lone 30 sigma neighbour beside the middle pixel: the single rule asks 30 + 3 > 10
+        # sigma (blind); but the neighbour is near itself (30 over its own second neighbour 0),
+        # so the middle pixel can be its pair, and then h = max(4.86, 0 + 3, 0) is not over 10
+        ({(2, 3): 30}, 0, "the partner is near: the middle pixel pairs with it"),
+        # two more neighbours at 29 touch that one: its second neighbour is 29, not 3 sigma
+        # under it, so it is not near, there is no pair and the single rule stands
+        ({(2, 3): 30, (1, 3): 29, (3, 3): 29}, 1, "the partner has company: not near"),
+        # a partner that is near, but the middle pixel also leans on two others at 4: the pair
+        # asks 3 (s - m) = 12 > 10, so it is blind even as a pair
+        ({(2, 3): 30, (1, 1): 4, (3, 1): 4}, 1, "a pair still too high"),
+        # a neighbour at 7: t - m + 3 = 10, which is not over 10 with or without the pair
+        ({(2, 3): 7}, 0, "t - m + 3 = 10 is not over 10"),
+        # the partner has a mate of its own at 29: it stands 30 over its second neighbour, so it
+        # is near and the middle pixel pairs with it
+        ({(2, 3): 30, (1, 4): 29}, 0, "the partner is one of a pair itself"),
+        # three neighbours of the partner at 15: it stands 15 over its second neighbour, which is
+        # not enough to lean, 15 > 2 (30 - 15) failing, so it is no pair and the single rule stands
+        ({(2, 3): 30, (1, 4): 15, (2, 4): 15, (3, 4): 15}, 1, "the partner does not lean enough"),
+    ],
+)
+def test_beside_a_near_pixel_a_stray_is_a_pair_and_needs_the_gap_to_the_second_neighbour(
+    cells, blind_expected, why, sign
+):
+    assert centre_only(sign * five(cells)) == blind_expected, why
+
+
+def test_a_neighbour_that_was_not_tested_is_no_partner_so_the_single_rule_stands():
+    pic = five({(2, 3): 30})
+    assert centre_only(pic) == 0
+    assert centre_only(pic, untested=(1, 2)) == 1
+
+
+def test_salt_and_pepper_reads_far_less_blind_with_the_pair_rule_than_without_it():
+    # 2% salt and pepper at 10 and 245 on 120 with noise 5: a stray planted beside a salt grain is
+    # found as its pair. The single rule alone called 7.5% blind there; 0.7% were really missed.
+    g = np.random.default_rng(1)
+    y = 120 + 5 * g.standard_normal((300, 300))
+    u = g.random((300, 300))
+    y[u < 0.01] = 10
+    y[u > 0.99] = 245
+    _, found, result = analysed(eight_bit(y))
+    assert found.blind_share < 0.025
+    assert check(result, "strays_would_show").passed

@@ -53,11 +53,14 @@ at least h = max(k 0.9715 sigma, (t - m) + 3 sigma, 3 (s - m)): the page's test,
 nearest neighbour t and the lean towards the second one s, which is v - s > 2 (s - m). Put the
 stray in place of the pixel and m is the fifth smallest of its eight neighbours on the bright
 side (the pixel is above all of them, so it is the top of the nine and the median is the fifth
-of the others) and the fourth on the dark side. Where h is over BLIND_AT sigma a stray of that
-many times the noise would be missed. The share of such (pixel, side) pairs is the blind share,
-and the check strays_would_show fails above BLIND_MAX. With more than BLIND_SAMPLE pixels tested
-it is read on evenly spread rows, no seed, enough for about that many pixels; the details say how
-many it rests on.
+of the others) and the fourth on the dark side. Beside a stray a second one is found as its
+pair, whose gap is to the second neighbour: where the most extreme neighbour is itself near on
+that side, s takes the place of t in the gap term, h = max(k 0.9715 sigma, (s - m) + 3 sigma,
+3 (s - m)), and the pixel is counted blind only if that h is over the reach too. Where h is over
+BLIND_AT sigma a stray of that many times the noise would be missed. The share of such (pixel,
+side) pairs is the blind share, and the check strays_would_show fails above BLIND_MAX. With more
+than BLIND_SAMPLE pixels tested it is read on evenly spread rows, no seed, enough for about that
+many pixels; the details say how many it rests on.
 
 Which pixels are tested: those with a full 3 x 3 window of valid values. The first and last row
 and column have no such window and are not tested; a pixel with an invalid pixel (not a number,
@@ -222,12 +225,53 @@ def blind_rows(ok: np.ndarray) -> np.ndarray | None:
     return ((np.arange(wanted) + 0.5) * rows / wanted).astype(np.int64)
 
 
+def _partner_is_near(
+    luma: np.ndarray,
+    wide: np.ndarray,
+    ok: np.ndarray,
+    ys: np.ndarray,
+    xs: np.ndarray,
+    side: float,
+) -> np.ndarray:
+    """For the pixels at (`ys`, `xs`) (places in `ok`), whether their most extreme neighbour on
+    `side` (1 bright, -1 dark) is itself near on that side: it passes the page's test and
+    stands more than GAP sigma above its own second neighbour, leaning as the rule asks (the
+    `near` of `_isolated`, worked out from the picture as it is). A neighbour outside the pixels
+    tested is not near."""
+    height, width = ok.shape
+    offsets = np.array(_AROUND)
+    around = np.stack([luma[ys + dy, xs + dx] for dy, dx in _AROUND], axis=1) * side
+    top = offsets[np.argmax(around, axis=1)]
+    py, px = ys + top[:, 0] - 1, xs + top[:, 1] - 1
+    inside = (py >= 0) & (py < height) & (px >= 0) & (px < width)
+    py, px = np.where(inside, py, 0), np.where(inside, px, 0)
+    grid = np.arange(3)
+    window = (
+        (
+            luma[
+                (py[:, None, None] + grid[None, :, None]), (px[:, None, None] + grid[None, None, :])
+            ]
+            * side
+        )
+        .reshape(-1, 9)
+        .astype(np.float64)
+    )
+    v = window[:, 4]
+    ring = np.sort(np.delete(window, 4, axis=1), axis=1)
+    sigma = wide[py, px]
+    residual = v - np.median(window, axis=1)
+    gap = v - ring[:, 6]
+    near = (residual > K * RESIDUAL_SPREAD * sigma) & (gap > GAP * sigma)
+    return inside & ok[py, px] & near & (gap > LEAN * (residual - gap))
+
+
 def blind_sides(
     luma: np.ndarray,
     ok: np.ndarray,
     sigma: np.ndarray | float,
     k: float = K,
     rows: np.ndarray | None = None,
+    counted: np.ndarray | None = None,
 ) -> int:
     """How many (pixel, side) pairs among the pixels tested need a stray to stand more than
     BLIND_AT sigma above the window's median, as the module text says.
@@ -235,8 +279,12 @@ def blind_sides(
     `ok` marks the pixels with a full window of valid values (two rows and columns fewer than
     `luma`, as `residuals` gives) and `sigma` the sigma at each (or one for all). On the bright
     side the eight neighbours sorted up are n1 .. n8 and m = n5, s = n7, t = n8; on the dark side
-    m = n4, s = n2, t = n1, with the distances taken the other way. `rows` are the rows of `ok`
-    to look at (all when None), as `blind_rows` gives them.
+    m = n4, s = n2, t = n1, with the distances taken the other way. Where the most extreme
+    neighbour is itself near on that side, the pixel can be one of a pair, whose gap is to s
+    and not to t: v - s > GAP sigma, so h = max(k 0.9715 sigma, (s - m) + GAP sigma,
+    (1 + LEAN) (s - m)); the pair stray is blind only if that h is over the reach too. `rows`
+    are the rows of `ok` to look at (all when None), as `blind_rows` gives them, and `counted`
+    the pixels to count (those of `ok` when None); a pixel not in `ok` is no one's partner.
     """
     height, width = luma.shape
     if height < 3 or width < 3:
@@ -244,21 +292,31 @@ def blind_sides(
     wide = np.broadcast_to(np.asarray(sigma, dtype=np.float64), (height - 2, width - 2))
     page = k * RESIDUAL_SPREAD
     total = 0
+    counting = ok if counted is None else counted
     chosen = np.arange(height - 2) if rows is None else rows
     for start in range(0, chosen.size, _CHUNK_ROWS):
         here = chosen[start : start + _CHUNK_ROWS]
         n = [luma[here + dy, dx : dx + width - 2].astype(np.float64) for dy, dx in _AROUND]
         n = _sorted_around(n)
         sig = wide[here]
-        valid = ok[here]
+        valid = counting[here]
         reach = BLIND_AT * sig
         bright = np.maximum.reduce(
             [page * sig, n[7] - n[4] + GAP * sig, (1 + LEAN) * (n[6] - n[4])]
         )
         dark = np.maximum.reduce([page * sig, n[3] - n[0] + GAP * sig, (1 + LEAN) * (n[3] - n[1])])
-        total += int(np.count_nonzero(valid & (bright > reach))) + int(
-            np.count_nonzero(valid & (dark > reach))
-        )
+        for single, side, near, far in (
+            (valid & (bright > reach), 1.0, n[4], n[6]),
+            (valid & (dark > reach), -1.0, n[3], n[1]),
+        ):
+            rr, cc = np.nonzero(single)
+            if rr.size == 0:
+                continue
+            partner = _partner_is_near(luma, wide, ok, here[rr], cc, side)
+            lean = np.abs(far[rr, cc] - near[rr, cc])
+            sg = sig[rr, cc]
+            pair_h = np.maximum.reduce([page * sg, lean + GAP * sg, (1 + LEAN) * lean])
+            total += int(np.count_nonzero(~partner | (pair_h > reach[rr, cc])))
     return total
 
 

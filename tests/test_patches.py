@@ -345,8 +345,37 @@ def test_hard_edged_shapes_read_high_at_low_noise_and_the_flat_tail_check_says_s
     assert second.value > 1.4 * level.value
     assert "flat_tail_long_enough" in failed(second)
     assert not agrees(level)
+    # at noise 25 the reading is right and the two agree, yet the edges still fail the bell
+    # check for 4 of 30 seeds (the first of them is 0): the blind spot of that check says so
+    level, second, _ = both(noisy(shapes(256), 25, 0))
+    assert second.value == pytest.approx(25, rel=0.05) and agrees(level)
+    assert failed(second) == ["tail_follows_a_bell_curve"]
     level, second, _ = both(noisy(shapes(256), 25, 2))
     assert second.value == pytest.approx(25, rel=0.05) and not failed(second)
+
+
+def test_shapes_at_noise_25_fail_the_bell_check_for_4_of_30_seeds_with_the_reading_right():
+    fails = 0
+    for seed in range(30):
+        level, second, _ = both(noisy(shapes(256), 25, seed))
+        assert second.value == pytest.approx(25, rel=0.05)
+        fails += "tail_follows_a_bell_curve" in failed(second)
+    assert fails == 4
+    spots = " ".join(patches_module.PATCHES_BLIND_SPOTS)
+    assert "at 20 19 and at 25 4" in spots and "30 seeds" in spots
+
+
+def test_the_ratio_on_noise_alone_is_stated_for_the_picture_sizes_it_was_measured_on():
+    spots = " ".join(patches_module.PATCHES_BLIND_SPOTS)
+    assert "0.998 to 1.002 on noise alone at 300 x 300 and 0.98 to 1.01 at 60 x 60" in spots
+    rg = np.random.default_rng(55)
+    for side, low, high in ((300, 0.997, 1.003), (60, 0.97, 1.015)):
+        ratios = []
+        for sigma in (1, 5, 25):
+            for _ in range(8):
+                pic = np.clip(np.rint(120 + sigma * rg.standard_normal((side, side))), 1, 254)
+                ratios.append(analyze_patches(working(pic)).tail_ratio)
+        assert low < min(ratios) and max(ratios) < high
 
 
 def test_uneven_noise_lifts_the_patches_above_the_median_and_the_agreement_check_fails():
@@ -751,6 +780,59 @@ def test_noise_under_half_a_step_is_not_read_with_its_rounding_alike_and_the_bli
         assert second.value == pytest.approx(math.sqrt(sigma**2 + 1 / 12), rel=0.03)
     assert spot in patches_module.PATCHES_BLIND_SPOTS
     assert "at least about half a stored step" in patches_module.__doc__.replace("\n", " ")
+
+
+def flat_grey_with_noise(sigma, seed=1, side=300):
+    y = 120 + sigma * np.random.default_rng(seed).standard_normal((side, side))
+    return np.clip(np.rint(y), 1, 254)
+
+
+@pytest.mark.parametrize("sigma", [0.3, 0.4])
+def test_under_half_a_step_the_reason_is_the_rounding_in_the_note_the_line_and_the_blind_spot(
+    sigma,
+):
+    pic = flat_grey_with_noise(sigma)
+    level, second, found = both(pic)
+    assert second.details["noise_under_half_a_stored_step"] is True
+    assert "tail_follows_a_bell_curve" in failed(second)
+    words = patches_module.WHY_ROUNDING
+    assert level.details["likely_reason_they_differ"] == words
+    note = next(c.note for c in level.checks if c.name == "agrees_with_second_opinion")
+    assert words in note and "uneven noise" not in note
+    line = second_opinion_line(found, level, second)
+    assert sigma != 0.3 or not agrees(level)
+    assert agrees(level) or words in line
+    spots = " ".join(patches_module.PATCHES_BLIND_SPOTS)
+    assert "the reason given is the rounding, not marks or edges" in spots
+    assert "marks" in patches_module.WHY_MARKS and "rounding" not in patches_module.WHY_MARKS
+
+
+def test_the_rounding_is_the_reason_whichever_reading_is_larger():
+    assert patches_module.why_they_differ("patches", ["tail_follows_a_bell_curve"], True) == (
+        patches_module.WHY_ROUNDING
+    )
+    assert patches_module.why_they_differ("median rule", [], True) == patches_module.WHY_ROUNDING
+    assert patches_module.why_they_differ("patches", ["tail_follows_a_bell_curve"]) == (
+        patches_module.WHY_MARKS
+    )
+
+
+def test_from_half_a_step_up_the_reason_is_not_the_rounding_and_the_bell_check_holds():
+    level, second, _ = both(flat_grey_with_noise(1.0))
+    assert second.details["noise_under_half_a_stored_step"] is False
+    assert not failed(second) and agrees(level)
+    _, second, _ = both(flat_grey_with_noise(0.7))
+    assert second.details["noise_under_half_a_stored_step"] is False
+    # a picture of marks at noise 1 keeps its own reason
+    level, second, _ = both(noisy(shapes(256), 1, 0))
+    assert second.details["noise_under_half_a_stored_step"] is False
+    assert level.details["likely_reason_they_differ"] == patches_module.WHY_TEXTURE
+
+
+def test_noise_on_data_with_no_stored_step_makes_no_claim_of_rounding():
+    level, second, _ = both(120 + 0.3 * np.random.default_rng(1).standard_normal((300, 300)))
+    assert "noise_under_half_a_stored_step" not in second.details
+    assert level.details.get("likely_reason_they_differ") != patches_module.WHY_ROUNDING
 
 
 def test_on_a_strip_5_rows_high_the_stated_scatter_is_wider_than_the_measured_one():
