@@ -1509,6 +1509,9 @@ BREAKS = [
     ('aligned: the readers get the spectra of the crop at the measured step', [(CMP, "    spectra = measured.spectra if measured.whole == (0, 0) else None\n", "    spectra = measured.spectra\n")]),
     ('aligned: the report does not say the user aligned the pictures', [(CMP, '    if aligned:\n        block["aligned_by_the_user"] = True\n', "")]),
     ('aligned: the option works without a reference', [(C, "    if args.aligned and args.reference is None:\n", "    if False:\n")]),
+    ('aligned: the reference\'s rounding may be 50% of its power before the gain is doubted', [(CMP, "MAX_ROUNDING_SHARE = 0.02\n", "MAX_ROUNDING_SHARE = 0.5\n")]),
+    ('aligned: a reference with no stored step is counted as one of a whole level', [(CMP, "    step = _credible_step(pair.reference)\n    if step is None:\n        return Check(name, True,", "    step = _credible_step(pair.reference) or 1.0\n    if False:\n        return Check(name, True,")]),
+    ('aligned: the rounding of a step is counted as a tenth of its variance', [(CMP, "(step / pair.reference.white) ** 2 / 12 * sp.energy", "(step / pair.reference.white) ** 2 / 1200 * sp.energy")]),
 ]  # fmt: skip
 
 

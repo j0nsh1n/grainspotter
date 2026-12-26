@@ -369,7 +369,7 @@ def aligned_line(measured: Alignment) -> str:
         if value is not None
     ]
     if not known:
-        return f"{head}; no shift could be measured"
+        return f"{head}; no shift could be measured, so your word could not be checked"
     return f"{head}; the measured shift is {', '.join(known)} pixels"
 
 

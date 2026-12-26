@@ -17,7 +17,7 @@ from test_compare import noisy, scene, smooth_wallpaper
 
 from noise_analyzer import analyze_pairs, from_array
 from noise_analyzer.checks import CHECKS
-from noise_analyzer.cli import main
+from noise_analyzer.cli import aligned_line, main
 from noise_analyzer.compare import (
     LINED_UP_SCATTERS,
     LINED_UP_SHIFT,
@@ -418,3 +418,83 @@ def test_the_pairs_of_a_call_are_read_as_the_single_calls_read_them():
     assert "comparison" not in got[3].report
     plain = next(analyze_pairs(pairs[:1], transfer="srgb"))
     assert "aligned_by_the_user" not in plain.report["comparison"]
+
+
+# ---------- the reference's own rounding ----------
+
+ROUNDING = "reference_finer_than_its_steps"
+
+
+def smooth_levels(spread, seed=0):
+    """A very smooth picture in levels of 255: a sum of swells with a spectrum falling as
+    1 / f^4, `spread` levels of standard deviation around 110.3."""
+    rng = np.random.default_rng(seed)
+    f = np.hypot(np.fft.fftfreq(SHAPE[0])[:, None], np.fft.fftfreq(SHAPE[1])[None])
+    f[0, 0] = 1
+    swell = np.fft.ifft2(np.fft.fft2(rng.standard_normal(SHAPE)) * f**-4.0).real
+    return 110.3 + spread * (swell - swell.mean()) / swell.std()
+
+
+def rounding_pair(levels, gain, as_floats):
+    """(y, x): x is the scene in 8 bits, or as exact floats; y is gain x plus noise as floats."""
+    y = (gain * levels + NOISE * np.random.default_rng(5).standard_normal(SHAPE)) / 255
+    x = levels / 255 if as_floats else np.rint(levels).astype(np.uint8)
+    return y, x
+
+
+def two(result):
+    return {c.name: c for c in result.checks}[ROUNDING]
+
+
+# 0.02: the rounding's power over the reference's, in the band the gain is read from, pulls the
+# gain by about that share. Planted, the share was 0.34, 0.11, 0.014 and 0.0013 for a spread of
+# 0.5, 1, 3 and 10 levels, which read gains of 0.667, 0.927, 0.999 and 1.001 for a planted 1; a
+# gain that is off by more than two of its scatters (0.03 to 0.05 here) is where the check must
+# fail, and 0.02 lies between 0.11 and 0.014.
+@pytest.mark.parametrize("gain", [1.0, 1.1])
+@pytest.mark.parametrize("spread", [0.2, 0.5, 1.0])
+def test_a_reference_flatter_than_a_level_or_so_is_not_trusted_for_the_gain(spread, gain):
+    y, x = rounding_pair(smooth_levels(spread), gain, as_floats=False)
+    for aligned in (False, True):
+        r = read(y, x, aligned)
+        for name in ("gain", "offset"):
+            check = two(r[name])
+            assert not check.passed and check.value > 0.02, (aligned, name)
+            assert ROUNDING in r[name].may_be_wrong
+    if spread >= 0.5:
+        r = read(y, x, True)
+        assert r["gain"].value < gain - 2 * r["gain"].spread
+
+
+@pytest.mark.parametrize("gain", [1.0, 1.1])
+@pytest.mark.parametrize("spread", [0.2, 0.5, 1.0])
+def test_the_same_smooth_pictures_as_floats_pass_and_read_the_gain_right(spread, gain):
+    y, x = rounding_pair(smooth_levels(spread), gain, as_floats=True)
+    r = read(y, x, True)
+    for name in ("gain", "offset"):
+        check = two(r[name])
+        assert check.passed and check.value is None and "no stored step" in check.note
+    if spread >= 0.5:
+        assert abs(r["gain"].value - gain) <= 4 * r["gain"].spread
+
+
+@pytest.mark.parametrize("gain", [1.0, 1.1])
+def test_a_smooth_picture_of_ten_levels_and_an_ordinary_scene_pass_in_8_bits(gain):
+    for levels in (smooth_levels(10.0), 255 * scene(SHAPE, seed=1)):
+        y, x = rounding_pair(levels, gain, as_floats=False)
+        for aligned in (False, True):
+            r = read(y, x, aligned)
+            for name in ("gain", "offset"):
+                assert two(r[name]).passed and two(r[name]).value < 0.02, (aligned, name)
+        r = read(y, x, True)
+        assert abs(r["gain"].value - gain) <= 4 * r["gain"].spread
+
+
+def test_the_check_of_the_rounding_is_in_the_table_as_wrong():
+    assert CHECKS[ROUNDING].kind == "wrong" and "rounding" in CHECKS[ROUNDING].plain
+
+
+def test_the_line_says_in_words_that_the_word_could_not_be_checked_when_no_shift_was_measured():
+    line = aligned_line(by_hand())
+    assert line.endswith("no shift could be measured, so your word could not be checked")
+    assert "measured shift is x 0.5, y -0.25 pixels" in aligned_line(by_hand(0.5, -0.25))

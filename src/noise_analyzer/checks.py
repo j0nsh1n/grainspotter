@@ -194,6 +194,10 @@ CHECKS: dict[str, CheckInfo] = {
     "few_holes": _wrong("too many pixels with no value lie near the detail that sets the shift"),
     "gain_known": _wrong("the gain could not be measured, so 1 and 0 are used"),
     "reference_has_contrast": _wrong("the reference has too little contrast to read the gain"),
+    "reference_finer_than_its_steps": _wrong(
+        "the reference is so flat that its own rounding to whole levels counts as contrast, "
+        "which pulls the gain down"
+    ),
     "shift_measured": _wrong("the shift could not be measured, so it stays in the difference"),
     "lined_up_as_said": _wrong(
         "the pictures were said to lie on each other, but the measured shift says they do not"

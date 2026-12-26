@@ -173,6 +173,14 @@ MAX_UNKNOWN_SHARE = 0.05
 MAX_LIMIT_MISMATCH = 0.01
 # A gain scatter above this says nothing, as the reference has too little contrast.
 MAX_GAIN_SPREAD = 0.1
+# The reference's rounding to its stored steps pulls the gain towards P / (P + R), P the
+# reference's power in the band below BAND and R the rounding's, so a share R / P of 0.02 is a
+# pull of about 2%. On very smooth 8 bit pictures the rounding error follows the contour lines,
+# so nearly all of its power lies in the band the gain is read from: shares of 0.34, 0.11, 0.014
+# and 0.0013 for a spread of 0.5, 1, 3 and 10 levels read a gain of 0.667, 0.927, 0.999 and
+# 1.001 where 1 was planted (a size of the pull, not a bound: the error is not white and it
+# correlates with the scene). It was at most 0.015 on eleven pictures that read right.
+MAX_ROUNDING_SHARE = 0.02
 # Scene texture left in the remainder by the measured shift may add this share of
 # the reading. At 0.2 it lifts the reading by 2% (variances add).
 MAX_LEAK_SHARE = 0.2
@@ -1714,6 +1722,34 @@ def _holes_check(pair: Pair) -> Check:
     )
 
 
+def _rounding_check(pair: Pair, sp: Spectra) -> Check:
+    """Whether the reference's own rounding to its stored steps could pull the gain.
+
+    The rounding of a picture whose brightness varies by under a few levels is smooth and
+    lies in the same band as the scene, and the test picture does not have it. Its power over
+    all bins is that of white noise of one step, pixels * step^2 / 12 * E, and the share is
+    that over the reference's power in the band below BAND, both half planes; it sizes the pull.
+    """
+    name = "reference_finer_than_its_steps"
+    note = (
+        "the reference's rounding to its stored steps, taken as pixels x step^2 / 12 x the "
+        f"window's energy, may be at most {MAX_ROUNDING_SHARE:.0%} of its power below {BAND} "
+        "cycles per pixel, or it counts as contrast of the reference that the test picture "
+        "does not have and the gain reads low"
+    )
+    step = _credible_step(pair.reference)
+    if step is None:
+        return Check(name, True, note + "; the reference has no stored step, so nothing to count")
+    radius = np.hypot(sp.fx, sp.fy)
+    band = (radius > 0) & (radius <= BAND)
+    power = float((sp.power * sp.multiplicity)[band].sum())
+    if power <= 0:
+        return Check(name, True, note + "; the reference has no power in the band")
+    rounding = sp.pixels * (step / pair.reference.white) ** 2 / 12 * sp.energy
+    share = rounding / power
+    return Check(name, share <= MAX_ROUNDING_SHARE, note, share)
+
+
 def gain_offset(pair: Pair, alignment: Alignment) -> tuple[Result, Result]:
     """Gain from the coarse end of the cross-spectrum, offset from windowed means.
 
@@ -1736,6 +1772,7 @@ def gain_offset(pair: Pair, alignment: Alignment) -> tuple[Result, Result]:
     checks.extend(alignment.plane)
     checks.append(_limits_check(pair))
     if alignment.spectra is not None:
+        checks.append(_rounding_check(pair, alignment.spectra))
         checks.append(
             Check(
                 "enough_bins",

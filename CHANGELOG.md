@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after it uses a shift of exactly 0, so very smooth pictures and parallel bands give their stray pixels,
   patterns, gain and noise against the reference. The new check `lined_up_as_said` fails on those readings
   when the measured shift says otherwise, and the report's comparison says `aligned_by_the_user`.
+- The check `reference_finer_than_its_steps` on `gain` and `offset`: a reference stored in whole levels whose
+  brightness varies by about a level or less has its own rounding counted as contrast, which pulled the gain
+  down (0.667 and 0.927 where 1 was planted) with no check failing. It fails when the rounding holds over 2%
+  of the reference's power in the band the gain is read from. No value or version moves.
 - 16-bit colour PNG files.
 - A version and a use (steer training, or only judge) on every reading, SHA-256 of every input, and
   `analyze_pairs` for many pictures in memory.
