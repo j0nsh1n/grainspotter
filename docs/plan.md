@@ -180,7 +180,10 @@ Known limits, for the next round:
 - The rule for scenes that repeat every 16, 24 or 32 pixels also refuses the
   second direction of a JPEG whose first direction shows the 8, so one crop
   offset stays open more often.
-- A picture of parallel bands cannot be lined up along the bands. Bands that are
+- A picture of parallel bands cannot be lined up along the bands, unless a texture or a second set
+  of bands in it is seen over the noise (a texture of 3.7 levels under noise of 8 is; one of 1 level
+  is not, and with noise under 1.2 levels nothing is asked of the texture).
+  Bands that are
   neither upright nor level (more than 0.5 degree off) now give no shift_x and
   shift_y, a failed check `fixed_in_both_directions`, and the movement across
   the bands in the details; bands within 0.5 degree of an axis are read by the

@@ -179,7 +179,7 @@ def test_a_reading_carries_the_version_of_its_own_name_in_the_table(monkeypatch)
     monkeypatch.setitem(READINGS, "gain", Reading(7, "judge", "a test entry only"))
     assert Result("gain", 1.0, "ratio").version == 7
     assert Result("gain", 1.0, "ratio").to_dict()["version"] == 7
-    assert Result("offset", 0.0, "levels").version == 2
+    assert Result("offset", 0.0, "levels").version == 3
     assert Result("not_in_the_table", 0.0, "levels").version is None
 
 

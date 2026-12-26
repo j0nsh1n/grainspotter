@@ -42,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the bands with no failed check. They now give no shift_x or shift_y, fail `fixed_in_both_directions`, and
   give the movement across the bands (`shift_across`, `direction_across_degrees`); gain, added noise and
   the difference map use the shortest shift that has it.
+- Bands that carry a faint fine texture, or a second set of bands, keep both shifts. Before the shift is
+  called unknown the pictures are asked: moved 3 and 6 pixels along the bands either way, they must fit
+  worse by a score of 20 or more in the rings off the bands' own line where the reference stands over the
+  noise; both shifts are then given, with a scatter along the bands (`spread_pinned_along_weak`). Of 133
+  pictures with detail in both directions, none that was right before the bands rule is now unknown; on
+  200 band pictures (all angles, noise 0 to 8) there was no wrong shift without a failed check.
 - Very smooth pictures with single wrong pixels were lined up tens of pixels off. A shift is now taken only
   when the two pictures agree there.
 - Scenes that repeat every 16, 24 or 32 pixels were called a JPEG grid.

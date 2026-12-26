@@ -219,3 +219,156 @@ def test_the_window_factor_along_any_direction_is_that_of_a_wave_whose_slope_it_
     assert compare_module._axis_bandwidth(sp, 1) == pytest.approx(
         compare_module._direction_bandwidth(sp, (1.0, 0.0)), rel=1e-12
     )
+
+
+# ---- a texture that the bands carry pins the shift along them ----
+
+
+def smooth_texture(seed, shape, scale=6.0):
+    """Unit-variance noise smoothed by a Gaussian of about 1.4 pixels: detail in every direction."""
+    f = np.hypot(np.fft.fftfreq(shape[0])[:, None], np.fft.fftfreq(shape[1])[None, :])
+    z = np.real(
+        np.fft.ifft2(
+            np.fft.fft2(np.random.default_rng(seed).standard_normal(shape))
+            * np.exp(-((f * scale) ** 2))
+        )
+    )
+    return z / z.std()
+
+
+def textured_pair(angle, shift, seed, noise, depth=3.7, shape=(256, 256), quantize=False):
+    """Bands at `angle` plus a texture of `depth` levels (standard deviation), both moved by the
+    whole-pixel `shift` (x, y); the reference is clean, the test has `noise` levels of noise."""
+    margin = 24
+    big = (shape[0] + 2 * margin, shape[1] + 2 * margin)
+    texture = depth / 255 * smooth_texture(seed + 9, big)
+    x = field(angle, (0, 0), seed, big) + texture
+    y = field(angle, shift, seed, big) + np.roll(texture, (int(shift[1]), int(shift[0])), (0, 1))
+    inside = (slice(margin, margin + shape[0]), slice(margin, margin + shape[1]))
+    y = y[inside] + noise / 255 * np.random.default_rng(seed + 500).standard_normal(shape)
+    x = x[inside]
+    if quantize:
+        y, x = np.round(y * 255) / 255, np.round(x * 255) / 255
+    return y, x
+
+
+@pytest.mark.parametrize(
+    "angle, shift, seed",
+    [(37, (4, -6), 1), (63, (-5, 3), 2), (20, (-4, -5), 1)],
+)
+def test_bands_with_a_faint_fine_texture_give_both_shifts_with_a_scatter_along_the_bands(
+    angle, shift, seed
+):
+    # A texture of 3.7 levels under a noise of 8 is seen in every direction by the rings below
+    # 0.0625 cycles per pixel, so a move of 3 pixels along the bands leaves a worse fit.
+    r = read(*textured_pair(angle, shift, seed, 8.0))
+    for name, planted in (("shift_x", shift[0]), ("shift_y", shift[1])):
+        assert r[name].value == pytest.approx(planted, abs=0.25)
+        assert "fixed_in_both_directions" not in failed(r[name])
+    details = r["shift_x"].details
+    assert details["pinned_score_least"] >= compare_module.MIN_PIN_SCORE
+    # The scatter along the bands is the move of 3 pixels over the root of the least score, and
+    # a shift along an axis is read no better than that along the bands leaves it.
+    along = 3.0 / math.sqrt(details["pinned_score_least"])
+    assert details["spread_pinned_along_weak"] == pytest.approx(along, rel=0.25)
+    unit = across_of(angle)  # the bands run along (-unit y, unit x)
+    # (the direction of the bands read from the pictures differs from the planted one by a few
+    # parts in a thousand)
+    assert r["shift_x"].spread >= 0.99 * abs(unit[1]) * details["spread_pinned_along_weak"]
+    assert r["shift_y"].spread >= 0.99 * abs(unit[0]) * details["spread_pinned_along_weak"]
+
+
+def test_the_same_bands_without_the_texture_give_none_and_no_scores():
+    r = read(*pair(37, (4, -6), seed=1, noise=8.0))
+    assert r["shift_x"].value is None and "fixed_in_both_directions" in failed(r["shift_x"])
+    assert r["shift_x"].details["pinned_score_least"] is None
+
+
+def test_a_texture_whose_score_is_just_under_the_bar_pins_nothing_and_just_over_it_does():
+    # 2.5 levels under noise 8: the least score is 19.4 for seed 4 and 30.3 for seed 1. Just over
+    # the bar the shift along the bands is pinned, and its scatter of 0.55 pixel is then too
+    # large for either axis: has_structure fails, and fixed_in_both_directions does not.
+    over = read(*textured_pair(37, (4, -6), 1, 8.0, depth=2.5))["shift_x"]
+    under = read(*textured_pair(37, (4, -6), 4, 8.0, depth=2.5))["shift_x"]
+    assert 20 <= over.details["pinned_score_least"] < 40
+    assert 10 <= under.details["pinned_score_least"] < 20
+    assert failed(over) == {"has_structure"}
+    assert "fixed_in_both_directions" in failed(under)
+    assert over.value is None and under.value is None
+
+
+def test_a_texture_under_the_noise_gives_no_ring_and_leaves_the_shift_unknown():
+    r = read(*textured_pair(37, (4, -6), 1, 8.0, depth=1.0))
+    assert r["shift_x"].value is None and "fixed_in_both_directions" in failed(r["shift_x"])
+    assert r["shift_x"].details["pinned_score_least"] is None
+
+
+def walk_bands(seed, noise, size=420):
+    """Bands whose profile is a random walk, at a random angle, moved by whole pixels, in 8 bits:
+    sharp corners that alias, as a drawn picture of stripes does."""
+    rng = np.random.default_rng([31, seed])
+    angle = float(rng.uniform(0, 180))
+    rows, cols = np.mgrid[:size, :size]
+    t = cols * math.cos(math.radians(angle)) + rows * math.sin(math.radians(angle))
+    walk = rng.standard_normal(2000).cumsum() * 4
+    profile = np.interp(t + 900, np.arange(2000), walk)
+    profile = (profile - profile.min()) / np.ptp(profile) * 180 + 30
+    d = rng.integers(-9, 10, 2)
+    x = profile[20 : size - 20, 20 : size - 20]
+    y = profile[20 - d[0] : size - 20 - d[0], 20 - d[1] : size - 20 - d[1]]
+
+    def eight(a):
+        return np.clip(np.rint(a + noise * rng.standard_normal(a.shape)), 0, 255) / 255
+
+    return eight(y), eight(x)
+
+
+@pytest.mark.parametrize("seed", [4, 1, 3])
+def test_below_a_noise_of_about_one_level_nothing_is_asked_of_the_pictures(seed):
+    # With rounding only, the aliased copies of the sharp bands stand over the noise in the bins
+    # off their line, and a move along the bands would look worse though it changes nothing.
+    # Without the floor the score of the first picture is 2e18.
+    r = read(*walk_bands(seed, 0.0))["shift_x"]
+    assert r.value is None and "fixed_in_both_directions" in failed(r)
+    assert r.details["pinned_score_least"] is None
+
+
+@pytest.mark.parametrize("noise", [1.0, 2.0, 8.0])
+@pytest.mark.parametrize("seed", [2, 6, 7])
+def test_plain_bands_are_never_pinned_at_any_noise(noise, seed):
+    r = read(*pair(30 + 20 * seed, (4.0, 7.0), seed=seed, noise=noise))["shift_x"]
+    assert r.value is None and "fixed_in_both_directions" in failed(r)
+    scores = r.details["pinned_score_least"]
+    assert scores is None or scores < compare_module.MIN_PIN_SCORE
+
+
+def test_the_scores_are_the_worse_fit_of_four_moves_and_grow_with_the_move():
+    from noise_analyzer.compare import _pinned_scores, align, pair_images
+
+    angle = 37
+    y, x = textured_pair(angle, (4, -6), 1, 8.0)
+    alignment = align(pair_images(from_array(y, transfer="srgb"), from_array(x, transfer="srgb")))
+    unit = across_of(angle)
+    # the bands run along (-uy, ux); the fraction is the part left after the whole pixel step
+    spectra = alignment.spectra
+    scores = _pinned_scores(
+        spectra,
+        alignment.details["noise_assumed"],
+        (alignment.x - alignment.whole[1], alignment.y - alignment.whole[0]),
+        (-unit[1], unit[0]),
+    )
+    assert len(scores) == 4
+    # the moves are -3, +3, -6, +6 pixels along the bands; 6 pixels cost more than 3
+    assert scores[2] > scores[0] > 100 and scores[3] > scores[1] > 100
+    assert alignment.details["pinned_score_least"] == pytest.approx(min(scores), rel=1e-2)
+
+
+@pytest.mark.parametrize("seed", [37, 38])
+def test_the_window_moves_with_the_shift_so_a_move_along_sharp_bands_costs_nothing(seed):
+    # With the window of the reference held still, a move along these bands (noise of 1 level) is
+    # scored 18.6 and 14.5, the window's own slope read as a worse fit; moved with it, the scores
+    # are under 5.
+    r = read(*walk_bands(seed, 1.0))["shift_x"]
+    score = r.details["pinned_score_least"]
+    assert score is None or score < 5
+    assert r.value is None and "fixed_in_both_directions" in failed(r)

@@ -90,6 +90,11 @@ MAX_SHIFT_SPREAD = 0.25
 # size moves a reading on the other axis by 0.09 pixel for every 10 pixels of the step along
 # the bands.
 AXIS_LEAN = 0.5
+MOVES = (3.0, 6.0)
+PIN_SNR = 1.5
+PIN_MIN_NOISE = 1.2 / 255
+ZONE = 3.0
+MIN_PIN_SCORE = 20.0
 # After the whole pixel part, the rest must lie within this. A larger rest means
 # the whole pixel part was probably taken wrong.
 MAX_FRACTION = 0.75
@@ -186,7 +191,16 @@ SHIFT_BLIND_SPOTS = (
     "a second direction counts only when it is strong enough: the weakest direction of the "
     "weights the fit uses must reach 2 bins, so a second set of bands is taken as none when it "
     "is weak against the first set (at 0.3 of its amplitude it failed and at 0.5 it passed, "
-    "with the first set at 6 bins), and the picture is then read as bands",
+    "with the first set at 6 bins), and the picture is then read as bands, unless the pictures "
+    "pin the shift along the bands: moved 3 pixels along them either way the fit is worse by a "
+    "score of 20 or more (the worse fit over the fit found, less 1, times the independent bins) "
+    "in the rings that lie off the bands' own line and where the reference stands 1.5 times over "
+    "the noise. Then both shifts are given, with a scatter along the bands of 3 pixels over the "
+    "root of the score. A texture of 3.7 levels under a noise of 8 scored 540 to 1,040 and one of "
+    "2.5 levels 19 to 46 (too coarse a scatter, 0.55 pixel, for either axis); no plain bands "
+    "scored over 5 in 130 pictures. A texture too faint for that, or any picture with noise "
+    "under 1.2 levels (the aliased copies of sharp bands stand over such noise and look like "
+    "texture), leaves the shift unknown",
     "content that repeats with a short period can give a whole pixel part off by one period: "
     "the candidates are tried in the order of what each leaves of y after a gain and offset, the "
     "first whose pictures correlate by MIN_CORRELATION is the step, and no check reports how "
@@ -1043,6 +1057,56 @@ def _along(
     return _Direction(unit, reach, spread)
 
 
+def _pinned_scores(
+    spectra: Spectra, sigma: float, fractions: tuple[float, float], vector: tuple[float, float]
+) -> list[float]:
+    """How much worse the pictures fit when the shift is moved along `vector`, by each of
+    MOVES pixels both ways, than at `fractions`: (R_moved / R_found - 1) x the independent bins.
+
+    R is what is left of y, once a gain is fitted, in the bins that lie more than ZONE bins
+    of `vector` away from the line through the origin across `vector` (the bins of bands that
+    run along `vector` lie on that line, and a move along them leaves their phase as it is),
+    in the rings below BAND where the reference stands RING_SNR times over the noise there.
+    The reference's window moves with the shift.
+    """
+    if sigma < PIN_MIN_NOISE:
+        return []
+    rows, columns = spectra.shape
+    radius = np.hypot(spectra.fx, spectra.fy)
+    half = (radius > 0) & ((spectra.fx > 0) | (spectra.fy > 0)) & (radius <= BAND)
+    extent = math.hypot(vector[0] / columns, vector[1] / rows)
+    away = np.abs(spectra.fx * vector[0] + spectra.fy * vector[1]) > ZONE * extent
+    noise = sigma**2 * spectra.energy
+    _, power0, _ = _moved_reference(spectra, *fractions)
+    bins = np.zeros_like(half)
+    for k in range(4):
+        ring = half & away & (radius > k * BAND / 4) & (radius <= (k + 1) * BAND / 4)
+        if np.any(ring) and float(power0[ring].mean()) >= PIN_SNR * noise:
+            bins |= ring
+    count = int(np.count_nonzero(bins))
+    if count == 0:
+        return []
+    own = float((np.abs(spectra.test[bins]) ** 2).sum())
+
+    def left(fx: float, fy: float) -> float:
+        _, power, cross = _moved_reference(spectra, fx, fy)
+        turn = np.exp(2j * np.pi * (spectra.fx * fx + spectra.fy * fy))
+        along = float((cross * turn).real[bins].sum())
+        reference = float(power[bins].sum())
+        return own - along**2 / reference if reference > 0 else own
+
+    found = left(*fractions)
+    if found <= 0:
+        return []
+    independent = count / spectra.bandwidth
+    return [
+        (left(fractions[0] + sign * d * vector[0], fractions[1] + sign * d * vector[1]) / found - 1)
+        * independent
+        for d in MOVES
+        for sign in (-1.0, 1.0)
+    ]
+
+
 def _cropped_spectra(pair: Pair, whole: tuple[int, int], first: Spectra) -> Spectra:
     """The spectra of the pictures cropped to what they share after `whole`."""
     if whole == (0, 0):
@@ -1175,6 +1239,36 @@ def align(pair: Pair) -> Alignment:
             correlation,
         ),
     )
+    # The pictures say least about the shift along one direction, the weaker eigenvector of the
+    # second moments of the frequencies. Parallel bands that are neither upright nor level leave
+    # it between the axes: each axis then looks measured (the bands' frequencies reach along
+    # both), but a shift along the bands changes nothing, so only the movement across is known.
+    _, vectors = np.linalg.eigh(moments)
+    weak = _along(vectors[:, 0], moments, cov, misfit, spectra, fractions)
+    strong = _along(vectors[:, 1], moments, cov, misfit, spectra, fractions)
+    lean = math.degrees(math.atan2(min(map(abs, weak.vector)), max(map(abs, weak.vector))))
+    details["direction_weakest_degrees"] = math.degrees(math.atan2(weak.vector[1], weak.vector[0]))
+    details["reach_weakest"] = weak.reach
+    details["spread_weakest"] = weak.spread if math.isfinite(weak.spread) else None
+    only_across = (
+        weak.reach < MIN_REACH
+        and strong.measurable
+        and lean > AXIS_LEAN
+        and all(check.passed for check in plane)
+    )
+    if only_across:
+        scores = _pinned_scores(spectra, sigma, fractions, (-strong.vector[1], strong.vector[0]))
+        details["pinned_score_least"] = min(scores) if scores else None
+        if scores and min(scores) >= MIN_PIN_SCORE:
+            # The pictures themselves pin the shift along the weak direction: moved off by 3
+            # pixels they fit worse by MIN_PIN_SCORE or more. The scatter along it is the move
+            # over the root of the score, since the score is how many scatters off the move is,
+            # squared.
+            along = MOVES[0] / math.sqrt(min(scores[:2]))
+            details["spread_pinned_along_weak"] = along
+            for i in range(2):
+                spreads[i] = max(spreads[i], abs(weak.vector[i]) * along)
+            only_across = False
     out: list[tuple[float | None, float | None, tuple[Check, ...]]] = []
     for axis in range(2):
         name = "xy"[axis]
@@ -1204,23 +1298,6 @@ def align(pair: Pair) -> Alignment:
                 base_checks + (structure, rest, *plane),
             )
         )
-    # The pictures say least about the shift along one direction, the weaker eigenvector of the
-    # second moments of the frequencies. Parallel bands that are neither upright nor level leave
-    # it between the axes: each axis then looks measured (the bands' frequencies reach along
-    # both), but a shift along the bands changes nothing, so only the movement across is known.
-    _, vectors = np.linalg.eigh(moments)
-    weak = _along(vectors[:, 0], moments, cov, misfit, spectra, fractions)
-    strong = _along(vectors[:, 1], moments, cov, misfit, spectra, fractions)
-    lean = math.degrees(math.atan2(min(map(abs, weak.vector)), max(map(abs, weak.vector))))
-    details["direction_weakest_degrees"] = math.degrees(math.atan2(weak.vector[1], weak.vector[0]))
-    details["reach_weakest"] = weak.reach
-    details["spread_weakest"] = weak.spread if math.isfinite(weak.spread) else None
-    only_across = (
-        weak.reach < MIN_REACH
-        and strong.measurable
-        and lean > AXIS_LEAN
-        and all(check.passed for check in plane)
-    )
     if only_across:
         step = _across_part(strong, (fractions[0] + whole[1], fractions[1] + whole[0]), details)
         moved = _attempt(pair, (round(step[1]), round(step[0])), first)
