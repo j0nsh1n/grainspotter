@@ -15,7 +15,7 @@
     },
     "blurred_and_moved/block_grid": {
       "value": 0.0,
-      "version": 1
+      "version": 2
     },
     "blurred_and_moved/clipped_fraction": {
       "value": 0.0,
@@ -107,7 +107,7 @@
     },
     "noisy_copy/block_grid": {
       "value": 0.0,
-      "version": 1
+      "version": 2
     },
     "noisy_copy/clipped_fraction": {
       "value": 0.0,
@@ -195,7 +195,7 @@
     },
     "poisson_linear/block_grid": {
       "value": 0.0,
-      "version": 1
+      "version": 2
     },
     "poisson_linear/clipped_fraction": {
       "value": 0.0,
@@ -239,7 +239,7 @@
     },
     "unrelated/block_grid": {
       "value": 0.0,
-      "version": 1
+      "version": 2
     },
     "unrelated/clipped_fraction": {
       "value": 0.0,

@@ -260,7 +260,7 @@ def test_a_reading_with_a_grid_has_its_strength_and_spread_and_passing_checks():
     assert reading.checks_passed
     assert reading.details["period"] == 8
     assert reading.details["cut_from_the_left"] == 0
-    assert reading.version == READINGS["block_grid"].version == 1
+    assert reading.version == READINGS["block_grid"].version == 2
     assert reading.use == "judge"
 
 
@@ -301,7 +301,7 @@ def test_when_the_two_directions_find_different_periods_the_note_says_so():
         + 2.0 * rng.standard_normal((rows, cols))
     )
     g = found(luma)
-    assert g.note and "instead" in g.note
+    assert g.note and "beside it" in g.note
 
 
 def test_a_4k_picture_takes_about_a_second_or_less():
@@ -567,3 +567,228 @@ def test_the_strength_scatter_has_the_tallest_groups_own_and_the_rests_own_parts
     var_tall = 0.1**2 / 100
     var_ref = (math.pi / 14) * 0.5**2 / 100
     assert got == pytest.approx(math.sqrt(var_tall + 4 * var_ref), rel=1e-12)
+
+
+# --- a grid of 8 under another period ------------------------------------------------------------
+
+
+def under_a_longer_period(
+    seed, tau8=4.0, period=21, tau_period=10.0, sigma=3.0, shape=(512, 640), cuts8=(3, 5)
+):
+    """Noise of sd sigma, tile offsets of sd tau_period on `period` (cut 2 columns and 7 rows)
+    and tile offsets of sd tau8 on tiles of 8 (cut by `cuts8`): the period wins over the 8."""
+    longer = tiles(shape, period, 0.0, tau_period, seed * 7 + 1, 2, 7) - 128.0
+    return longer + tiles(shape, 8, sigma, tau8, seed * 7 + 2, *cuts8)
+
+
+def eight_in_each_direction(seed, tau_columns, tau_rows, sigma=3.0, shape=(512, 640)):
+    """A period of 21 with a tile grid of 8 whose offsets differ by column tile (sd tau_columns)
+    and by row tile (sd tau_rows), cut by 3 columns and 5 rows."""
+    rows, cols = shape
+    rng = np.random.default_rng(seed)
+    longer = tiles(shape, 21, 0.0, 10.0, seed * 7 + 1, 2, 7) - 128.0
+    tx = (np.arange(cols) + 3) // 8
+    ty = (np.arange(rows) + 5) // 8
+    by_column = tau_columns * rng.standard_normal(tx.max() + 1)
+    by_row = tau_rows * rng.standard_normal(ty.max() + 1)
+    noise = sigma * rng.standard_normal(shape)
+    return 128.0 + longer + by_column[tx][None, :] + by_row[ty][:, None] + noise
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_a_grid_of_8_under_a_stronger_grid_of_21_is_found_with_its_planted_strength_and_cuts(seed):
+    grid = found(under_a_longer_period(seed))
+    # a jump across a border of a tile is the difference of two draws of sd sqrt(sigma^2 + tau^2)
+    # and one inside a tile of sd sigma, so the mean jumps are in the ratio sqrt((9 + 16) / 9)
+    planted = planted_strength(3.0, 4.0)
+    assert (grid.period, grid.direction) == (JPEG_TILE, "both")
+    assert (grid.cut_left, grid.cut_top) == (3, 5) and grid.eight_beside_other
+    assert grid.strength == pytest.approx(planted, abs=4 * grid.spread)
+    assert grid.other is not None and grid.other.period == 21 and grid.other.direction == "both"
+    assert (grid.other.cut_left, grid.other.cut_top) == (2, 7) and grid.other.strength > 1.0
+    assert grid.columns.period == grid.rows.period == JPEG_TILE
+
+
+def test_without_the_8_the_same_picture_reads_21_and_has_no_jpeg_grid_or_other_period():
+    grid = found(under_a_longer_period(0, tau8=0.0))
+    assert grid.period == 21 and grid.other is None and not grid.eight_beside_other
+    block = grid_block(grid, working(under_a_longer_period(0, tau8=0.0)))
+    assert block["jpeg_grid"] is None and block["repetition"] is None
+    assert block["jpeg_tile_size"] is False and block["reading_holds"] == "the only period found"
+
+
+def test_the_block_gives_the_jpeg_grid_and_the_repetition_apart_and_the_reading_holds_the_8():
+    grid, reading, block, line = measured_all_ways(under_a_longer_period(1))
+    assert block["period"] == 8 and block["jpeg_tile_size"] is True
+    assert reading.value == grid.strength and block["strength"] == grid.strength
+    jpeg_grid = block["jpeg_grid"]
+    assert jpeg_grid["period"] == 8 and jpeg_grid["direction"] == "both"
+    assert (jpeg_grid["cut_from_the_left"], jpeg_grid["cut_from_the_top"]) == (3, 5)
+    assert jpeg_grid["strength"] == grid.strength and jpeg_grid["found_beside_another_period"]
+    repetition = block["repetition"]
+    assert repetition["period"] == 21 and repetition["direction"] == "both"
+    assert (repetition["cut_from_the_left"], repetition["cut_from_the_top"]) == (2, 7)
+    assert repetition["grid_starts_at_column"] == 19 and repetition["grid_starts_at_row"] == 14
+    assert "not a JPEG tile" in repetition["meaning"]
+    assert block["reading_holds"].startswith("the grid of 8")
+    assert reading.details["other_period"] == 21 and reading.details["other_direction"] == "both"
+    assert reading.details["eight_found_beside_another_period"] == 1
+    assert "holds the 8" in block["meaning"]
+
+
+def test_the_line_says_a_repetition_lies_beside_the_8_and_is_not_a_jpeg_tile():
+    grid, reading, block, line = measured_all_ways(under_a_longer_period(2))
+    assert "period 8 (the size of a JPEG tile) in both" in line
+    assert "a cut of 3 columns from the left and 5 rows from the top" in line
+    assert "a repetition of period 21 lies beside it, in the columns and rows" in line
+    assert "not a JPEG tile" in line and "found only after that period's borders" in line
+    plain = measured_all_ways(under_a_longer_period(2, tau8=0.0))[3]
+    assert "repetition" not in plain and "period 21 in both" in plain
+
+
+def test_a_grid_of_8_that_stands_under_the_bar_for_its_offsets_is_not_read_under_the_21():
+    # tau 0.3 is a strength of 0.005, under any bar for 8 offsets of 512 x 640 borders
+    for seed in range(3):
+        grid = found(under_a_longer_period(seed, tau8=0.3))
+        assert grid.period == 21 and grid.other is None and not grid.eight_beside_other
+
+
+def test_only_a_period_of_8_is_ever_called_a_jpeg_tile_when_a_grid_hides_under_another():
+    # a 16 stands among the borders left (it lies on borders of 8) and is a grid of its own, so
+    # it is not read as a tile of 8
+    longer = tiles((512, 640), 21, 0.0, 10.0, 7, 2, 7) - 128.0
+    luma = longer + tiles((512, 640), 16, 3.0, 4.0, 8, 1, 1)
+    grid, reading, block, line = measured_all_ways(luma)
+    assert grid.period != JPEG_TILE and block["jpeg_grid"] is None
+    assert block["jpeg_tile_size"] is False and "the size of a JPEG tile" not in line
+
+
+def test_a_lone_grid_of_21_on_many_pictures_gives_no_false_8():
+    # FALSE_RATE of 0.01 per picture over every period and offset tried, so 0.0003 for the 8
+    # alone: 40 pictures with a 21 and no 8 should give none
+    for seed in range(40):
+        grid = found(under_a_longer_period(seed, tau8=0.0, shape=(320, 384)))
+        assert grid.period != JPEG_TILE and grid.other is None, seed
+
+
+def test_the_other_direction_needs_only_the_bar_for_its_8_offsets_without_the_margin():
+    # a strong 8 in the columns and a weak one in the rows, whose z lies between the bar with
+    # BAR_MARGIN (a search of everything) and without it (the same period in the other direction)
+    grid = found(eight_in_each_direction(1, 3.0, 0.6))
+    assert grid.period == JPEG_TILE and grid.direction == "both"
+    bar = NormalDist().inv_cdf(1 - grid_module.FALSE_RATE / (2 * JPEG_TILE))
+    assert bar <= grid.rows.z < bar + grid_module.BAR_MARGIN
+    assert grid.rows.from_the_other and not grid.columns.from_the_other
+    assert (grid.cut_left, grid.cut_top) == (3, 5)
+
+
+def test_the_weak_direction_alone_is_not_taken_for_a_grid_of_8_when_neither_has_one():
+    # the same weak row grid with no grid of 8 in the columns stays under the bar with the margin
+    grid = found(eight_in_each_direction(1, 0.0, 0.6))
+    assert grid.period == 21 and grid.other is None
+    assert grid.rows.period == 21 and not grid.rows.from_the_other
+
+
+def test_a_grid_of_8_in_the_rows_only_under_a_21_is_found_in_the_rows_alone():
+    # a weak 8 (z about 5 against 9 for the 21), so that it wins only because only 8 is a JPEG tile
+    grid = found(eight_in_each_direction(0, 0.0, 1.0))
+    assert (grid.period, grid.direction) == (JPEG_TILE, "rows")
+    assert grid.cut_top == 5 and grid.cut_left is None
+    assert grid.other is not None and grid.other.period == 21
+
+
+def under_lines_of_21(seed, tau8=4.0, step=20.0, shape=(512, 640)):
+    """Tiles of 8 (cut 3 columns and 5 rows) with a line one pixel wide every 21 pixels, which
+    makes two borders of the 21 stand up, one on each side of the line."""
+    luma = tiles(shape, 8, 3.0, tau8, seed * 7 + 2, 3, 5)
+    luma[:, 2::21] += step
+    luma[5::21, :] += step
+    return luma
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_every_group_of_the_21_over_the_bar_is_taken_out_before_the_8_is_read(seed):
+    grid = found(under_lines_of_21(seed))
+    assert (grid.period, grid.direction) == (JPEG_TILE, "both")
+    assert grid.strength == pytest.approx(planted_strength(3.0, 4.0), abs=4 * grid.spread)
+    # a line in column c puts up the borders c - 1 and c, which are groups 1 and 2 of 21; the 639
+    # column borders are 30 groups of 21 and 9 over, so groups 0 to 8 hold 31 each: 62 taken out;
+    # the 511 row borders are 24 groups and 7 over, groups 0 to 6 hold 25: lines at row 5 (borders
+    # 4 and 5) take out 50
+    assert (grid.columns.taken_out, grid.rows.taken_out) == (62, 50)
+    block = grid_block(grid, working(under_lines_of_21(seed)))
+    assert block["columns"]["borders_taken_out_to_read_the_8"] == 62
+    assert block["rows"]["borders_taken_out_to_read_the_8"] == 50
+
+
+def test_the_period_kept_beside_the_8_is_the_strongest_of_those_shown():
+    # the columns show a 21 (tile offsets of sd 5) and the rows a 27 (sd 10), each over a grid of
+    # 8 of sd 4 and noise of sd 3: the 27 stands higher (z 7.1 against 6.9), in the rows alone
+    rows, cols = 512, 640
+    rng = np.random.default_rng(3)
+    tx = (np.arange(cols) + 2) // 21
+    ty = (np.arange(rows) + 7) // 27
+    by_column = 5.0 * rng.standard_normal(tx.max() + 1)[tx][None, :]
+    by_row = 10.0 * rng.standard_normal(ty.max() + 1)[ty][:, None]
+    luma = by_column + by_row + tiles((rows, cols), 8, 3.0, 4.0, 4, 3, 5)
+    grid = found(luma)
+    assert (grid.period, grid.direction, grid.cut_left, grid.cut_top) == (JPEG_TILE, "both", 3, 5)
+    assert grid.other is not None and grid.other.period == 27
+    assert grid.other.direction == "rows" and grid.other.cut_top == 7
+    assert grid.other.cut_left is None
+    assert "in the rows: the scene's own" in grid.note
+
+
+@pytest.mark.parametrize("seed", [0, 2])
+def test_two_periods_that_are_not_8_in_the_two_directions_keep_the_note_that_names_the_other(seed):
+    rng = np.random.default_rng(seed)
+    rows, cols = 384, 512
+    luma = (
+        128.0
+        + 2.0 * rng.standard_normal(rows // 20 + 1)[np.arange(rows) // 20][:, None]
+        + 2.0 * rng.standard_normal(cols // 12 + 1)[np.arange(cols) // 12][None, :]
+        + 2.0 * rng.standard_normal((rows, cols))
+    )
+    grid = found(luma)
+    assert grid.period == 12 and grid.direction == "columns" and grid.other is None
+    assert grid.note == "the rows show a grid of period 20 instead"
+
+
+def test_a_grid_of_8_read_under_another_period_needs_the_bar_and_a_gap_over_the_floor():
+    axis = found(under_a_longer_period(0)).columns
+    original = grid_module.replace(axis, period=21, significant=True, from_the_other=False)
+    floor = 0.01 / 255 * 255.0
+    strict = NormalDist().inv_cdf(1 - grid_module.FALSE_RATE / 16) + grid_module.BAR_MARGIN
+    means = np.ones(8)
+
+    def stat(z, gap):
+        return grid_module.PeriodStat(8, 2, z, gap, 0.3, 0.05, 1.0, means)
+
+    for z, gap, loose, passes in (
+        (strict + 0.05, 0.05, False, True),
+        (strict - 0.05, 0.05, False, False),
+        (strict - 0.05, 0.05, True, True),
+        (strict - grid_module.BAR_MARGIN - 0.05, 0.05, True, False),
+        (9.0, 0.005, False, False),
+    ):
+        hidden = grid_module.replace(original, eight=stat(z, gap), eight_bar=strict)
+        got = grid_module._jpeg_view(hidden, floor, loose)
+        assert (got is not None) is passes, (z, gap, loose)
+        if got is not None:
+            assert (got.period, got.offset, got.cut) == (8, 2, 5)
+            assert got.from_the_other is loose and got.significant
+
+
+@pytest.mark.parametrize(("longer", "other", "tau"), [(21, 12, 2.0), (21, 6, 2.0), (27, 12, 4.0)])
+def test_a_grid_of_another_even_period_beside_a_longer_one_is_not_read_as_a_grid_of_8(
+    longer, other, tau
+):
+    # A grid of 12 (an enlarged JPEG's) or 6 shares a factor with 8, so what is left of it when
+    # the borders of the longer grid are out falls unevenly on the 8 groups. Left unchecked, 8
+    # was read in all 12 of these pictures, with no tile of 8 in any of them.
+    shape = (512, 640)
+    for seed in range(4):
+        luma = tiles(shape, longer, 0.0, 10.0, seed * 5 + 1, 2, 7) - 128.0
+        luma += tiles(shape, other, 3.0, tau, seed * 5 + 2, 1, 1)
+        grid = found(luma)
+        assert grid.period != JPEG_TILE and grid.other is None and not grid.eight_beside_other

@@ -35,6 +35,17 @@ it stands over every divisor that passed with a higher z of its own (8 beats 4 a
 grid is of 8 and the half of it is only a part of the same borders). When one direction has a
 grid, the other is looked at again for the same period alone, against the bar for its offsets.
 
+A JPEG's grid can hide under a longer period that wins (a lattice in the scene, rows of text,
+tiles). So after a period P that is not 8 has won, the borders of every group of P that stands over
+its bar are taken out and period 8 is read alone among the rest, against the bar for its 8
+offsets in two directions, FALSE_RATE spread over them, BAR_MARGIN on top. Found, both are
+reported: the 8 is the JPEG's grid and the reading's value is its strength; P is kept as the
+repetition of the scene or of an enlargement. Only a period of 8 is ever called a JPEG tile.
+The 8 is not claimed when a longer multiple of 8 stands in the rest as a grid of its own, nor when
+another even period left in the rest reads taller than the 8: such a period shares a factor with 8,
+so its leftover falls unevenly on the 8 groups and reads as a grid of 8 that is not there (an
+enlarged JPEG's 12 did this in most pictures). An odd period falls evenly and cannot.
+
 After a picture has been enlarged the grid has the period of the enlargement (a whole factor
 only; 1.5 gives 12), after a resize to another factor it is smeared and not found, and a picture
 that was never cut into tiles has none. This module works on arrays only.
@@ -80,6 +91,8 @@ BLIND_SPOTS = (
     "very low quality on smooth sky, where the steps across a border exceed the cut-off and "
     "are left out",
     "a picture saved twice with different crops, whose two grids lie on top of each other",
+    "a grid of 8 that is weak next to a strong grid of another period: it is read only among the "
+    "borders left after the strong one is taken out, which are fewer, so a weak one is missed",
 )
 
 
@@ -128,6 +141,25 @@ class AxisGrid:
     lower_bound: bool = False
     per_period: tuple[PeriodStat, ...] = ()
     from_the_other: bool = False
+    # Period 8 read alone among the borders left when the groups of the period found (a period
+    # that is not 8) that stand over the bar were taken out, when it stood over the bar for its
+    # 8 offsets, and how many borders that took out.
+    eight: PeriodStat | None = None
+    eight_bar: float | None = None
+    taken_out: int = 0
+
+
+@dataclass(frozen=True)
+class OtherGrid:
+    """A period that is not 8, found beside a grid of 8."""
+
+    period: int
+    direction: str
+    strength: float
+    spread: float
+    cut_left: int | None
+    cut_top: int | None
+    lower_bound: bool
 
 
 @dataclass(frozen=True)
@@ -152,6 +184,11 @@ class BlockGrid:
     lower_bound: bool = False
     tried: str = ""
     tile_tried: bool = False
+    # A period that is not 8 found beside the grid of 8, which then holds the reading's value:
+    # the scene's own repetition, or an enlargement's. The same numbers as the main ones.
+    other: OtherGrid | None = None
+    # Whether the grid of 8 was found only after the borders of the other period were taken out.
+    eight_beside_other: bool = False
 
 
 def _tail(z: float) -> float:
@@ -263,6 +300,100 @@ def _strength_spread(
     return math.sqrt(var_tall + (tallest / reference) ** 2 * var_ref) / reference
 
 
+def _period_stat(
+    total: np.ndarray,
+    count: np.ndarray,
+    series: np.ndarray,
+    ok: np.ndarray,
+    p: int,
+    floor: float,
+    valid_borders: int,
+) -> tuple[PeriodStat, tuple[int, float, np.ndarray, np.ndarray, float]] | None:
+    """Period `p` read over the borders marked in `ok`: its tallest group and how far it stands
+    over the others (see `_group_stats`), or None when a group has too few borders."""
+    stats = _group_stats(total, count, series, ok, p)
+    if stats is None:
+        return None
+    means, rank_means, members, variance = stats
+    k = int(np.argmax(rank_means))
+    others = np.delete(rank_means, k)
+    excess = float(rank_means[k] - np.median(others))
+    n_other = float(np.median(np.delete(members, k)))
+    var = _spread_of_mean_rank(variance, float(members[k]), valid_borders) + _median_variance(
+        others.size
+    ) * _spread_of_mean_rank(variance, n_other, valid_borders)
+    z = math.inf if var <= 0 < excess else (0.0 if var <= 0 else excess / math.sqrt(var))
+    median_rest = float(np.median(np.delete(means, k)))
+    reference = max(median_rest, floor)
+    strength = float(means[k]) / reference - 1
+    spread = _strength_spread(
+        _within_scatter(series, ok, p, k), float(means[k]), reference,
+        float(members[k]), n_other, p - 1,
+    )  # fmt: skip
+    stat = PeriodStat(p, k, z, float(means[k]) - median_rest, strength, spread, reference, means)
+    return stat, (k, z, rank_means, members, variance)
+
+
+def _groups_over_the_bar(
+    lift: tuple[int, float, np.ndarray, np.ndarray, float], valid_borders: int, bar: float
+) -> list[int]:
+    """The groups of a period that each stand over the median of the others by the bar, the
+    tallest among them: the borders that the period's grid (or the scene's repetition) lies on."""
+    tallest, _, rank_means, members, variance = lift
+    chosen = {tallest}
+    for g in range(rank_means.size):
+        rest = np.delete(rank_means, g)
+        n_other = float(np.median(np.delete(members, g)))
+        var = _spread_of_mean_rank(variance, float(members[g]), valid_borders) + _median_variance(
+            rest.size
+        ) * _spread_of_mean_rank(variance, n_other, valid_borders)
+        excess = float(rank_means[g] - np.median(rest))
+        z = math.inf if var <= 0 < excess else (0.0 if var <= 0 else excess / math.sqrt(var))
+        if z >= bar:
+            chosen.add(g)
+    return sorted(chosen)
+
+
+def _eight_beside(
+    total: np.ndarray,
+    count: np.ndarray,
+    series: np.ndarray,
+    ok: np.ndarray,
+    lift: tuple[int, float, np.ndarray, np.ndarray, float],
+    p: int,
+    bar: float,
+    floor: float,
+    periods: list[int],
+) -> tuple[PeriodStat | None, float, int]:
+    """Period 8 read alone among the borders that are left when the groups of period `p` that
+    stand over `bar` are taken out, which is where a JPEG's tile borders hide when a longer
+    period (rows of text, tiles of the scene, a pattern in the texture) wins over them. Returns
+    the stat (whether or not it stands over the bar), the bar for its 8 offsets in both
+    directions (BAR_MARGIN on top, as for a search of every period), and how many borders were
+    taken out."""
+    valid = int(ok.sum())
+    groups = _groups_over_the_bar(lift, valid, bar)
+    rest = ok & ~np.isin(np.arange(ok.size) % p, groups)
+    bar_eight = NormalDist().inv_cdf(1 - FALSE_RATE / (2 * JPEG_TILE)) + BAR_MARGIN
+    n_rest = int(rest.sum())
+    in_rest = np.where(rest, total, 0.0), np.where(rest, count, 0.0)
+    read = _period_stat(*in_rest, series, rest, JPEG_TILE, floor, n_rest)
+    taken = valid - n_rest
+    if read is None:
+        return None, bar_eight, taken
+    # Another even period that is left (a grid of 16 on the borders of 8, 12 of an enlarged JPEG,
+    # 6) has groups that fall unevenly on the 8 groups, since the two share a factor, and can read
+    # as a grid of 8 that is not there. A real 8 stands over every such period, as the 4 and 2 it
+    # holds are only parts of it and a real 16 is taller than the 8 on its borders; an odd period
+    # falls evenly on the 8 groups and cannot do this.
+    for q in periods:
+        if q % 2 == 0 and q != JPEG_TILE:
+            got = _period_stat(*in_rest, series, rest, q, floor, n_rest)
+            if got is not None and got[0].z > read[0].z:
+                return None, bar_eight, taken
+    return read[0], bar_eight, taken
+
+
 def scan_axis(
     name: str,
     total: np.ndarray,
@@ -304,29 +435,11 @@ def scan_axis(
     found: list[PeriodStat] = []
     lifts: dict[int, tuple[int, float, np.ndarray, np.ndarray, float]] = {}
     for p in periods:
-        stats = _group_stats(total, count, series, ok, p)
-        if stats is None:
+        read = _period_stat(total, count, series, ok, p, floor, valid_borders)
+        if read is None:
             continue
-        means, rank_means, members, variance = stats
-        k = int(np.argmax(rank_means))
-        others = np.delete(rank_means, k)
-        excess = float(rank_means[k] - np.median(others))
-        n_other = float(np.median(np.delete(members, k)))
-        var = _spread_of_mean_rank(variance, float(members[k]), valid_borders) + _median_variance(
-            others.size
-        ) * _spread_of_mean_rank(variance, n_other, valid_borders)
-        z = math.inf if var <= 0 < excess else (0.0 if var <= 0 else excess / math.sqrt(var))
-        median_rest = float(np.median(np.delete(means, k)))
-        reference = max(median_rest, floor)
-        strength = float(means[k]) / reference - 1
-        spread = _strength_spread(
-            _within_scatter(series, ok, p, k), float(means[k]), reference,
-            float(members[k]), n_other, p - 1,
-        )  # fmt: skip
-        found.append(
-            PeriodStat(p, k, z, float(means[k]) - median_rest, strength, spread, reference, means)
-        )
-        lifts[p] = (k, z, rank_means, members, variance)
+        found.append(read[0])
+        lifts[p] = read[1]
     if not found:
         return _with_reason(empty, "no period has enough borders with jumps kept in every group")
     # A multiple of a true period must not lose to it for being called a repeat when it passed
@@ -347,11 +460,17 @@ def scan_axis(
         else f"period {others[0].period} offset {others[0].offset} z {others[0].z:.3g}"
     )
     p = chosen.period
+    eight, bar_eight, taken = None, None, 0
+    if real and p != JPEG_TILE and JPEG_TILE in lifts and JPEG_TILE % p != 0:
+        eight, bar_eight, taken = _eight_beside(
+            total, count, series, ok, lifts[p], p, bar, floor, periods
+        )
     return AxisGrid(
         name, borders, used, left_out, cut, len(periods), tried, bar, p, chosen.offset,
         (p - 1 - chosen.offset) % p, chosen.strength, chosen.spread, chosen.z, bool(real),
         tuple(float(v) for v in chosen.means), runner, None, float(np.median(series[ok])),
         float(chosen.means[chosen.offset]), chosen.reference <= floor, tuple(found), False,
+        eight, bar_eight, taken,
     )  # fmt: skip
 
 
@@ -433,12 +552,64 @@ def _tried(columns: AxisGrid, rows_axis: AxisGrid) -> tuple[str, bool]:
     return text, any(high >= JPEG_TILE for _, high in spans.values())
 
 
+def _jpeg_view(axis: AxisGrid, floor: float, loose: bool) -> AxisGrid | None:
+    """`axis` as it reads at period 8 when that was found among the borders left after those of
+    its own period were taken out (`eight`): the grid of a JPEG that lay under another grid. It
+    stands over the bar for its 8 offsets in both directions; `loose` drops BAR_MARGIN from it,
+    for the direction beside one that already shows a grid of 8 (as `_in_the_other_direction`
+    does, since a false pass needs a false 8 in the first direction as well). None when it does
+    not stand over the bar."""
+    stat = axis.eight
+    if stat is None or axis.eight_bar is None:
+        return None
+    bar = axis.eight_bar - (BAR_MARGIN if loose else 0.0)
+    if stat.z < bar or stat.gap < floor:
+        return None
+    return replace(
+        axis, bar=bar, period=JPEG_TILE, offset=stat.offset,
+        cut=(JPEG_TILE - 1 - stat.offset) % JPEG_TILE, strength=stat.strength,
+        spread=stat.spread, z=stat.z, significant=True, groups=tuple(float(v) for v in stat.means),
+        tallest=float(stat.means[stat.offset]), lower_bound=stat.reference <= floor,
+        from_the_other=loose, eight=None,
+    )  # fmt: skip
+
+
+def _summary(
+    axes: list[AxisGrid],
+) -> tuple[float, float, int | None, int | None, str]:
+    """The strength with its spread, the cut from the left and from the top, and the direction
+    of the axes that show one period."""
+    strengths = [a.strength for a in axes if a.strength is not None]
+    spreads = [a.spread for a in axes if a.spread is not None]
+    left = next((a.cut for a in axes if a.name == "columns"), None)
+    top = next((a.cut for a in axes if a.name == "rows"), None)
+    direction = "both" if len(axes) == 2 else axes[0].name
+    return (
+        float(np.mean(strengths)), math.sqrt(sum(s * s for s in spreads)) / len(spreads), left,
+        top, direction,
+    )  # fmt: skip
+
+
 def _combine(
     rows: int, cols: int, columns: AxisGrid, rows_axis: AxisGrid, floor: float
 ) -> BlockGrid:
     tested = [a for a in (columns, rows_axis) if a.tried > 0]
     quiet = not tested or all(a.tallest is None or a.tallest < floor for a in tested)
     tried, tile_tried = _tried(columns, rows_axis)
+    # An axis whose grid is of a period that is not 8 may hold a grid of 8 under it (see
+    # `_eight_beside`): it then reads as 8, and the period it showed is kept as the other.
+    originals = (columns, rows_axis)
+    views = [_jpeg_view(a, floor, False) if a.significant else None for a in originals]
+    if any(a.period == JPEG_TILE for a in originals) or any(v is not None for v in views):
+        # a grid of 8 is in one direction: the other, which shows a longer period, is asked for
+        # 8 among the borders left, against the bar for its offsets
+        views = [
+            v if v is not None or a.period == JPEG_TILE or not a.significant
+            else _jpeg_view(a, floor, True)
+            for a, v in zip(originals, views, strict=True)
+        ]  # fmt: skip
+    hidden = [v is not None for v in views]
+    columns, rows_axis = (v or a for a, v in zip(originals, views, strict=True))
     sig = [a for a in (columns, rows_axis) if a.significant and a.period is not None]
     if len(sig) == 1:
         # one direction has a grid: the other is asked for the same period alone
@@ -451,23 +622,48 @@ def _combine(
             rows, cols, columns, rows_axis, None, None, 0.0, None, None, None, "", quiet, False,
             tried, tile_tried,
         )  # fmt: skip
-    lead = max(sig, key=lambda a: a.z if a.z is not None else 0.0)
+    # A grid of 8 leads over any other period, since only 8 is a JPEG's tile.
+    lead = max(sig, key=lambda a: (a.period == JPEG_TILE, a.z if a.z is not None else 0.0))
     assert lead.period is not None
     same = [a for a in sig if a.period == lead.period]
-    strengths = [a.strength for a in same if a.strength is not None]
-    spreads = [a.spread for a in same if a.spread is not None]
-    value = float(np.mean(strengths))
-    spread = math.sqrt(sum(s * s for s in spreads)) / len(spreads)
-    left = next((a.cut for a in same if a.name == "columns"), None)
-    top = next((a.cut for a in same if a.name == "rows"), None)
-    direction = "both" if len(same) == 2 else lead.name
+    value, spread, left, top, direction = _summary(same)
     note = ""
-    if len(sig) == 2 and len(same) == 1:
-        other = next(a for a in sig if a is not lead)
-        note = f"the {other.name} show a grid of period {other.period} instead"
+    other = None
+    if lead.period == JPEG_TILE:
+        # the period each axis showed before a grid of 8 was found under it, or on its own
+        shown = [
+            o for o, v in zip(originals, (columns, rows_axis), strict=True)
+            if o.significant and o.period not in (None, JPEG_TILE) and v.period == JPEG_TILE
+        ] + [a for a in sig if a.period not in (None, JPEG_TILE)]  # fmt: skip
+        if shown:
+            best = max(shown, key=lambda a: a.z if a.z is not None else 0.0)
+            kept = [a for a in shown if a.period == best.period]
+            o_value, o_spread, o_left, o_top, o_direction = _summary(kept)
+            other = OtherGrid(
+                best.period or 0, o_direction, o_value, o_spread, o_left, o_top,
+                any(a.lower_bound for a in kept),
+            )  # fmt: skip
+            note = (
+                f"a repetition of period {other.period} lies beside it, in the "
+                f"{'columns and rows' if other.direction == 'both' else other.direction}: the "
+                "scene's own or an enlargement's, not a JPEG tile"
+                + (
+                    "; the 8 was found only after that period's borders were taken out"
+                    if any(
+                        h
+                        for a, h in zip((columns, rows_axis), hidden, strict=True)
+                        if a is lead or a in same
+                    )
+                    else ""
+                )
+            )
+    elif len(sig) == 2 and len(same) == 1:
+        other_axis = next(a for a in sig if a is not lead)
+        note = f"the {other_axis.name} show a grid of period {other_axis.period} instead"
     return BlockGrid(
         rows, cols, columns, rows_axis, lead.period, direction, value, spread, left, top, note,
-        quiet, any(a.lower_bound for a in same), tried, tile_tried,
+        quiet, any(a.lower_bound for a in same), tried, tile_tried, other,
+        any(h for a, h in zip((columns, rows_axis), hidden, strict=True) if a in same),
     )  # fmt: skip
 
 
@@ -517,11 +713,17 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
         "jump_cutoff_in_8bit_levels": JUMP_LEVELS,
         "in_8bit_factor": _in_levels(image),
         "note": grid.note or None,
+        "other_period": None if grid.other is None else grid.other.period,
+        "other_direction": None if grid.other is None else grid.other.direction,
+        "other_strength": None if grid.other is None else grid.other.strength,
+        "eight_found_beside_another_period": int(grid.eight_beside_other),
         "rule": (
             "for each period from 2 to 32 the column borders (and the row borders) fall into "
             "groups by position; the tallest group's mean jump over the median of the others, "
             "less 1, is the strength; it counts when its rank excess passes the bar that holds "
-            "0.01 false grids per picture over every period and offset tried"
+            "0.01 false grids per picture over every period and offset tried; when a period "
+            "other than 8 wins, the borders of its groups over the bar are taken out and 8 is "
+            "read alone among the rest against the bar for its 8 offsets"
         ),
     }
     for a in axes:
@@ -581,6 +783,35 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
     return Result("block_grid", grid.strength, "ratio", spread, checks, details, BLIND_SPOTS)
 
 
+def _jpeg_grid_block(grid: BlockGrid) -> dict[str, Any] | None:
+    if grid.period != JPEG_TILE:
+        return None
+    return {
+        "period": JPEG_TILE,
+        "direction": grid.direction,
+        "strength": grid.strength,
+        "strength_spread": grid.spread,
+        "cut_from_the_left": grid.cut_left,
+        "cut_from_the_top": grid.cut_top,
+        "found_beside_another_period": grid.eight_beside_other,
+    }
+
+
+def _other_block(other: OtherGrid) -> dict[str, Any]:
+    return {
+        "period": other.period,
+        "direction": other.direction,
+        "strength": other.strength,
+        "strength_spread": other.spread,
+        "cut_from_the_left": other.cut_left,
+        "cut_from_the_top": other.cut_top,
+        "grid_starts_at_column": starts_at(other.cut_left, other.period),
+        "grid_starts_at_row": starts_at(other.cut_top, other.period),
+        "strength_is_a_lower_bound": other.lower_bound,
+        "meaning": "the scene's own repetition, or an enlargement's; not a JPEG tile",
+    }
+
+
 def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
     """The `block_grid` entry of the report: whether a grid was found, its period, strength,
     the columns and rows cut from the left and top, and the search in each direction."""
@@ -601,6 +832,7 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
             "group_mean_jumps": list(a.groups),
             "jumps_left_out_share": a.cut_share,
             "runner_up": a.runner_up,
+            "borders_taken_out_to_read_the_8": a.taken_out,
             "reason": a.reason,
         }
 
@@ -617,6 +849,15 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
         "grid_starts_at_column": starts_at(grid.cut_left, grid.period),
         "grid_starts_at_row": starts_at(grid.cut_top, grid.period),
         "jpeg_tile_size": found and grid.period == JPEG_TILE,
+        "reading_holds": (
+            "the grid of 8, the JPEG's, found beside another period"
+            if grid.other is not None
+            else None
+            if not found
+            else "the only period found"
+        ),
+        "jpeg_grid": _jpeg_grid_block(grid),
+        "repetition": None if grid.other is None else _other_block(grid.other),
         "measured": not grid.quiet,
         "strength_is_a_lower_bound": grid.lower_bound if found else None,
         "periods_tried": grid.tried,
@@ -627,6 +868,8 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
         "meaning": (
             "a period of 8 is the tile size of a JPEG; any other period is the tile size "
             "of an enlarged JPEG (12 for 1.5 times), a different codec, a grid in the scene, or "
-            "the enlargement itself (a picture enlarged without JPEG has a grid of its own)"
+            "the enlargement itself (a picture enlarged without JPEG has a grid of its own); "
+            "when a grid of 8 and another period are both found the reading holds the 8, which "
+            "is the only one called a JPEG tile, and the other is listed as the repetition"
         ),
     }

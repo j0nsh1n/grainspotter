@@ -116,7 +116,7 @@ READINGS: dict[str, Reading] = {
         "picture with its patterns smoothed out or its fine detail blurred scores best",
     ),
     "block_grid": Reading(
-        1,
+        2,
         "judge",
         "a ratio of mean jumps that is zero when no period stands out and jumps when one does, and "
         "a picture that was saved at high quality, or resized, scores best",
