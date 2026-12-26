@@ -55,7 +55,9 @@ class WorkingImage:
     infinity or were fully transparent; their brightness is stored as 0 and
     must not be used. `file_sha256` is the SHA-256 of the file's bytes when the image was read
     from a file, else None. `pixels_sha256` is the hash of the decoded samples, taken while the
-    image was made (PIXEL_HASH_COVERS).
+    image was made (PIXEL_HASH_COVERS). `stored` is the colour values of an 8-bit picture as
+    they were stored, (H, W) for one channel and (H, W, 3) for colour, not copied; None for any
+    other sample type, which has no JPEG comb to look for.
     """
 
     luma: np.ndarray
@@ -75,6 +77,7 @@ class WorkingImage:
     source: str
     file_sha256: str | None = None
     pixels_sha256: str = ""
+    stored: np.ndarray | None = None
 
     @property
     def height(self) -> int:
@@ -297,6 +300,9 @@ def from_array(
             "if full scale is lower, state it as white",
         )
 
+    eight_bit = kind == "u" and arr.dtype.itemsize == 1
+    stored = (colour[:, :, 0] if colour.shape[2] == 1 else colour) if eight_bit else None
+
     return WorkingImage(
         luma=luma,
         white=full,
@@ -314,6 +320,7 @@ def from_array(
         notes=notes,
         source=source,
         pixels_sha256=digest,
+        stored=stored,
     )
 
 

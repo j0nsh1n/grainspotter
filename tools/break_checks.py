@@ -36,6 +36,7 @@ CI = "curveimage.py"
 ST, SI = "stray.py", "strayimage.py"
 PE, SP = "periodic.py", "spectrumimage.py"
 BG = "blockgrid.py"
+DC = "dctcomb.py"
 PA = "patches.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
@@ -1220,6 +1221,34 @@ BREAKS = [
     ('turned away: the block gives no count', [(PE, '        "narrow_peaks_turned_away": waves.turned_away_count,\n', '        "narrow_peaks_turned_away": 0,\n')]),
     ('turned away: the check is not among the checks', [(PE, '        _law_check(waves),\n        _turned_away_check(waves),\n', '        _law_check(waves),\n')]),
     ('turned away: the height of the peak is not given', [(PE, 'float(height[k]), reason,\n', '1.0, reason,\n')]),
+    # the DCT comb
+    ('comb: values of 1 or more count at every step, not those of half a step', [(DC, '    smallest = np.maximum(1.0, STEPS / 2)\n', '    smallest = np.maximum(1.0, STEPS * 0.0)\n')]),
+    ('comb: the middle place is not taken off the scores', [(DC, '    best = (r - np.median(r, axis=0)).max(axis=2)\n', '    best = r.max(axis=2)\n')]),
+    ('comb: the single highest cell is the place, not the centre of the cross', [(DC, '    row, col = int(np.argmax(score.mean(axis=1))), int(np.argmax(score.mean(axis=0)))\n', '    row, col = (int(i) for i in np.unravel_index(np.argmax(score), score.shape))\n')]),
+    ('comb: tiles with a pixel at 0 or 255 are kept', [(DC, '    clipped = (raw == 0) | (raw == 255)\n', '    clipped = raw < 0\n')]),
+    ('comb: tiles with an invalid pixel are kept', [(DC, '    unusable = invalid[rows, cols] | (clipped.any(axis=3) if raw.ndim == 4 else clipped)\n', '    unusable = clipped.any(axis=3) if raw.ndim == 4 else clipped\n')]),
+    ('comb: brightness with the analyzer\'s weights', [(DC, 'JPEG_WEIGHTS = np.array([0.299, 0.587, 0.114])\n', 'JPEG_WEIGHTS = np.array([0.2126, 0.7152, 0.0722])\n')]),
+    ('comb: another draw of tiles each time', [(DC, 'np.random.default_rng(DRAW_SEED)', 'np.random.default_rng()')]),
+    ('comb: steps stop at 12', [(DC, 'STEPS = np.arange(2, 25)\n', 'STEPS = np.arange(2, 13)\n')]),
+    ('comb: a step of 1 is looked for', [(DC, 'STEPS = np.arange(2, 25)\n', 'STEPS = np.arange(1, 25)\n')]),
+    ('comb: a frequency needs one value', [(DC, 'MIN_VALUES = 30\n', 'MIN_VALUES = 1\n')]),
+    ('comb: a frequency needs 1000 values', [(DC, 'MIN_VALUES = 30\n', 'MIN_VALUES = 1000\n')]),
+    ('comb: the bar is 3', [(DC, 'BAR = 7.0\n', 'BAR = 3.0\n')]),
+    ('comb: the bar is 40', [(DC, 'BAR = 7.0\n', 'BAR = 40.0\n')]),
+    ('comb: the score is the best frequency alone', [(DC, 'BEST = 12\n', 'BEST = 1\n')]),
+    ('comb: only 40 tiles are drawn', [(DC, 'TILES = 700\n', 'TILES = 40\n')]),
+    ('comb: too few tiles is not unknown', [(DC, '    if tiles < MIN_TILES:\n', '    if False:\n')]),
+    ('comb: too little detail is not unknown', [(DC, '    if usable < BEST:\n', '    if False:\n')]),
+    ('comb: a tiny picture is read', [(DC, '    if height < 3 * JPEG_TILE or width < 3 * JPEG_TILE:\n', '    if False:\n')]),
+    ('comb: a picture that is not 8-bit is read', [(DC, '    if stored is None or invalid is None:\n', '    if False:\n')]),
+    ('comb: row and column swapped', [(DC, '    return CombGrid(True, True, z, BAR, tiles, row, col)\n', '    return CombGrid(True, True, z, BAR, tiles, col, row)\n')]),
+    ('comb: z not scaled to a standard deviation', [(DC, ' / 0.6745 + 1e-9', ' + 1e-9')]),
+    ('comb: the cut from the top is the start row', [(DC, 'return None if self.start_row is None else (JPEG_TILE - self.start_row) % JPEG_TILE', 'return self.start_row')]),
+    ('comb: the cut from the left is the start column', [(DC, 'return None if self.start_col is None else (JPEG_TILE - self.start_col) % JPEG_TILE', 'return self.start_col')]),
+    ('comb: R without the root of the count', [(DC, 'sums.mean_cos * np.sqrt(sums.counts / 2)', 'sums.mean_cos')]),
+    ('comb: the angle is half a turn per step', [(DC, '    angle = (2 * np.pi / STEPS).astype(np.float32)\n', '    angle = (np.pi / STEPS).astype(np.float32)\n')]),
+    ('comb: the high frequencies are read', [(DC, 'FREQUENCIES = tuple((u, v) for u in range(8) for v in range(8) if 1 <= u + v <= 7)\n', 'FREQUENCIES = tuple((u, v) for u in range(8) for v in range(8) if 8 <= u + v <= 12)\n')]),
+    ('comb: the draw leaves places out of the picture', [(DC, '    rows, cols = (height - 8) // 8, (width - 8) // 8\n', '    rows, cols = height // 8, width // 8\n')]),
 ]  # fmt: skip
 
 
