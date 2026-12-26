@@ -56,12 +56,25 @@ NOTE = (
 # the gain, not a picture: well under the step of any stored picture, which is 1/65535 at most.
 AGREE = 1e-6
 AGREE_REASON = "the pictures agree to rounding, so the aligned difference holds no pattern"
+# A difference whose spread is under this many stored steps is mostly the rounding of two stored
+# pictures, not noise: the rounding error follows the scene, so it repeats where the scene does
+# (text, tiles, weave). On 181 pairs of scenes with no stripe, 18 gave a false pattern, every one
+# at a spread under 0.9 of a step, and none of the 115 pairs at a spread of one step or more did.
+ROUNDING_STEPS = 1.0
+ROUNDING_REASON = (
+    "the aligned difference is under one stored step, so it is mostly the rounding of the two "
+    "pictures, which repeats where the scene does, and no pattern of it can be told from the scene"
+)
 
 
-def added_waves(difference: np.ndarray, usable: np.ndarray) -> Waves:
-    """The patterns of the aligned difference, leaving out the pixels that are not usable."""
-    if not usable.any() or float(difference[usable].std()) <= AGREE:
+def added_waves(difference: np.ndarray, usable: np.ndarray, step: float | None) -> Waves:
+    """The patterns of the aligned difference, leaving out the pixels that are not usable.
+    `step` is the stored step of the difference on the scale of full scale 1, None when unknown."""
+    spread = float(difference[usable].std()) if usable.any() else 0.0
+    if spread <= AGREE:
         return unsearched(*difference.shape, AGREE_REASON)
+    if step is not None and spread < ROUNDING_STEPS * step:
+        return unsearched(*difference.shape, ROUNDING_REASON)
     return find_waves(difference, ~usable, 1.0, keep_spectrum=False)
 
 

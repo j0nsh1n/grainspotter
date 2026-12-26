@@ -170,7 +170,7 @@ def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
 
 def added_periodic_line(waves: Waves | None, result: Result, factor: float | None) -> str:
     """The same line for the patterns the test picture added to its reference."""
-    if waves is None:
+    if waves is None or result.value is None:
         why = result.details.get("reason")
         return f"repeating patterns added by the test picture: not measured ({why})"
     return waves_line("repeating patterns added by the test picture", waves, result, factor)

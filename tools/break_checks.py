@@ -1341,6 +1341,10 @@ BREAKS = [
     ('added waves: the line is not printed', [(C, '            print(added_periodic_line(found.waves, added, factor))\n', '            pass\n')]),
     ('added waves: the line does not say it is of the added patterns', [(C, '    return waves_line("repeating patterns added by the test picture", waves, result, factor)\n', '    return waves_line("repeating patterns", waves, result, factor)\n')]),
     ("added waves: the reading's version stays after its numbers move", [(RD, '    "periodic_peaks_added": Reading(\n        1,\n', '    "periodic_peaks_added": Reading(\n        2,\n')]),
+    ('added waves: the rounding of the two pictures is searched', [(PD, 'ROUNDING_STEPS = 1.0\n', 'ROUNDING_STEPS = 0.0\n')]),
+    ('added waves: any difference is called rounding', [(PD, 'ROUNDING_STEPS = 1.0\n', 'ROUNDING_STEPS = 1000.0\n')]),
+    ('added waves: the step is not passed on', [(CMP, '                patterns = added_waves(difference, usable, step)\n', '                patterns = added_waves(difference, usable, None)\n')]),
+    ("added waves: the line of an unmeasured reading is the picture's", [(C, '    if waves is None or result.value is None:\n', '    if waves is None:\n')]),
 ]  # fmt: skip
 
 

@@ -216,3 +216,48 @@ def test_the_block_note_and_the_blind_spots_say_what_the_reading_is_and_is_not()
     ):
         assert words in spots
     assert "aligned difference" in str(reading(both).details["rule"])
+
+
+def tiled(shape=(192, 256), size=24, seed=2):
+    """Tiles of random shade with grout lines: a scene that repeats, in 8-bit steps."""
+    g = np.random.default_rng(seed)
+    yy, xx = np.mgrid[: shape[0], : shape[1]]
+    shade = g.uniform(-30, 30, size=(shape[0] // size + 2, shape[1] // size + 2))
+    scene = 128 + shade[yy // size, xx // size] + 3 * np.sin(xx / 5.0) * np.cos(yy / 6.0)
+    return np.where((yy % size < 2) | (xx % size < 2), scene - 55, scene)
+
+
+def test_a_difference_under_one_stored_step_is_the_scenes_rounding_and_has_no_value_and_a_reason():
+    scene = tiled()
+    test = eight_bit(scene + 0.4 * np.random.default_rng(7).standard_normal(scene.shape))
+    both = compare_all(
+        from_array(test, transfer="srgb"), from_array(eight_bit(scene), transfer="srgb")
+    )
+    result = reading(both)
+    assert result.value is None and "under one stored step" in str(result.details["reason"])
+    assert both.difference_map is not None and both.difference_map.waves.count == 0
+
+
+def test_a_stripe_of_several_steps_over_a_quiet_picture_is_still_searched_and_found():
+    scene = tiled()
+    rg = np.random.default_rng(8)
+    test = eight_bit(scene + 0.4 * rg.standard_normal(scene.shape) + stripe(scene.shape, 6.0))
+    both = compare_all(
+        from_array(test, transfer="srgb"), from_array(eight_bit(scene), transfer="srgb")
+    )
+    result = reading(both)
+    assert result.value is not None and result.value >= 1
+    assert both.difference_map.waves.patterns[0].period == pytest.approx(PERIOD, rel=0.03)
+
+
+def test_the_line_of_an_unmeasured_reading_says_why(tmp_path, capsys):
+    scene = tiled()
+    test = eight_bit(scene + 0.4 * np.random.default_rng(7).standard_normal(scene.shape))
+    t, r = tmp_path / "t.npy", tmp_path / "r.npy"
+    np.save(t, test)
+    np.save(r, eight_bit(scene))
+    assert main([str(t), "--reference", str(r)]) == 0
+    line = next(
+        x for x in capsys.readouterr().out.splitlines() if x.startswith("repeating patterns added")
+    )
+    assert "not measured" in line and "under one stored step" in line
