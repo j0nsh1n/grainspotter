@@ -1,10 +1,12 @@
 # context.md: image-noise-analyzer
 
 ## Current State
-- Branch `fix/patterns` holds everything so far. `main` holds only the first commit (README).
+- `main` (`e9d0758`) holds the first wave. Branch `feat/stripes-behind-detail` holds the mended faults on top of it
+  and waits for the owner's word to go into `main`.
 - One picture: noise level with a second reading beside it, clipping, whiteness, local noise map,
   noise against brightness, stray pixels, repeating patterns, block grid.
-- Two pictures: shift, gain, offset, added noise, detail per scale, difference map, added stray pixels.
+- Two pictures: shift, gain, offset, added noise, detail per scale, difference map, added stray pixels, added
+  patterns.
 - Nothing is pushed; there is no remote. No work is half done.
 
 ## Repo Landmarks
@@ -43,13 +45,10 @@
 - Nothing from a closed upscaler enters the code, the tests or the tuning.
 
 ## Session Handoff
-- Date: 2026-12-25
-- Branch: `fix/patterns`, stacked on the earlier branches; tags `comparison-v1` (comparison part) and
-  `run/second-measurement` (the version measured last)
-- Done: the first wave of `docs/plan.md` (steps 1 to 7) and the fixes of its weak checks, each with tests, one
-  review and its maths on the page; measured twice on new pictures, by this project and by a separate agent.
-- Next: the owner decides on merging into `main` and on what comes after (the limits listed in the plan,
-  second wave, viewer app, or Rust for the slow parts).
-- Full run of the deliberate breaks at `run/second-measurement`: 1,134 of 1,136 turn a test red. The other two
-  changed a line in `compare.py` that had no effect since the line-up fix (step already (0, 0)); the line and
-  both entries are gone.
+- Date: 2026-12-26
+- Branch: `feat/stripes-behind-detail`, with `fix/known-limits` and `feat/jpeg-comb` joined in.
+- Done: the known faults (JPEG comb, bands, stripes behind detail, hidden share at 40 levels, two kinds of
+  warnings), each with tests, one review and its maths on the page; measured a third time, by this project and by a
+  separate agent.
+- Next: the owner decides on merging into `main`. Then ringing and banding, the method gone through with the owner
+  before anything is built; after them the viewer app.

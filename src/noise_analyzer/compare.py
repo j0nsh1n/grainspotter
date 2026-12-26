@@ -70,6 +70,13 @@ PHASE_NOISE_MAX = 0.3
 # detail is leakage only, the weighted root mean square bin index is 1 at most.
 # Detail along an axis must reach past that for a shift along it to be measured.
 MIN_REACH = 2.0
+# The least reach, in bins, of the direction the pictures say least about. Parallel bands put
+# no detail there; what is left is the window's own leak. Its transform is 1/2 at a bin and 1/4
+# at the two beside it, so 1/4, 1/16 and 1/16 in power, and the root mean square distance is
+# sqrt((1/16 + 1/16) / (3/8)) = 1 / sqrt(3) = 0.577 bin. At twice that, three quarters of the
+# mean square come from the scene. A very smooth picture lies between this and MIN_REACH. It
+# decides only where the pictures cannot be asked (see _pinned_scores).
+MIN_WEAK_REACH = 2.0 / math.sqrt(3.0)
 # The whole pixel part is moved and the plane fitted again at most this many times.
 MAX_REFITS = 3
 # The plane is fitted again this many times with the reference's window moved by the
@@ -204,9 +211,10 @@ SHIFT_BLIND_SPOTS = (
     "along them has no value, and the other is moved by about 0.009 pixel for every pixel of "
     "shift along the bands, which is unknown",
     "a second direction counts only when it is strong enough: the weakest direction of the "
-    "weights the fit uses must reach 2 bins, so a second set of bands is taken as none when it "
-    "is weak against the first set (at 0.3 of its amplitude it failed and at 0.5 it passed, "
-    "with the first set at 6 bins), and the picture is then read as bands, unless the pictures "
+    "weights the fit uses must reach 2 bins, or 1.15 when the pictures cannot be asked (see "
+    "below), so a second set of bands is taken as none when it is weak or wide against the first "
+    "(beside a wave of 4 periods over the picture, one of half its height across it counted from "
+    "2.5 periods on and not at 2), and the picture is then read as bands, unless the pictures "
     "pin the shift along the bands: moved 3 pixels along them either way the fit is worse by a "
     "score of 20 or more (the worse fit over the fit found, less 1, times the independent bins) "
     "in the rings that lie off the bands' own line and where the reference stands 1.5 times over "
@@ -1287,6 +1295,10 @@ def align(pair: Pair) -> Alignment:
             details["spread_pinned_note"] = PINNED_NOTE
             for i in range(2):
                 spreads[i] = max(spreads[i], abs(weak.vector[i]) * along)
+            only_across = False
+        elif not scores and weak.reach >= MIN_WEAK_REACH:
+            # The pictures could not be asked, but the scene itself reaches along the weak
+            # direction: a very smooth picture, not bands. Each axis is judged by its own checks.
             only_across = False
     out: list[tuple[float | None, float | None, tuple[Check, ...]]] = []
     for axis in range(2):

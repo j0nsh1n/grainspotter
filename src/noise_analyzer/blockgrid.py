@@ -127,8 +127,9 @@ REPEAT_SAYS_AT = 1.5
 # What is said of an 8 that the borders found and the comb, which could read the picture, did not.
 NO_ROUNDING_NOTE = (
     "this picture repeats every 8 pixels, but the rounding a JPEG leaves was not found, so it may "
-    "be the scene's own cells (sprites, a font, an interface) or a JPEG that was blurred or "
-    "resized afterwards"
+    "be the scene's own cells (sprites, a font, an interface), or a JPEG that was blurred or "
+    "resized afterwards, or one so strongly compressed or so smooth that nearly all of its values "
+    "were rounded to 0; this does not say that the picture was never a JPEG"
 )
 
 BLIND_SPOTS = (

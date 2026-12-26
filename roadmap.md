@@ -37,9 +37,20 @@ was run on real pictures.
 - Complete when: both measurements are in `docs/plan.md` and misses without a warning are at most 5%.
 - Status: [x] 2026-12-25: 10 of 12 marks met on our own set; open ones and known limits are in the plan.
 
+## Phase 7: the known faults
+- Tasks: JPEG at high quality and behind detail, parallel bands, stripes behind scene detail, the hidden share in
+  brightness levels, two kinds of warnings; measure again on new pictures.
+- Complete when: the marks of the third measurement are met or the limit is written down.
+- Status: [x] 2026-12-26: 18 of 19 marks met; silent misses of faint waves are 7.0% (mark 5%), see the plan.
+
+## Phase 8: ringing and banding
+- Tasks: a check for each, the method gone through with the owner first (`docs/research/compression-artifacts.md`).
+- Complete when: each has tests, one review, its maths on the page and a measured miss rate.
+- Status: [ ] next, before the viewer app
+
 ## Backlog (unscheduled)
-- The known limits listed in `docs/plan.md`: JPEG crop in both directions, line-up along parallel bands.
-- Second wave: noise spectrum, ringing, banding, resampling traces, jagged edges.
+- The known limits listed in `docs/plan.md`.
+- Second wave: noise spectrum, resampling traces, jagged edges.
 - A viewer app, once the functions are settled.
 - Rust for the slow parts. GPU at some point; nothing starts until the owner asks.
 - EXR files (needs a new dependency). Gain for colour raw data (needs the channels kept).

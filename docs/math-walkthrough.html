@@ -678,6 +678,7 @@
 <tr><td>Steps are small and edges are large.</td><td>Very low quality on a smooth sky, where a tile step can exceed the cut-off.</td><td>The strongest steps are thrown out and the grid reads weaker than it is.</td></tr>
 <tr><td>The scene has no 8-pixel rhythm of its own.</td><td>Screenshots of interfaces laid out on an 8-pixel grid, pixel art.</td><td>The borders show a grid that compression did not cause. When the comb could read the picture and found nothing, the analyzer reports the 8 but does not call it a JPEG grid.</td></tr>
 <tr><td>Nothing changed the pixels after the JPEG was opened.</td><td>The picture was blurred, sharpened or resized afterwards.</td><td>The comb is gone and only the borders are left.</td></tr>
+<tr><td>Enough values are left after the rounding.</td><td>A very smooth picture, or strong compression.</td><td>Nearly all values became 0, and a comb needs values. The borders can still show the 8. The analyzer then says that it may be a JPEG and does not decide.</td></tr>
 <tr><td>The picture was saved as JPEG once.</td><td>It was saved twice, with a crop in between.</td><td>The comb shows the save that rounded more coarsely, often not the last one.</td></tr>
 </table>
 </section>
@@ -814,6 +815,14 @@
 </ol>
 <p>An example from our tests. Bands with <var>θ</var> = 30° were moved by (4, 7). Across them that is 4 × 0.866 + 7 × 0.5 = 6.96 pixels. An earlier version of the analyzer answered (−15, 39.9). That looks absurd, but across the bands it is −15 × 0.866 + 39.9 × 0.5 = 6.96, exactly right. The rest was a guess along the bands.</p>
 <p>So the analyzer looks for the direction in which the picture says least. Every wave says something only about its own direction. If all strong waves point one way, the direction at right angles to them is blind. Then neither <var>x</var> nor <var>y</var> is given, only the part across. A faint texture on the bands can still settle it. To find out, the analyzer moves the picture a few pixels along the bands. If the match gets clearly worse, the texture is real and the shift can be trusted.</p>
+<p>How little is too little? Say how far, on average, the strong waves reach along the weakest direction, counted in steps of the spectrum. Even perfect bands do not give 0, because the picture is faded out towards its borders before the transform, and that smears every wave a little.</p>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><mn>0.25</mn><mo>×</mo><msup><mn>0</mn><mrow><mn>2</mn></mrow></msup><mo>+</mo><mn>0.0625</mn><mo>×</mo><msup><mn>1</mn><mrow><mn>2</mn></mrow></msup><mo>+</mo><mn>0.0625</mn><mo>×</mo><msup><mn>1</mn><mrow><mn>2</mn></mrow></msup><mo>=</mo><mn>0.125</mn></mrow></math></div>
+<p>The fading turns one wave into three: half of its height stays, a quarter goes one step to either side. In energy that is 0.25, 0.0625 and 0.0625. Weigh each with its distance squared.</p></li>
+<li class="result"><div class="m"><math display="block"><mrow><mi>r</mi><mo>=</mo><msqrt><mrow><mfrac><mrow><mn>0.125</mn></mrow><mrow><mn>0.375</mn></mrow></mfrac></mrow></msqrt><mo>=</mo><mn>0.577</mn></mrow></math></div>
+<p>Divide by the whole energy, 0.375, and take the root. That is the reach of pure bands. In our tests they read 0.57 to 0.69.</p></li>
+</ol>
+<p>A very smooth photo, a sunset for example, reaches 1.2 to 1.9 steps. That is little, but it is not bands. So when the match cannot be asked, twice the smear, 1.15 steps, is enough for the shift to be given.</p>
 <p>Try one: bands with <var>θ</var> = 90° moved by (4, 7). What can be known?</p>
 <details class="data"><summary>Answer</summary><p>cos 90° = 0 and sin 90° = 1, so across is 7. These are level bands: the shift in <var>y</var> is known and the one in <var>x</var> is not.</p></details>
 

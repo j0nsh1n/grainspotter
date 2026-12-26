@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repeating patterns: stripes and waves with period, direction and strength, and the block grid that
   JPEG leaves, also behind another repetition. Each stripe says whether it is even over the picture.
 - JPEG grid by the DCT comb: the block grid also finds a JPEG's tiles from the rounding of the coefficients, with the crop in both directions, and says whether the borders, the comb or both found it. The comb judges the column and the row each by itself, leaves out pictures of a few repeated tiles, and is the only way past a repeat of 16, 24 or 32 pixels in the scene. A grid it finds where the borders show no excess has no strength (none, with the reason), not 0. `block_grid` is now version 4.
+- Stripes behind scene detail: a second search that holds the loud places of the scene down. With a reference
+  the new reading `periodic_peaks_added` searches what the test picture has and the reference has not.
 - A second noise reading from patch eigenvalues, with a check on the noise level when the two disagree and
   the second reading passed all of its own checks.
 - Comparison with a clean reference (`--reference`): shift, gain, offset, added noise, detail kept per
@@ -58,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the bands with no failed check. They now give no shift_x or shift_y, fail `fixed_in_both_directions`, and
   give the movement across the bands (`shift_across`, `direction_across_degrees`); gain, added noise and
   the difference map use the shortest shift that has it.
+- Very smooth pictures are not taken for parallel bands: where the pictures cannot be asked, a weakest direction
+  that reaches over 1.15 bins (twice the leak of the window) keeps both shifts.
 - Bands that carry a faint fine texture, or a second set of bands, keep both shifts. Before the shift is
   called unknown the pictures are asked: moved 3 and 6 pixels along the bands either way, they must fit
   worse by a score of 20 or more in the rings off the bands' own line where the reference stands over the

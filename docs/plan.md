@@ -177,10 +177,40 @@ no failed check.
 What this says: the readings now tell much more often when they cannot see;
 they do not see much more. Finding nothing is no proof that nothing is there.
 
+Measured a third time on 2026-12-26: `c8b34e5` (JPEG comb, search behind scene detail, bands, blind share at
+40 levels, two kinds of checks) beside `main` (`e9d0758`) on 242 new pictures, 240 pairs of bands and 242
+pictures that repeat and were never a JPEG. Rules and marks were written first. A separate agent measured both
+on 32 pictures of its own (last column). 18 of 19 marks met; `main` met 9 of the 17 that apply to it.
+
+| What | main | c8b34e5 | other set, main and c8b34e5 |
+|---|---|---|---|
+| Stray pixels, 10 times the noise or more: silent misses | 1.4% | 1.0% | |
+| Share stated for 40 levels against the share found, mean gap | 17.7 points | 4.1 points | 11.4 and 1.3 points |
+| Stray pixels with a reference: found | 100% | 98.1% (four smooth pictures without a shift) | 100% and 96.6% (one picture) |
+| Waves at the noise or more: found | 92.9% | 95.3% | stripes of 2 levels: 79.7% and 83.3% |
+| Waves from 0.1 of the noise: silent misses (mark 5%) | 6.8% | 7.0%, not met | 1.3% and 1.3% |
+| Waves with a reference, half the noise or more, count given: found | no such reading | 612 of 612 | 156 of 156 |
+| JPEG with a border raised by half a level: found | 86.3% | 99.9% | 68.8% and 85.7% (quality 75 and lower) |
+| Crop of the JPEGs found right in both directions | 73.3% | 99.6% | |
+| Repeating picture called a JPEG | 8.3% | 0.4% | 20 and 0 of 24 |
+| Parallel bands: a shift given and wrong | 25.8% | 0.4% | 48 and 0 of 48 |
+| Right noise level warned of by the second reading | 8.6% | 0% | |
+
+After it, two things were mended: a very smooth picture whose weakest direction reaches over 1.15 bins keeps its
+shift when the pictures cannot be asked (10 of 151 new pictures got one, all right to 0.03 pixel, none lost), and
+the note on an 8 without the rounding says that it may still be a JPEG.
+
 Known limits, for the next round:
+- A JPEG that is smooth or strongly compressed keeps hardly any value that was not rounded to 0, so there is no
+  comb to see. The borders still show the 8, but it is not called a JPEG: 34 of 240 at quality 40, 135 of 239 at
+  quality 20; in the other set 15 of 124 at 75 and 53 of 113 at 30. Flat cells of 8 pixels look the same.
+- Waves of 0.1 to 0.35 of the noise in textured scenes can be missed with no failed check. The reading does not
+  say yet how strong a wave has to be to be seen.
+- Stripes and strays with a reference need the shift. On parallel bands, and on the smoothest pictures, there is
+  none, even when the user knows that the two pictures lie on each other.
 - The rule for scenes that repeat every 16, 24 or 32 pixels also refuses the
-  second direction of a JPEG whose first direction shows the 8, so one crop
-  offset stays open more often.
+  second direction of a JPEG whose first direction shows the 8. The comb
+  settles it where there is one to see.
 - A picture of parallel bands cannot be lined up along the bands, unless a texture or a second set
   of bands in it is seen over the noise (a texture of 3.7 levels under noise of 8 is; one of 1 level
   is not, and with noise under 1.2 levels nothing is asked of the texture).

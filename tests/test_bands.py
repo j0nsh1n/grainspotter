@@ -133,6 +133,51 @@ def test_a_second_direction_that_is_real_gets_both_shifts():
         assert "shift_across" not in r["shift_x"].details
 
 
+def soft(periods, seed=0, size=256):
+    """A wave of 4 periods over the picture at 30 degrees and a weaker one at right angles to it."""
+    rows, cols = np.mgrid[:size, :size].astype(float)
+
+    def scene(shift):
+        x, y = (cols - shift[0]) / size, (rows - shift[1]) / size
+        c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
+        along = 0.12 * np.cos(2 * np.pi * periods * (y * c - x * s) + 1)
+        return 0.5 + 0.25 * np.cos(2 * np.pi * 4 * (x * c + y * s) + seed) + along
+
+    noise = np.random.default_rng(seed).standard_normal((size, size)) / 255
+    return scene((3.0, -2.0)) + noise, scene((0.0, 0.0))
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+@pytest.mark.parametrize("periods", [2.5, 3.0, 4.0])
+def test_a_very_smooth_picture_with_a_second_direction_keeps_both_shifts(periods, seed):
+    r = read(*soft(periods, seed))
+    x, y = r["shift_x"], r["shift_y"]
+    assert x.value == pytest.approx(3.0, abs=0.02)
+    assert y.value == pytest.approx(-2.0, abs=0.02)
+    assert not failed(x) and not failed(y)
+    # The window's leak of 1/3 bin squared, and the weak wave's share of the power at its place.
+    share = 0.12**2 / (0.12**2 + 0.25**2)
+    expected = math.sqrt(1 / 3 + share * periods**2)
+    assert x.details["reach_weakest"] == pytest.approx(expected, rel=0.03)
+    assert x.details["reach_weakest"] < compare_module.MIN_REACH
+
+
+def test_what_the_pictures_answer_comes_before_the_reach(monkeypatch):
+    # This texture reaches 1.2 to 2 bins and is asked. With a bar no score can pass the answer is
+    # no, and the reach alone must not turn it into a yes.
+    monkeypatch.setattr(compare_module, "MIN_PIN_SCORE", 1e9)
+    r = read(*textured_pair(37, (4, -6), 1, 8.0))["shift_x"]
+    assert r.details["pinned_score_least"] > 100
+    assert compare_module.MIN_WEAK_REACH < r.details["reach_weakest"] < compare_module.MIN_REACH
+    assert r.value is None and "fixed_in_both_directions" in failed(r)
+
+
+def test_pure_bands_reach_no_further_than_the_windows_own_leak():
+    r = read(*soft(0))["shift_x"]
+    assert r.value is None and "fixed_in_both_directions" in failed(r)
+    assert r.details["reach_weakest"] == pytest.approx(1 / math.sqrt(3), rel=0.03)
+
+
 def test_bands_too_noisy_to_read_have_no_movement_across_either():
     r = read(*pair(30, (4.0, 7.0), seed=6, noise=90.0))
     assert r["shift_x"].value is None
