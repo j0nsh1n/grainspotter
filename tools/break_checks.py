@@ -1250,6 +1250,13 @@ BREAKS = [
     ('comb: the high frequencies are read', [(DC, 'FREQUENCIES = tuple((u, v) for u in range(8) for v in range(8) if 1 <= u + v <= 7)\n', 'FREQUENCIES = tuple((u, v) for u in range(8) for v in range(8) if 8 <= u + v <= 12)\n')]),
     ('comb: the draw leaves places out of the picture', [(DC, '    rows, cols = (height - 8) // 8, (width - 8) // 8\n', '    rows, cols = height // 8, width // 8\n')]),
     ('comb: a place with too few values scores its R of 0 over the middle', [(DC, '    best = np.where(enough, r - middle, 0.0).max(axis=2)\n', '    best = (np.where(enough, r, 0.0) - middle).max(axis=2)\n')]),
+    ('comb: a direction needs no margin', [(DC, '    col_known, row_known = col_margin >= MARGIN_FIND, row_margin >= MARGIN_FIND\n', '    col_known, row_known = True, True\n')]),
+    ('comb: the margin is taken with the centre among the others', [(DC, 'float(np.delete(score[row], col).max())', 'float(score[row].max())')]),
+    ('comb: the margins of the column and the row are swapped', [(DC, '    return (\n        (centre - float(np.delete(score[row], col).max())) / spread,\n        (centre - float(np.delete(score[:, col], row).max())) / spread,\n    )\n', '    return (\n        (centre - float(np.delete(score[:, col], row).max())) / spread,\n        (centre - float(np.delete(score[row], col).max())) / spread,\n    )\n')]),
+    ('comb: tiles that repeat are not counted out', [(DC, '    if distinct < MIN_DISTINCT:\n', '    if False:\n')]),
+    ('comb: the tiles drawn are counted, not the different ones', [(DC, '    return len(np.unique(held, axis=0))\n', '    return len(held)\n')]),
+    ('comb: the different tiles are counted at the wrong place', [(DC, '    tile = (slice(None), slice(row, row + JPEG_TILE), slice(col, col + JPEG_TILE))\n', '    tile = (slice(None), slice(col, col + JPEG_TILE), slice(row, row + JPEG_TILE))\n')]),
+    ('comb: a direction that is not known is given all the same', [(DC, 'row if row_known else None, col if col_known else None, None,', 'row, col, None,')]),
     # the comb joined with the borders
     ('join: the comb is never used', [(BG, '    if comb is not None and comb.found:\n', '    if False:\n')]),
     ('join: the comb is never read from the picture', [(BG, '    comb = find_comb(image.stored, image.invalid)\n', '    comb = None\n')]),
@@ -1267,7 +1274,8 @@ BREAKS = [
     ('join: the line formats a strength that is None', [(C, '            if grid.strength is None\n', '            if False\n')]),
     ('join: the reading does not give the reason for a missing strength', [(BG, '        "strength_reason": grid.strength_reason,\n', '        "strength_reason": None,\n')]),
     ('join: a refused 8 is said though the comb settled it', [(BG, '        if f.period == JPEG_TILE and f.significant:\n            continue\n', '        if False:\n            continue\n')]),
-    ('join: version of block_grid left at 3', [(RD, '    "block_grid": Reading(\n        4,', '    "block_grid": Reading(\n        3,')]),
+    ('join: a weak comb overturns the place of the borders', [(BG, '        if margin < MARGIN_CHECK:\n            return axis\n', '        if False:\n            return axis\n')]),
+        ('join: version of block_grid left at 3', [(RD, '    "block_grid": Reading(\n        4,', '    "block_grid": Reading(\n        3,')]),
 ]  # fmt: skip
 
 

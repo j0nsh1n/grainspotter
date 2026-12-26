@@ -180,6 +180,117 @@ def test_a_place_with_too_few_values_says_nothing_instead_of_standing_over_a_bia
     assert table.ravel() == pytest.approx(0.0)
 
 
+def upright_stripes(seed, noise, shape=(320, 384)):
+    """Every row alike but for `noise`: a picture with detail along the columns only."""
+    rng = np.random.default_rng(seed)
+    columns = np.clip(128 + 40 * rng.standard_normal(shape[1]), 20, 235)
+    return np.clip(np.rint(columns[None, :] + noise * rng.standard_normal(shape)), 8, 247).astype(
+        np.uint8
+    )
+
+
+def cross_with(row_arm, column_arm):
+    """A table of scores with a centre at row 2, column 4, a background that varies a little, a
+    row that has `row_arm` at every other column and a column that has `column_arm` at every
+    other row."""
+    table = 1.0 + 0.1 * ((np.arange(64) % 5) - 2).reshape(8, 8)
+    table[2, :] = row_arm
+    table[:, 4] = column_arm
+    table[2, 4] = 10.0
+    return table
+
+
+def test_a_direction_is_judged_over_the_other_places_in_its_own_line():
+    # the centre's row is as high as the centre at every column, the column's cells are low:
+    # the row is known (nothing in its column comes near) and the column is not
+    got = dctcomb.read_margins(cross_with(row_arm=9.9, column_arm=3.0), 2, 4)
+    col_margin, row_margin = got
+    assert col_margin < 1.0 and row_margin > 2 * dctcomb.MARGIN_CHECK
+    # an arm higher than the centre gives a negative margin
+    assert dctcomb.read_margins(cross_with(row_arm=10.5, column_arm=3.0), 2, 4)[0] < 0
+
+
+def with_table(monkeypatch, table):
+    monkeypatch.setattr(dctcomb, "place_scores", lambda sums: (table, len(FREQUENCIES)))
+
+
+def test_a_comb_whose_centre_stands_clear_in_neither_direction_is_not_a_grid(monkeypatch):
+    picture = smooth_scene(3)
+    with_table(monkeypatch, cross_with(row_arm=9.9, column_arm=9.9))
+    got = read(picture)
+    assert got.known and not got.found and got.z > BAR
+    assert got.start_row is None and got.start_col is None
+    assert "neither the column nor the row" in (got.reason or "")
+
+
+def test_a_comb_that_stands_clear_in_one_direction_gives_that_direction_only(monkeypatch):
+    picture = smooth_scene(3)
+    with_table(monkeypatch, cross_with(row_arm=3.0, column_arm=9.9))
+    got = read(picture)
+    # the column's margin is over the row's cells (3.0), the row's margin over the column's (9.9)
+    assert got.found and got.start_col == 4 and got.start_row is None
+    assert got.cut_left == 4 and got.cut_top is None
+    assert got.col_margin > dctcomb.MARGIN_CHECK and got.row_margin < dctcomb.MARGIN_FIND
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_a_jpeg_of_upright_stripes_gives_the_column_and_not_a_row(seed):
+    # every row alike: the rows carry no tile border of their own to read
+    got = read(jpeg(upright_stripes(seed, 0.3), 95)[3:, 5:])
+    assert got.found and got.start_col == 3 and got.cut_left == 5
+    assert got.start_row is None and got.cut_top is None
+    assert got.col_margin >= dctcomb.MARGIN_FIND > got.row_margin
+
+
+def test_two_jpegs_side_by_side_give_the_grid_of_one_of_them_never_a_mix():
+    # the left half's tiles start at column 0 and row 7, the right half's at column 5 and row 3
+    places = {(0, 7), (5, 3)}
+    read_ones = 0
+    for seed in range(8):
+        left = jpeg(smooth_scene(seed), 95)[1:313, 0:192]
+        right = jpeg(smooth_scene(seed + 100), 95)[5:317, 3:195]
+        got = read(np.ascontiguousarray(np.concatenate([left, right], axis=1)))
+        if got.found:
+            read_ones += 1
+            assert (got.start_col, got.start_row) in places
+    assert read_ones >= 4
+
+
+def repeated_tiles(kinds, seed, shape=(320, 384)):
+    """A picture made of `kinds` different 8 x 8 tiles drawn over and over, cut so that the
+    first tile border is at row 3 and column 6; no JPEG."""
+    rng = np.random.default_rng(seed)
+    tiles = rng.integers(30, 220, (kinds, JPEG_TILE, JPEG_TILE))
+    pick = rng.integers(0, kinds, (shape[0] // JPEG_TILE + 1, shape[1] // JPEG_TILE + 1))
+    full = tiles[pick].transpose(0, 2, 1, 3).reshape(pick.shape[0] * 8, pick.shape[1] * 8)
+    return full[5 : 5 + shape[0] - 8, 2 : 2 + shape[1] - 8].astype(np.uint8)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_a_few_tiles_drawn_over_and_over_stand_out_but_are_not_a_grid(seed):
+    picture = repeated_tiles(12, seed)
+    got = read(picture)
+    # the repeats put a strong comb at one place, as planted; 12 different tiles is all there is
+    assert got.z > 3 * BAR
+    assert got.distinct == 12 and not got.found
+    assert got.start_row is None and got.start_col is None
+    assert "12 different pictures" in (got.reason or "")
+
+
+def test_the_different_tiles_are_counted_at_the_place_asked_for_not_the_ones_drawn():
+    picture = repeated_tiles(5, 7)
+    invalid = no_invalid(picture)
+    assert dctcomb.distinct_tiles(picture, invalid, 3, 6) == 5
+    # at another place a tile mixes two or four of the five, and almost every one differs
+    assert dctcomb.distinct_tiles(picture, invalid, 0, 0) > 300
+
+
+def test_tiles_that_all_differ_are_all_counted():
+    picture = smooth_scene(4)
+    got = dctcomb.distinct_tiles(picture, no_invalid(picture), 0, 0)
+    assert got > 600
+
+
 # --- JPEG by Pillow: colour with the chroma halved, grey, qualities -----------------------------
 
 

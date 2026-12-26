@@ -61,11 +61,14 @@ border drown in text and detail, and the DCT comb that the rounding leaves in ea
 two together in 96 to 99. A grid of 8 is found when either finds it, and the block says which
 (`found_by`: "borders", "comb" or "both", for each direction and for the grid). The comb settles
 an 8 that the borders refused for the scene's repeat of 16, 24 or 32 px, and takes a direction
-where the borders show nothing or another period (kept as the repetition). When both
-find a grid of 8 at different places the comb's place is given, the disagreement is named in the
-note, the details and the block, and the check `borders_and_comb_agree_on_the_place` fails. The
-comb needs the 8-bit values as stored; a picture of any other kind has none, and the reading
-then is the borders' alone with the reason in `jpeg_comb_reason`.
+where the borders show nothing or another period (kept as the repetition), each direction by
+itself: a direction in which the comb's centre does not stand clear of the other places in its
+line is left to the borders (see `dctcomb`). When both find a grid of 8 at different places the
+comb's place is given if its margin is large (MARGIN_CHECK), the disagreement is named in the
+note, the details and the block, and the check `borders_and_comb_agree_on_the_place` fails; a
+comb with a smaller margin leaves the borders' place. The comb needs the 8-bit values as
+stored; a picture of any other kind has none, and the reading then is the borders' alone with
+the reason in `jpeg_comb_reason`.
 
 After a picture has been enlarged the grid has the period of the enlargement (a whole factor
 only; 1.5 gives 12), after a resize to another factor it is smeared and not found, and a picture
@@ -80,7 +83,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from noise_analyzer.dctcomb import FALSE_RATE as DCT_COMB_FALSE_RATE
-from noise_analyzer.dctcomb import CombGrid, find_comb
+from noise_analyzer.dctcomb import MARGIN_CHECK, CombGrid, find_comb
 from noise_analyzer.image import WorkingImage
 from noise_analyzer.result import Check, Result
 
@@ -137,6 +140,8 @@ BLIND_SPOTS = (
     "a picture saved as JPEG twice: the comb shows the grid of the save with the stronger comb, "
     "often the coarser (lower quality) one, not the last (quality 75 then 95 shows the first), "
     "and the borders show the stronger of the two",
+    "two pictures side by side with different grids: the comb reads the grid of one of them, in "
+    "both directions or in one, and no place that is neither's; the other half is not read",
     "a JPEG with too little detail (a smooth ramp or sky, a flat graphic) for the comb to read; "
     "it is then unknown, with its reason, which is not the same as no grid",
     "a JPEG at a quality so low that its steps are mostly over 24, where the comb is weak and "
@@ -734,28 +739,33 @@ def _jpeg_view(axis: AxisGrid, floor: float, loose: bool) -> AxisGrid | None:
     )  # fmt: skip
 
 
-def _comb_axis(axis: AxisGrid, cut: int | None, comb: CombGrid, floor: float) -> AxisGrid:
+def _comb_axis(
+    axis: AxisGrid, cut: int | None, comb: CombGrid, floor: float, margin: float
+) -> AxisGrid:
     """`axis` with the grid of 8 that the comb found, whose first tile border is `cut` columns
-    (or rows) cut from the picture's start.
+    (or rows) cut from the picture's start, and which stood `margin` spreads over the other
+    places in its line. A direction the comb did not know (`cut` None) is left as it was.
 
     A direction whose borders already show a grid of 8 keeps it when the comb has it at the same
     place: it was found by both. At another place the two disagree. The comb's place is then the
-    one given, since the borders' limit allows a false grid in 1 picture in 100 and a wrong place
-    on top of that, while the comb's measured rate is a tenth of that and it never had a wrong
-    place in the pictures it was tried on; but the choice is not silent: the disagreement is kept
-    (`disagreement`, with both cuts), the reading's note says so and a check fails. Any other
-    direction takes the comb's 8, also when the borders showed another period or refused an 8
-    for the scene's repetition: the comb is the tile's own rounding and a repetition cannot fake
-    it. Its strength is the borders' own at the comb's place (a ratio over 0), with the spread of
-    the 8's tallest group, since the comb does not measure jumps; where the borders show no
-    excess at that place the strength is None with its reason, not 0, which would say that
-    there is no grid. z and bar are the comb's."""
+    one given when its margin is over MARGIN_CHECK, since the borders' limit allows a false grid
+    in 1 picture in 100 and a wrong place on top of that; but the choice is not silent: the
+    disagreement is kept (`disagreement`, with both cuts), the reading's note says so and a check
+    fails. A comb whose margin is not that large does not overturn the borders: their place stays.
+    Any other direction takes the comb's 8, also when the borders showed another period or
+    refused an 8 for the scene's repetition: the comb is the tile's own rounding, and a repeated
+    tile, which can fake it, is counted out (see `dctcomb`). Its strength is the borders' own at
+    the comb's place (a ratio over 0), with the spread of the 8's tallest group, since the comb
+    does not measure jumps; where the borders show no excess at that place the strength is None
+    with its reason, not 0, which would say that there is no grid. z and bar are the comb's."""
     if cut is None:
         return axis
     said = None
     if axis.significant and axis.period == JPEG_TILE:
         if axis.cut == cut:
             return replace(axis, found_by="both")
+        if margin < MARGIN_CHECK:
+            return axis
         said = f"in the {axis.name} the borders put a cut of {axis.cut} and the comb one of {cut}"
     offset = (JPEG_TILE - 1 - cut) % JPEG_TILE
     stat = next((s for s in axis.per_period if s.period == JPEG_TILE), None)
@@ -857,8 +867,8 @@ def _combine(
     columns, rows_axis = (v or a for a, v in zip(originals, views, strict=True))
     if comb is not None and comb.found:
         # the comb gives the grid in both directions and settles an 8 that the borders refused
-        columns = _comb_axis(columns, comb.cut_left, comb, floor)
-        rows_axis = _comb_axis(rows_axis, comb.cut_top, comb, floor)
+        columns = _comb_axis(columns, comb.cut_left, comb, floor, comb.col_margin)
+        rows_axis = _comb_axis(rows_axis, comb.cut_top, comb, floor, comb.row_margin)
         hidden = [
             h and a.found_by != "comb" for h, a in zip(hidden, (columns, rows_axis), strict=True)
         ]
@@ -1016,6 +1026,7 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
         "jpeg_comb_bar": None if grid.comb is None else grid.comb.bar,
         "jpeg_comb_tiles": None if grid.comb is None else grid.comb.tiles,
         "jpeg_comb_reason": None if grid.comb is None else grid.comb.reason,
+        "jpeg_comb_distinct_tiles": None if grid.comb is None else grid.comb.distinct,
         "jpeg_grid_places_disagree": "; ".join(grid.conflicts) or None,
         "eight_refused_for_a_repetition": "; ".join(
             f"{r.repeat} px in the {r.direction} (z {r.z:.3g})" for r in grid.refused
@@ -1114,6 +1125,9 @@ def _comb_block(grid: BlockGrid) -> dict[str, Any] | None:
         "tiles_read": comb.tiles,
         "cut_from_the_left": comb.cut_left,
         "cut_from_the_top": comb.cut_top,
+        "column_margin": comb.col_margin,
+        "row_margin": comb.row_margin,
+        "distinct_tiles": comb.distinct,
         "reason": comb.reason,
     }
 

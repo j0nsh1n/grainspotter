@@ -23,7 +23,10 @@ step wherever the picture is cut, so its R is far from 0 at every place alike. T
 it out. Its values are under s / 2 and are not counted. What is left of it (the density of
 values falls with their size, which leaves R off 0) is the same at every place, and the score
 of a place is its R less the median of the R over the 64 places; only what one place has over
-the middle one stays, and a comb of the tile grid is the one thing that sits at one place.
+the middle one stays. A comb of the tile grid is not the only thing that stays: a tile that is
+drawn again and again (a sprite, a pattern cut to 8 pixels) gives the same coefficients at its
+place and a different mix at every other, so its place stands out with no JPEG. That is why the
+tiles at the winning place are counted by what they hold, not by how often they were drawn.
 
 The score of a place is the mean over the BEST frequencies that did best (of the FREQUENCIES
 with at least MIN_VALUES values for a step) of the best step's excess over the middle place.
@@ -33,7 +36,19 @@ column (and the same the other way round), so on a smooth picture the table has 
 and its single highest cell can sit on an arm of the cross. The row is therefore the one with the
 highest mean score and the column the one with the highest mean score: the cross's centre. Its
 z is the score of that cell over the middle of the 64 scores in spreads (median absolute
-deviation scaled to a standard deviation), and a grid is found when z is over BAR.
+deviation scaled to a standard deviation), and a grid is found when z is over BAR, the tiles at
+the centre hold at least MIN_DISTINCT different pictures, and at least one direction is known.
+
+Each direction is judged by itself. The column is known when the centre stands over the best of
+the other 7 places of its own row by a margin, the row when it stands over the best of the other
+7 places of its own column by one (both in spreads). The cell of a wrong place on an arm of the
+cross is as high as the centre, so its margin is about 0: in the JPEGs that were read (480 at
+8 qualities from 98 to 20, 140 of upright stripes, 120 saved twice and others) the 40 directions
+that were wrong had a margin of at most 2.9 (stripes at most 0.5), and the right ones at
+quality 60 and up had 1 in 100 under 3 (0.3 at quality 60) with medians from 30 to 150.
+MARGIN_FIND, over those 2.9, is the margin for finding a grid where the borders found none, and
+MARGIN_CHECK the larger one that the comb needs to put its place against one that the borders
+found. A direction that is not known is left to the borders, or unknown, with the reason.
 
 BAR is not derived: the tails of a maximum over 64 places, 23 steps and a choice of the best
 frequencies are not a known law, and neighbouring places share most of their pixels. It was set
@@ -47,9 +62,10 @@ is in. The tiles are a fixed draw from the picture (the same picture gives the s
 Blind spots: any resizing, blurring or editing after the JPEG fills the comb in; a picture saved
 twice shows the grid of the save whose comb is stronger, which is often the coarser one (the
 lower quality), not the last: quality 75 and then 95 shows the first save's grid (12 of 12
-pictures), the other save only as a weaker comb at its own place; and a picture with too little
-detail has too few coefficients to say anything, which is reported as unknown with its reason,
-not as no grid.
+pictures), the other save only as a weaker comb at its own place; two pictures side by side with
+different grids give the grid of one of them (10 of 16 pictures read, none a place that is
+neither's), the other half not read; and a picture with too little detail has too few
+coefficients to say anything, which is reported as unknown with its reason, not as no grid.
 """
 
 import warnings
@@ -69,8 +85,15 @@ TILES = 700
 MIN_VALUES = 30
 # How many of the best frequencies are averaged into the score of a place.
 BEST = 12
-# Fewest tiles free of clipped pixels that can be read at all.
+# Fewest tiles free of clipped pixels that can be read at all, and fewest different tiles (by
+# the pixels they hold) among those drawn at the winning place.
 MIN_TILES = 100
+MIN_DISTINCT = 50
+# How far (in spreads) the centre of the cross must stand over the best other place of its row
+# for the column to be known, or of its column for the row: to find a grid, and to put the
+# comb's place against one that the borders found.
+MARGIN_FIND = 4.0
+MARGIN_CHECK = 8.0
 # z that the centre of the cross must reach over the middle of the 64 scores, and the false rate
 # it is for.
 BAR = 7.0
@@ -102,10 +125,17 @@ class CombGrid:
     z: float | None
     bar: float
     tiles: int
-    # Row and column of the first tile border, 0 to 7; None when not found.
+    # Row and column of the first tile border, 0 to 7; None when not found, or when that
+    # direction is not known (see MARGIN_FIND).
     start_row: int | None
     start_col: int | None
     reason: str | None = None
+    # How far the centre of the cross stands over the best other place of its row (for the
+    # column) and of its column (for the row), in spreads, and how many different tiles the
+    # drawn ones at the centre hold.
+    col_margin: float = 0.0
+    row_margin: float = 0.0
+    distinct: int = 0
 
     @property
     def cut_top(self) -> int | None:
@@ -147,18 +177,25 @@ def _draw(height: int, width: int) -> tuple[np.ndarray, np.ndarray]:
     return pick // cols * 8, pick % cols * 8
 
 
-def place_sums(stored: np.ndarray, invalid: np.ndarray) -> PlaceSums:
-    """The comb sums at each of the 64 places.
-
-    `stored` is the picture's values on the 0 to 255 scale, (H, W) or (H, W, 3); `invalid` marks
-    pixels to leave out. A tile with a colour channel at 0 or 255 is left out as well."""
+def _gather(stored: np.ndarray, invalid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The drawn tiles with the 7 rows and columns after them, so that every place of the 64 fits,
+    (tiles, 15, 15[, 3]), and which of their pixels cannot be read (an invalid pixel, or a colour
+    channel at 0 or 255)."""
     height, width = stored.shape[:2]
     top, left = _draw(height, width)
     reach = np.arange(2 * JPEG_TILE - 1)
     rows, cols = top[:, None, None] + reach[None, :, None], left[:, None, None] + reach[None, None]
     raw = stored[rows, cols]
     clipped = (raw == 0) | (raw == 255)
-    unusable = invalid[rows, cols] | (clipped.any(axis=3) if raw.ndim == 4 else clipped)
+    return raw, invalid[rows, cols] | (clipped.any(axis=3) if raw.ndim == 4 else clipped)
+
+
+def place_sums(stored: np.ndarray, invalid: np.ndarray) -> PlaceSums:
+    """The comb sums at each of the 64 places.
+
+    `stored` is the picture's values on the 0 to 255 scale, (H, W) or (H, W, 3); `invalid` marks
+    pixels to leave out. A tile with a colour channel at 0 or 255 is left out as well."""
+    raw, unusable = _gather(stored, invalid)
     patch = raw.astype(np.float64) @ JPEG_WEIGHTS if raw.ndim == 4 else raw.astype(np.float64)
     basis = _basis()
     angle = (2 * np.pi / STEPS).astype(np.float32)
@@ -198,13 +235,41 @@ def place_scores(sums: PlaceSums) -> tuple[np.ndarray, int]:
     return score.reshape(JPEG_TILE, JPEG_TILE), usable
 
 
+def _spread(score: np.ndarray) -> tuple[float, float]:
+    """The middle of the 64 scores and their spread (median absolute deviation, scaled)."""
+    middle = float(np.median(score))
+    return middle, float(np.median(np.abs(score - middle))) / 0.6745 + 1e-9
+
+
 def read_table(score: np.ndarray) -> tuple[float, int, int]:
     """z, row and column of the centre of the cross of the 8 x 8 table of scores."""
     row, col = int(np.argmax(score.mean(axis=1))), int(np.argmax(score.mean(axis=0)))
-    flat = score.ravel()
-    middle = float(np.median(flat))
-    spread = float(np.median(np.abs(flat - middle))) / 0.6745 + 1e-9
+    middle, spread = _spread(score)
     return (float(score[row, col]) - middle) / spread, row, col
+
+
+def read_margins(score: np.ndarray, row: int, col: int) -> tuple[float, float]:
+    """How far the centre of the cross stands over the best of the 7 other places of its row (the
+    column's margin) and of its column (the row's margin), in spreads. On an arm of the cross the
+    arm's cell is as high as the centre, so the margin of the direction it runs across is 0 or
+    less."""
+    _, spread = _spread(score)
+    centre = float(score[row, col])
+    return (
+        (centre - float(np.delete(score[row], col).max())) / spread,
+        (centre - float(np.delete(score[:, col], row).max())) / spread,
+    )
+
+
+def distinct_tiles(stored: np.ndarray, invalid: np.ndarray, row: int, col: int) -> int:
+    """How many different tiles (by every pixel they hold) the drawn tiles that can be read have
+    at the place `row`, `col`: a picture that repeats a few tiles has few however many were
+    drawn."""
+    raw, unusable = _gather(stored, invalid)
+    tile = (slice(None), slice(row, row + JPEG_TILE), slice(col, col + JPEG_TILE))
+    keep = ~unusable[tile].reshape(len(raw), -1).any(axis=1)
+    held = raw[tile][keep].reshape(int(keep.sum()), -1)
+    return len(np.unique(held, axis=0))
 
 
 def find_comb(stored: np.ndarray | None, invalid: np.ndarray | None) -> CombGrid:
@@ -231,4 +296,26 @@ def find_comb(stored: np.ndarray | None, invalid: np.ndarray | None) -> CombGrid
     z, row, col = read_table(score)
     if z < BAR:
         return CombGrid(False, True, z, BAR, tiles, None, None)
-    return CombGrid(True, True, z, BAR, tiles, row, col)
+    distinct = distinct_tiles(stored, invalid, row, col)
+    if distinct < MIN_DISTINCT:
+        return CombGrid(
+            False, True, z, BAR, tiles, None, None,
+            f"the comb stands out (z {z:.3g}) but the tiles at its place hold only {distinct} "
+            f"different pictures, of at least {MIN_DISTINCT} needed: a repeated tile has the same "
+            "coefficients each time, which is no JPEG's comb",
+            distinct=distinct,
+        )  # fmt: skip
+    col_margin, row_margin = read_margins(score, row, col)
+    col_known, row_known = col_margin >= MARGIN_FIND, row_margin >= MARGIN_FIND
+    if not (col_known or row_known):
+        return CombGrid(
+            False, True, z, BAR, tiles, None, None,
+            f"the comb stands out (z {z:.3g}) but neither the column nor the row stands "
+            f"{MARGIN_FIND:g} spreads over the other places in its line (margins "
+            f"{col_margin:.2g} and {row_margin:.2g}), so the place is not known in either",
+            col_margin, row_margin, distinct,
+        )  # fmt: skip
+    return CombGrid(
+        True, True, z, BAR, tiles, row if row_known else None, col if col_known else None, None,
+        col_margin, row_margin, distinct,
+    )  # fmt: skip

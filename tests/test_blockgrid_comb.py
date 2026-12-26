@@ -21,11 +21,11 @@ from noise_analyzer.dctcomb import CombGrid
 from noise_analyzer.readings import READINGS
 
 
-def comb_at(cut_left, cut_top, z=20.0):
+def comb_at(cut_left, cut_top, z=20.0, margin=30.0):
     """A comb that found a grid whose picture was cut by this many columns and rows."""
     return CombGrid(
         True, True, z, dctcomb.BAR, 700, (JPEG_TILE - cut_top) % JPEG_TILE,
-        (JPEG_TILE - cut_left) % JPEG_TILE,
+        (JPEG_TILE - cut_left) % JPEG_TILE, None, margin, margin, 700,
     )  # fmt: skip
 
 
@@ -116,6 +116,28 @@ def test_where_borders_and_comb_disagree_the_comb_place_is_given_and_the_disagre
     assert block["columns"]["places_disagree"] == grid.conflicts[0]
     assert block["rows"]["places_disagree"] is None
     assert "a check failed" in grid_line(grid, reading)
+
+
+def test_a_weak_comb_does_not_overturn_the_place_of_the_borders():
+    luma = tiles((384, 512), 8, 2.0, 2.0, 7, left=3, top=5)
+    invalid = np.zeros(luma.shape, bool)
+    just_found = (dctcomb.MARGIN_FIND + dctcomb.MARGIN_CHECK) / 2
+    grid = find_grid(luma, invalid, 255.0, comb_at(1, 5, margin=just_found))
+    assert (grid.cut_left, grid.cut_top) == (3, 5)
+    assert grid.columns.found_by is None and grid.rows.found_by == "both"
+    assert grid.conflicts == ()
+    strong = find_grid(luma, invalid, 255.0, comb_at(1, 5, margin=dctcomb.MARGIN_CHECK))
+    assert strong.cut_left == 1 and len(strong.conflicts) == 1
+
+
+def test_a_direction_the_comb_does_not_know_is_left_to_the_borders():
+    luma = tiles((384, 512), 8, 2.0, 2.0, 7, left=3, top=5)
+    invalid = np.zeros(luma.shape, bool)
+    # a comb that knows the columns only, at another place than the borders put them
+    column_only = CombGrid(True, True, 20.0, dctcomb.BAR, 700, None, 7, None, 30.0, 0.0, 700)
+    grid = find_grid(luma, invalid, 255.0, column_only)
+    assert grid.columns.found_by == "comb" and grid.columns.cut == 1
+    assert grid.rows.found_by is None and grid.rows.cut == 5
 
 
 def test_the_comb_gives_the_direction_the_borders_do_not_find():
