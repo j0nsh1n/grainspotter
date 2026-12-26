@@ -7,8 +7,9 @@ each side of the centre, so each listed pattern is ringed twice: the ring on the
 number has the rank beside it, the mirror ring has none. A round orange ring is a pattern that
 runs evenly over the picture, with the same amplitude and phase in all four quarters (a machine
 pattern does, and so do tiles, rows of text and fabric seen square on); a square blue one does
-not. The two differ in shape as well as in colour so that nobody has to
-tell the colours apart.
+not. A purple diamond is a pattern whose quarters could not judge it (a mirror image or another
+pattern too near, too few cycles), so it is not said to be even or not. The three differ in shape
+as well as in colour so that nobody has to tell the colours apart.
 
 A picture under MIN_WIDTH pixels wide is drawn larger by a whole number, up to MAX_ZOOM, so that
 each bin stays a flat square, and one wider than MAX_PANEL_WIDTH is shrunk by taking the largest
@@ -27,6 +28,8 @@ MAX_ZOOM = 8
 LOW_PERCENTILE, HIGH_PERCENTILE = 2.0, 99.95
 MIN_HALF, LINE = 6, 2
 WHITE = (255, 255, 255)
+# the ring of a pattern whose evenness was not measured
+UNKNOWN = (128, 64, 160)
 
 
 def _full_plane(log_power: np.ndarray, rows: int, cols: int) -> np.ndarray:
@@ -44,6 +47,51 @@ def _shrink(grey: np.ndarray, factor: int) -> np.ndarray:
     h2, w2 = -(-h // factor) * factor, -(-w // factor) * factor
     padded = np.pad(grey, ((0, h2 - h), (0, w2 - w)), mode="edge")
     return padded.reshape(h2 // factor, factor, w2 // factor, factor).max(axis=(1, 3))
+
+
+def legend_lines(waves: Waves, name: str = "") -> list[str]:
+    """The text above the spectrum: what is ringed and what each ring means, with the counts."""
+    shown = len(waves.patterns)
+    even = sum(p.even_over_the_picture is True for p in waves.patterns)
+    unknown = sum(p.even_over_the_picture is None for p in waves.patterns)
+    return [
+        f"spectrum: {waves.count} patterns found, {shown} ringed"
+        + (f" (the list stops at {MAX_LISTED})" if waves.count > shown else ""),
+        f"round orange ring: runs evenly over the whole picture ({even}), as a machine pattern "
+        "does, and so do tiles, rows of text and fabric seen square on; "
+        f"square blue ring: not even over the picture ({shown - even - unknown}); "
+        f"purple diamond: evenness not measured ({unknown}), the quarters could not judge it; "
+        "the same ring on the far side is the mirror",
+        "grey is the log of the power, the centre is no change across the picture and the "
+        "edge half a cycle per pixel",
+        f"the picture is not changed{(' (' + name + ')') if name else ''}",
+    ]
+
+
+def _colour(even: bool | None) -> tuple[int, ...]:
+    if even is None:
+        return UNKNOWN
+    return tuple(int(c) for c in (HIGH if even else LOW))
+
+
+def _ring(
+    draw: ImageDraw.ImageDraw,
+    box: list[float],
+    even: bool | None,
+    outline: tuple[int, ...],
+    width: int,
+) -> None:
+    """A round ring for a pattern that is even over the picture, a square one for one that is
+    not, a diamond for one whose evenness was not measured."""
+    if even is None:
+        left, top, right, bottom = box
+        x, y = (left + right) / 2, (top + bottom) / 2
+        points = [(x, top), (right, y), (x, bottom), (left, y)]
+        draw.line([*points, points[0]], fill=outline, width=width, joint="curve")
+    elif even:
+        draw.ellipse(box, outline=outline, width=width)
+    else:
+        draw.rectangle(box, outline=outline, width=width)
 
 
 def render_spectrum(waves: Waves, name: str = "") -> Image.Image:
@@ -74,33 +122,20 @@ def render_spectrum(waves: Waves, name: str = "") -> Image.Image:
     font = _font(size)
     centre_x, centre_y = cols // 2, rows // 2
     for p in waves.patterns:
-        shape = draw.ellipse if p.even_over_the_picture else draw.rectangle
-        colour = tuple(int(c) for c in (HIGH if p.even_over_the_picture else LOW))
+        colour = _colour(p.even_over_the_picture)
         for sign, label in ((1, True), (-1, False)):
             cx = (centre_x + sign * p.fx * cols + 0.5) * shrink
             cy = (centre_y + sign * p.fy * rows + 0.5) * shrink
             box = [cx - half, cy - half, cx + half, cy + half]
-            shape(box, outline=WHITE, width=LINE + 2)
-            shape(box, outline=colour, width=LINE)
+            _ring(draw, box, p.even_over_the_picture, WHITE, LINE + 2)
+            _ring(draw, box, p.even_over_the_picture, colour, LINE)
             if label:
                 at = (cx + half + 3, cy - half - size * 0.6)
                 for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                     draw.text((at[0] + dx, at[1] + dy), str(p.rank), fill=WHITE, font=font)
                 draw.text(at, str(p.rank), fill=(0, 0, 0), font=font)
 
-    shown = len(waves.patterns)
-    even = sum(p.even_over_the_picture for p in waves.patterns)
-    lines = [
-        f"spectrum: {waves.count} patterns found, {shown} ringed"
-        + (f" (the list stops at {MAX_LISTED})" if waves.count > shown else ""),
-        f"round orange ring: runs evenly over the whole picture ({even}), as a machine pattern "
-        "does, and so do tiles, rows of text and fabric seen square on; "
-        f"square blue ring: not even over the picture ({shown - even}); "
-        "the same ring on the far side is the mirror",
-        "grey is the log of the power, the centre is no change across the picture and the "
-        "edge half a cycle per pixel",
-        f"the picture is not changed{(' (' + name + ')') if name else ''}",
-    ]
+    lines = legend_lines(waves, name)
     step = int(size * 1.2)
     measure = ImageDraw.Draw(Image.new("L", (1, 1)))
     longest = max(measure.textlength(text, font=font) for text in lines)

@@ -178,7 +178,11 @@ def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
         for p in waves.patterns[:LISTED_IN_LINE]:
             amplitude = p.amplitude * (scale or 1)
             where = (
-                "even over the picture" if p.even_over_the_picture else "not even over the picture"
+                "evenness not measured"
+                if p.even_over_the_picture is None
+                else "even over the picture"
+                if p.even_over_the_picture
+                else "not even over the picture"
             )
             shown.append(
                 f"{p.rank}) period {p.period:.4g} px at {p.direction:.1f} degrees, amplitude "

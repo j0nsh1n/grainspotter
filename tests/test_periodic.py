@@ -29,7 +29,7 @@ from noise_analyzer.periodic import (
     tail_of_median,
 )
 from noise_analyzer.readings import READINGS
-from noise_analyzer.spectrumimage import render_spectrum
+from noise_analyzer.spectrumimage import legend_lines, render_spectrum
 
 SUPERSAMPLE = 4
 
@@ -818,7 +818,7 @@ def test_a_wave_with_fewer_than_three_cycles_across_a_quarter_of_an_odd_picture_
     shape = (256, 513)
     luma = noise(shape, 2, 2.0) + wave(shape, 513 / 6.0, 0.0, 5.0)
     found = waves_of(luma)
-    assert found.count == 1 and not found.patterns[0].even_over_the_picture
+    assert found.count == 1 and found.patterns[0].even_over_the_picture is None
     assert "fewer than 3 cycles" in found.patterns[0].quarters[0].note
 
 
@@ -1020,7 +1020,7 @@ def test_a_wave_within_two_bins_of_its_mirror_is_read_whole_and_not_judged_by_it
     assert p.amplitude == pytest.approx(2.0, abs=4 * p.amplitude_spread + 0.15)
     # a quarter's lobe is twice as wide, and cannot tell the wave from its mirror image there
     assert (
-        not p.even_over_the_picture
+        p.even_over_the_picture is None
         and "mirror image" in p.why
         and "cannot show it running" in p.why
     )
@@ -1315,7 +1315,8 @@ def test_two_waves_nearer_than_five_bins_are_both_listed_and_their_quarters_say_
     for p in found.patterns:
         if crowded:
             assert all(q.amplitude is None for q in p.quarters)
-            assert not p.even_over_the_picture and "another pattern lies within 5 bins" in p.why
+            assert p.even_over_the_picture is None
+            assert "another pattern lies within 5 bins" in p.why
         else:
             assert all(q.amplitude is not None and q.holds for q in p.quarters)
             assert p.even_over_the_picture
@@ -1793,3 +1794,46 @@ def test_a_quarter_whose_own_frequency_is_far_from_the_pictures_says_so_and_hold
     near = np.array([fx0 + 0.1 / 128])
     held = periodic_module._quarters(luma, np.ones(shape, bool), near, np.array([fy0]), density)[0]
     assert all(q.holds for q in held)
+
+
+def crowded_pair():
+    """Two waves 3 bins apart: each is listed, and neither can be judged by its quarters."""
+    shape = (512, 512)
+    luma = (
+        noise(shape, 2, 3.0)
+        + wave(shape, 512 / 50, 0.0, 3.0)
+        + wave(shape, 512 / 53, 0.0, 3.0, 1.0)
+    )
+    return shape, luma
+
+
+def test_a_pattern_the_quarters_could_not_judge_is_neither_even_nor_not_even_in_line_and_block():
+    shape, luma = crowded_pair()
+    image = working(luma)
+    waves = analyze_waves(image)
+    assert [p.even_over_the_picture for p in waves.patterns] == [None, None]
+    line = periodic_line(waves, periodic_reading(waves, image), image)
+    assert line.count("evenness not measured") == 2 and "even over the picture" not in line
+    block = periodic_block(waves, image)
+    assert [p["even_over_the_picture"] for p in block["patterns"]] == [None, None]
+    assert all("another pattern lies within 5 bins" in p["why"] for p in block["patterns"])
+    assert "null where the quarters could not judge" in block["note"]
+
+
+def test_a_pattern_whose_evenness_was_not_measured_is_a_purple_diamond_with_its_legend():
+    shape, luma = crowded_pair()
+    found = find_waves(luma, np.zeros(shape, bool), 255.0)
+    picture = render_spectrum(found, "t.png")
+    body, _ = spectrum_body(picture, shape)
+    orange, blue = spectrum_colours(body)
+    purple = np.abs(body - np.array([128, 64, 160])).sum(axis=2) < 40
+    assert orange.sum() == 0 and blue.sum() == 0 and purple.sum() > 40
+    # a diamond's corners are at the middle of the box's sides, so the box's own corner is bare
+    ys, xs = np.nonzero(purple[: purple.shape[0] // 2])
+    assert not purple[ys.min() : ys.min() + 2, xs.min() : xs.min() + 2].all()
+    legend = " ".join(legend_lines(found, "t.png"))
+    assert "purple diamond: evenness not measured (2)" in legend
+    assert (
+        "not even over the picture (0)" in legend
+        and "runs evenly over the whole picture (0)" in legend
+    )

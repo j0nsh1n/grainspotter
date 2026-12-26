@@ -52,7 +52,9 @@ amplitude in picture units with the window and the loss of a pattern that falls 
 taken out, the height over the floor, and which other patterns are its multiples. It then
 measures the pattern again in each of the four quarters of the picture and says whether the
 amplitude and the phase hold there, to tell a pattern of the whole frame from one of a part of the
-scene. Nothing here calls a pattern a fault.
+scene. Where the quarters cannot judge a pattern (a mirror image or another pattern too near, or
+fewer than 3 cycles across a quarter) it is neither even nor not even: `even_over_the_picture`
+is None and `why` says why. Nothing here calls a pattern a fault.
 
 A real picture's spectrum is its own mirror image: a wave at f has a twin at -f, and the transform
 keeps half of them. For almost every wave that changes nothing, as the twin is far off. But a
@@ -185,7 +187,8 @@ BLIND_SPOTS = (
     "a scene that repeats (fences, bricks, fabric, blinds, halftone): it is listed as a pattern "
     "and is marked as not even over the picture when it does not hold in all four quarters; "
     "one that does hold is marked even, and so can be tiles, rows of text or fabric seen "
-    "square on as well as a machine pattern",
+    "square on as well as a machine pattern; one whose quarters cannot judge it (a mirror "
+    "image or another pattern too near, too few cycles) is marked neither way",
     "a pattern of two or three frequencies that the picture's size puts closer than 3 bins",
     "a wave at exactly half a cycle per pixel (a checkerboard, lines on every second column or "
     "row), which is seen only at its samples: its amplitude is that of the samples, the wave's "
@@ -322,7 +325,9 @@ class Pattern:
     multiple_order: int | None
     multiples: tuple[int, ...]
     quarters: tuple[Quarter, ...]
-    even_over_the_picture: bool
+    # True when it holds in all four quarters, False when it fails in one, None when the
+    # quarters could not judge it (see `why`)
+    even_over_the_picture: bool | None
     why: str
     scope: str = "whole picture"
     tiles: int = 0
@@ -1374,10 +1379,11 @@ def _refit_near(
     return fx, fy, amplitude, spread, exact
 
 
-def _verdict(quarters: tuple[Quarter, ...], axis: str | None) -> tuple[bool, str]:
-    """Whether a pattern runs evenly over the whole picture, and why."""
+def _verdict(quarters: tuple[Quarter, ...], axis: str | None) -> tuple[bool | None, str]:
+    """Whether a pattern runs evenly over the whole picture, and why; None when the quarters
+    cannot judge it, as that is no evidence that it does not."""
     if any(q.amplitude is None for q in quarters):
-        return False, (
+        return None, (
             f"its quarters cannot show it running across the whole frame: {quarters[0].note}"
         )
     failed = [q for q in quarters if not q.holds]
@@ -1624,7 +1630,8 @@ def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
         "(a fence, bricks, fabric, blinds, a halftone) or put there by a machine, and nothing "
         "here calls it a fault. even_over_the_picture says that it holds in all four quarters "
         "with the same amplitude and phase: a machine pattern does, and so do tiles, rows of "
-        "text and fabric seen square on, so it does not say where the pattern came from. "
+        "text and fabric seen square on, so it does not say where the pattern came from; it is "
+        "null where the quarters could not judge the pattern, and why says so. "
         "Broad humps are the strongest bins over the first bar that were left out of the "
         "count because they are broader than one wave or lie on a streak; a "
         "pattern that covers only part of the frame, such as a brick floor in perspective, "
