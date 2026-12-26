@@ -1664,9 +1664,9 @@ def test_the_tiles_do_not_use_the_trend_of_the_line_and_the_whole_picture_does(m
     seen = []
     real = periodic_module._find_in
 
-    def spy(spec, keep_spectrum=True, false_rate=FALSE_RATE, quarters=True, trend=True):
+    def spy(spec, keep_spectrum=True, false_rate=FALSE_RATE, quarters=True, trend=True, **kw):
         seen.append((quarters, trend))
-        return real(spec, keep_spectrum, false_rate, quarters, trend)
+        return real(spec, keep_spectrum, false_rate, quarters, trend, **kw)
 
     monkeypatch.setattr(periodic_module, "_find_in", spy)
     waves_of(noise((256, 256), 61, 3.0))

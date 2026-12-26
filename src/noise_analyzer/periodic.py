@@ -177,6 +177,9 @@ QUIET_SHARE = 0.3
 # A pattern of the second pass is the first pass's when it lies within this many bins of the
 # whole picture of a candidate that passed there.
 QUIET_MATCH = 2.5
+# A second-pass pattern on the row or column of the spectrum of a pattern more than this many
+# times as strong is left out (see `_in_shadow`).
+STRONG_RATIO = 30.0
 # The second pass is used only when its bins follow the exponential law its bars are made for, as
 # `bins_follow_the_noise_law` tests it for the first: the same slack on the shares over 3 and
 # under a quarter of the floor's mean (LAW_SLACK, and 3 scatters).
@@ -933,8 +936,9 @@ def _find_in(
     false_rate: float = FALSE_RATE,
     quarters: bool = True,
     trend: bool = True,
+    list_cap: int = MAX_LISTED,
 ) -> Waves:
-    """The patterns of a spectrum (see `_find_whole`)."""
+    """The patterns of a spectrum (see `_find_whole`); `list_cap` is how many are described."""
     rows, cols, holes = spec.rows, spec.cols, spec.holes
     data, valid, s1, s2 = spec.data, spec.valid, spec.s1, spec.s2
     power, floor_median = spec.power, spec.floor_median
@@ -1007,8 +1011,8 @@ def _find_in(
         if count:
             order = np.argsort(-(cp / floor_median[np.mod(cv, rows), cu]), kind="stable")
             crowded = _crowded(*_between_bins(power, cv, cu, rows, cols)[:2], rows, cols)
-            crowded = crowded[order[:MAX_LISTED]]
-            order = order[:MAX_LISTED]
+            crowded = crowded[order[:list_cap]]
+            order = order[:list_cap]
             patterns = _describe(
                 power, floor_median, cv[order], cu[order], reference[order], data, valid,
                 s1, s2, rows, cols, quarters, crowded,
@@ -1526,6 +1530,29 @@ def _refit_near(
     return fx, fy, amplitude, spread, exact
 
 
+def _fit_in(
+    spec: _Spectrum, fx: np.ndarray, fy: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """One real wave fitted to the windowed picture at each (fx, fy): its amplitude, the scatter
+    of that from the noise floor alone, the floor's mean there and the height the picture itself
+    has over it."""
+    rows, cols = spec.rows, spec.cols
+    v, u = _canon(
+        np.rint(fy * rows).astype(np.int64), np.rint(fx * cols).astype(np.int64), rows, cols
+    )
+    floor_here = spec.floor_median[np.mod(v, rows), u] / math.log(2)
+    plain = spec.power[np.mod(v, rows), u] / floor_here
+    wy, wx = _hann(rows), _hann(cols)
+    weight = (wy[:, None] * wx[None, :]) * spec.valid
+    sep = (wy, wx) if bool(spec.valid.all()) else None
+    z = spec.data - float((weight * spec.data).sum() / spec.s1)
+    xs, ys = np.arange(cols) - (cols - 1) / 2, np.arange(rows) - (rows - 1) / 2
+    amplitude, spread, _, _ = _fit_wave(
+        z, weight, sep, xs, ys, fx, fy, spec.s1, spec.s2, floor_here / spec.s2
+    )
+    return amplitude, spread, floor_here, plain
+
+
 def _describe_in(spec: _Spectrum, found: tuple[Pattern, ...]) -> tuple[Pattern, ...]:
     """The patterns that the second pass found, measured in the picture itself: the frequency is
     the second pass's, but the amplitude is the fit of one real wave to the windowed picture at
@@ -1541,22 +1568,10 @@ def _describe_in(spec: _Spectrum, found: tuple[Pattern, ...]) -> tuple[Pattern, 
     each ring by its own median. Whether the pattern runs evenly is said only where a quarter
     shows it: where the scene is as strong as the wave a quarter's amplitude is within its own
     scatter and holds for any wave, which is no evidence (QUARTER_SNR)."""
-    rows, cols = spec.rows, spec.cols
     fx = np.array([p.fx for p in found])
     fy = np.array([p.fy for p in found])
-    v, u = _canon(
-        np.rint(fy * rows).astype(np.int64), np.rint(fx * cols).astype(np.int64), rows, cols
-    )
-    floor_here = spec.floor_median[np.mod(v, rows), u] / math.log(2)
-    plain = spec.power[np.mod(v, rows), u] / floor_here
-    wy, wx = _hann(rows), _hann(cols)
-    weight = (wy[:, None] * wx[None, :]) * spec.valid
-    sep = (wy, wx) if bool(spec.valid.all()) else None
-    z = spec.data - float((weight * spec.data).sum() / spec.s1)
-    xs, ys = np.arange(cols) - (cols - 1) / 2, np.arange(rows) - (rows - 1) / 2
-    amplitude, spread, _, _ = _fit_wave(
-        z, weight, sep, xs, ys, fx, fy, spec.s1, spec.s2, floor_here / spec.s2
-    )
+    rows, cols = spec.rows, spec.cols
+    amplitude, spread, floor_here, plain = _fit_in(spec, fx, fy)
     own = (np.abs(2 * fx - np.round(2 * fx)) < 1e-9) & (np.abs(2 * fy - np.round(2 * fy)) < 1e-9)
     quarters = _quarters(
         spec.data, spec.valid, fx, fy, floor_here / spec.s2, own, _crowded(fx, fy, rows, cols)
@@ -2135,6 +2150,33 @@ def _near_candidate(
     return np.asarray(np.any(gap <= QUIET_MATCH, axis=1))
 
 
+def _in_shadow(
+    fx: np.ndarray,
+    fy: np.ndarray,
+    amplitude: np.ndarray,
+    strong: tuple[Pattern, ...],
+    rows: int,
+    cols: int,
+) -> np.ndarray:
+    """Which of the waves (fx, fy) of `amplitude` lie on the row or column of the spectrum (within
+    QUIET_MATCH bins in x or in y, the wave's mirror image too) of a pattern of `strong` that is
+    more than STRONG_RATIO times as strong: the second picture holds a strong wave through a
+    limit and a levelling, and what that leaves along its row and column (16 of 208 pictures with
+    one wave of 60 levels at noise 1) is not a pattern."""
+    if not strong or fx.size == 0:
+        return np.zeros(fx.size, dtype=bool)
+    sx = np.array([p.fx for p in strong])
+    sy = np.array([p.fy for p in strong])
+    power = np.array([p.amplitude for p in strong])
+    shadow = np.zeros((fx.size, len(strong)), dtype=bool)
+    for sign in (1, -1):
+        dx = np.abs(_wrap(fx[:, None] - sign * sx[None, :])) * cols
+        dy = np.abs(_wrap(fy[:, None] - sign * sy[None, :])) * rows
+        shadow |= (dx <= QUIET_MATCH) | (dy <= QUIET_MATCH)
+    shadow &= power[None, :] > STRONG_RATIO * amplitude[:, None]
+    return np.asarray(shadow.any(axis=1))
+
+
 def _with_quiet(
     whole: Waves, spec: _Spectrum, picture: np.ndarray, left_out: np.ndarray, rate: float
 ) -> Waves:
@@ -2144,13 +2186,21 @@ def _with_quiet(
     A pattern counts when either pass finds it, and is listed once with the pass that found it
     (both, when the second pass has a candidate within QUIET_MATCH bins of it). The second pass
     is used only when its bins follow the exponential law (see `quiet` and `QUIET_LAW`); a
-    pattern it finds is measured in the picture itself (`_describe_in`) and is no longer named
-    among the narrow peaks that the line test turned away.
+    pattern it finds is measured in the picture itself (`_describe_in`), is left out when it lies
+    on the row or column of one that is much stronger (`_in_shadow`), and is no longer named
+    among the narrow peaks that the line test turned away. The count is over all patterns of
+    both passes, and the list holds the MAX_LISTED strongest of them.
     """
     second = _spectrum(picture, left_out)
     if isinstance(second, Waves):
         return replace(whole, quiet_reason=second.reason)
-    found = _find_in(second, keep_spectrum=False, false_rate=rate, quarters=False)
+    found = _find_in(
+        second,
+        keep_spectrum=False,
+        false_rate=rate,
+        quarters=False,
+        list_cap=MAX_LISTED + min(whole.count, 3 * MAX_LISTED),
+    )
     shares = replace(
         whole,
         quiet_ran=True,
@@ -2166,16 +2216,33 @@ def _with_quiet(
             quiet_reason="its bins do not follow the exponential law its bars are made for",
         )
     rows, cols = spec.rows, spec.cols
-    at = found.passed_at
-    new_at = (
-        ~_near_candidate(at[:, 0], at[:, 1], whole.passed_at, rows, cols)
-        if at is not None and at.size
-        else np.zeros(0, dtype=bool)
-    )
+    at = found.passed_at if found.passed_at is not None else np.zeros((0, 2))
+    first_at = whole.passed_at if whole.passed_at is not None else np.zeros((0, 2))
+    new_at = ~_near_candidate(at[:, 0], at[:, 1], first_at, rows, cols)
+    if new_at.any():
+        own = _fit_in(spec, at[new_at, 0], at[new_at, 1])[0]
+        new_at[new_at] = ~_in_shadow(at[new_at, 0], at[new_at, 1], own, whole.patterns, rows, cols)
     fresh = tuple(
         p
         for p in found.patterns
-        if not _near_candidate(np.array([p.fx]), np.array([p.fy]), whole.passed_at, rows, cols)[0]
+        if not _near_candidate(np.array([p.fx]), np.array([p.fy]), first_at, rows, cols)[0]
+    )
+    described = _describe_in(spec, fresh) if fresh else ()
+    described = tuple(
+        p
+        for p, hidden in zip(
+            described,
+            _in_shadow(
+                np.array([p.fx for p in described]),
+                np.array([p.fy for p in described]),
+                np.array([p.amplitude for p in described]),
+                whole.patterns,
+                rows,
+                cols,
+            ),
+            strict=True,
+        )
+        if not hidden
     )
     first_fx = np.array([p.fx for p in whole.patterns])
     first_fy = np.array([p.fy for p in whole.patterns])
@@ -2184,8 +2251,8 @@ def _with_quiet(
         replace(p, found_by=BOTH) if both else p
         for p, both in zip(whole.patterns, seen_by_both, strict=True)
     ]
-    if fresh:
-        listed = _linked([*listed, *_describe_in(spec, fresh)], rows, cols)
+    if described:
+        listed = _linked(_strongest([*listed, *described])[:MAX_LISTED], rows, cols)
     kept_away = tuple(
         h
         for h in whole.turned_away
@@ -2196,13 +2263,19 @@ def _with_quiet(
         shares,
         patterns=tuple(listed[:MAX_LISTED]),
         count=whole.count + only,
-        passed_at=np.concatenate([whole.passed_at, at[new_at]])
-        if at is not None and whole.passed_at is not None
-        else whole.passed_at,
+        passed_at=np.concatenate([first_at, at[new_at]]),
         turned_away=kept_away,
         turned_away_count=len(kept_away),
         quiet_only=only,
-        quiet_both=int(seen_by_both.sum()),
+        quiet_both=int(_near_candidate(first_at[:, 0], first_at[:, 1], at, rows, cols).sum()),
+    )
+
+
+def _strongest(patterns: list[Pattern]) -> list[Pattern]:
+    """The patterns, the strongest first, by the height each has in the picture itself."""
+    return sorted(
+        patterns,
+        key=lambda p: -(p.height if p.plain_height is None else p.plain_height),
     )
 
 

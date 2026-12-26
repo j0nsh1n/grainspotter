@@ -65,6 +65,11 @@ SMOOTH_ORDER = 8
 BIG_PICTURE = 4_000_000
 # The spread is read from about this many values.
 SPREAD_VALUES = 250_000
+# When more than this share of the valid pixels hold one value (a flat picture stored in whole
+# levels, noise under about 0.7 level) the median of the absolute values is that value's distance
+# from the mean and the spread measures only the ripple that the levelling leaves, not the noise:
+# 17 of 200 such pictures at noise 0.5 gave a false pattern. No second picture is made of them.
+ONE_VALUE_SHARE = 0.5
 # 0.6745 is the median of the absolute value of a standard normal.
 MAD_TO_SPREAD = 0.6745
 
@@ -110,7 +115,8 @@ def quiet_picture(
     their root mean square.
 
     Returns (None, reason, None) for a picture that this cannot be done to: a side under
-    MIN_SIDE, no valid pixel, or no variation. The last value is the spread over the root mean
+    MIN_SIDE, no valid pixel, more than ONE_VALUE_SHARE of the valid pixels on one value, or no
+    variation. The last value is the spread over the root mean
     square of the first levelled values: 1 for a normal field and less when detail makes a few
     values loud, which is the picture this pass is for.
     """
@@ -119,7 +125,11 @@ def quiet_picture(
         return None, f"a side under {MIN_SIDE} pixels", None
     if not valid.any():
         return None, "no valid pixel", None
-    mean = float(luma[valid].mean())
+    seen = luma[valid]
+    sample = seen[:: max(1, int(math.sqrt(seen.size / SPREAD_VALUES)) ** 2)]
+    if np.unique(sample, return_counts=True)[1].max() > ONE_VALUE_SHARE * sample.size:
+        return None, f"more than {ONE_VALUE_SHARE:.0%} of the valid pixels hold one value", None
+    mean = float(seen.mean())
     data = np.where(valid, luma, mean).astype(np.float32) - np.float32(mean)
     data -= _smooth_part(data)
     window = (_taper(h)[:, None] * _taper(w)[None, :]).astype(np.float32)

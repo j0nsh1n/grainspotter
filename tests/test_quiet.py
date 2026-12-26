@@ -6,6 +6,8 @@ patterns.
 """
 
 import math
+from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -24,7 +26,7 @@ from noise_analyzer.periodic import (
     periodic_block,
     periodic_reading,
 )
-from noise_analyzer.quiet import quiet_picture
+from noise_analyzer.quiet import ONE_VALUE_SHARE, quiet_picture
 
 PERIOD, ANGLE = 17.0, 30.0
 
@@ -469,3 +471,173 @@ def test_a_quiet_pattern_that_a_quarter_cannot_judge_is_neither_even_nor_uneven(
     found = find_waves(luma, np.zeros(luma.shape, bool), 255.0, keep_spectrum=False)
     (pattern,) = at_period(found)
     assert pattern.even_over_the_picture is None and "own scatters" in pattern.why
+
+
+# --- pictures of whole levels, and strong waves ---------------------------------------------------
+
+
+def one_value_picture(share, seed=1, shape=(96, 128)):
+    """Noise of 5 levels, `share` of the pixels (chosen at random) held at exactly 100."""
+    g = np.random.default_rng(seed)
+    luma = np.round(100 + 5 * g.standard_normal(shape))
+    luma[g.random(shape) < share] = 100.0
+    luma[0, 0] = 90.0
+    return luma
+
+
+def test_a_picture_with_over_half_the_pixels_on_one_value_has_no_second_picture_and_says_so():
+    valid = np.ones((96, 128), bool)
+    out, reason, body = quiet_picture(one_value_picture(0.6), valid)
+    assert out is None and body is None
+    assert reason == f"more than {ONE_VALUE_SHARE:.0%} of the valid pixels hold one value"
+    # a little under the share, the second picture is made as before
+    out, reason, _ = quiet_picture(one_value_picture(0.3), valid)
+    assert out is not None and reason is None
+
+
+def test_the_share_is_counted_over_the_valid_pixels_only():
+    luma = one_value_picture(0.0)
+    valid = np.ones(luma.shape, bool)
+    luma[:, :80] = 100.0
+    valid[:, :80] = False
+    assert quiet_picture(luma, valid)[0] is not None
+
+
+@pytest.mark.parametrize("sigma", [0.35, 0.5])
+def test_rounded_flat_noise_of_a_fraction_of_a_level_gets_no_second_search_and_no_pattern(sigma):
+    # round(100 + sigma x noise): over half of the pixels hold the value 100, so the spread of the
+    # levelled picture would be that of the levelling's own ripple and not of the noise
+    shape = (128, 160)
+    counts, ran = [], 0
+    for seed in range(30):
+        luma = np.round(100 + sigma * noise(shape, 500 + seed, 1.0, 0.0))
+        found = find_waves(luma, np.zeros(shape, bool), 255.0, keep_spectrum=False)
+        counts.append(found.count)
+        ran += found.quiet_ran
+    assert ran == 0 and sum(counts) == 0
+    assert "hold one value" in found.quiet_reason
+
+
+def test_rounded_noise_of_one_level_still_gets_the_second_search():
+    shape = (128, 160)
+    luma = np.round(100 + noise(shape, 3, 1.0, 0.0))
+    found = find_waves(luma, np.zeros(shape, bool), 255.0, keep_spectrum=False)
+    assert found.quiet_ran and found.count == 0
+
+
+def test_the_reading_says_why_a_picture_of_few_values_had_no_second_search():
+    luma = np.round(100 + 0.4 * noise((128, 160), 8, 1.0, 0.0))
+    image = working(luma)
+    found = analyze_waves(image)
+    assert not found.quiet_ran
+    reading = periodic_reading(found, image)
+    assert "hold one value" in reading.details["second_pass_not_run_because"]
+
+
+def strong_wave_picture(seed, waves=1, shape=(256, 384)):
+    """Noise of 1 and `waves` plane waves (one of 20 to 100 levels, or two of 20)."""
+    g = np.random.default_rng(3000 + seed)
+    yy, xx = grid(shape)
+    luma = 128 + g.standard_normal(shape)
+    planted = []
+    for _ in range(waves):
+        a = g.uniform(20, 100) if waves == 1 else 20.0
+        f, theta = g.uniform(0.03, 0.3), g.uniform(0, np.pi)
+        fx, fy = f * math.cos(theta), f * math.sin(theta)
+        luma = luma + a * np.cos(2 * np.pi * (fx * xx + fy * yy) + g.uniform(0, 6))
+        planted.append((fx, fy))
+    return luma, planted
+
+
+@pytest.mark.parametrize("seed, waves", [(23, 1), (26, 1), (5, 2)])
+def test_strong_waves_leave_no_extra_pattern_on_their_own_row_or_column(seed, waves):
+    # these seeds gave a second-pass pattern beside the wave (4, 2 and 3 patterns for 1, 1, 2 waves)
+    luma, planted = strong_wave_picture(seed, waves)
+    found = find_waves(luma, np.zeros(luma.shape, bool), 255.0, keep_spectrum=False)
+    assert found.count == waves and found.quiet_only == 0 and len(found.patterns) == waves
+    for fx, fy in planted:
+        assert any(
+            abs(abs(p.fx) - abs(fx)) * 384 < 2 and abs(abs(p.fy) - abs(fy)) * 256 < 2
+            for p in found.patterns
+        )
+
+
+def test_without_the_shadow_rule_the_same_strong_wave_gives_an_extra_pattern(monkeypatch):
+    monkeypatch.setattr(periodic_module, "STRONG_RATIO", 1e12)
+    luma, _ = strong_wave_picture(23)
+    found = find_waves(luma, np.zeros(luma.shape, bool), 255.0, keep_spectrum=False)
+    assert found.count > 1 and found.quiet_only >= 1
+
+
+def shadow_of(fx, fy, amplitude, strong_amplitude=60.0):
+    strong = (SimpleNamespace(fx=0.1, fy=0.05, amplitude=strong_amplitude),)
+    return periodic_module._in_shadow(
+        np.array([fx]), np.array([fy]), np.array([amplitude]), strong, 256, 384
+    )[0]
+
+
+def test_a_wave_within_2_and_a_half_bins_of_the_row_or_column_of_a_far_stronger_one_is_in_shadow():
+    bin_x, bin_y = 1 / 384, 1 / 256
+    # on the strong wave's column (same fx), anywhere along it, and on its row (same fy)
+    assert shadow_of(0.1 + 2 * bin_x, 0.3, 1.0)
+    assert shadow_of(-0.3, 0.05 - 2 * bin_y, 1.0)
+    # the mirror image: the strong wave also stands at (-0.1, -0.05)
+    assert shadow_of(-0.1, 0.2, 1.0)
+    assert shadow_of(0.2, -0.05 + 2 * bin_y, 1.0)
+    # 3 bins from both the row and the column: a wave of its own
+    assert not shadow_of(0.1 + 3 * bin_x, 0.05 + 3 * bin_y, 1.0)
+    assert not shadow_of(0.2, 0.3, 1.0)
+
+
+def test_a_wave_is_in_shadow_only_of_one_more_than_30_times_as_strong():
+    assert shadow_of(0.1, 0.3, 1.9, strong_amplitude=60.0)
+    assert not shadow_of(0.1, 0.3, 2.1, strong_amplitude=60.0)
+    assert not shadow_of(0.1, 0.3, 1.0, strong_amplitude=20.0)
+
+
+def test_with_no_strong_pattern_nothing_is_in_shadow():
+    out = periodic_module._in_shadow(np.array([0.1]), np.array([0.1]), np.array([1.0]), (), 64, 64)
+    assert not out.any()
+
+
+# --- more patterns than the list holds ---------------------------------------------------------
+
+
+def test_with_more_patterns_than_the_list_holds_the_count_and_the_both_share_cover_all(monkeypatch):
+    # two loud stripes, found by both searches, and a hidden one that only the second search finds,
+    # for a list of one. The hidden one is made the strongest by the height it is given in the
+    # picture itself, as a strong second-search pattern would be.
+    monkeypatch.setattr(periodic_module, "MAX_LISTED", 1)
+    # the first search lists one pattern too (its default is bound when the module is read)
+    find_in = periodic_module._find_in
+    monkeypatch.setattr(
+        periodic_module,
+        "_find_in",
+        lambda spec, *a, list_cap=1, **kw: find_in(spec, *a, list_cap=list_cap, **kw),
+    )
+    real = periodic_module._describe_in
+    monkeypatch.setattr(
+        periodic_module,
+        "_describe_in",
+        lambda spec, fresh: tuple(replace(p, plain_height=1e9) for p in real(spec, fresh)),
+    )
+    shape = (256, 320)
+    luma = (
+        disc_scene(2)
+        + stripe(shape, 12.0, 11.0, 70.0)
+        + stripe(shape, 20.0, 23.0, 140.0)
+        + stripe(shape, 4.5)
+    )
+    found = find_waves(luma, np.zeros(shape, bool), 255.0, keep_spectrum=False)
+    assert found.count == 3 and found.quiet_only == 1
+    # both loud stripes count as found by both, though the list holds one pattern
+    assert found.quiet_both == 2
+    assert [p.found_by for p in found.patterns] == ["quiet"]
+
+
+def test_the_list_holds_the_strongest_of_both_searches_and_not_the_first_searchs_first():
+    weak_plain = SimpleNamespace(height=5.0, plain_height=None, found_by="plain")
+    strong_quiet = SimpleNamespace(height=9.0, plain_height=40.0, found_by="quiet")
+    middle = SimpleNamespace(height=20.0, plain_height=20.0, found_by="both")
+    order = periodic_module._strongest([weak_plain, strong_quiet, middle])
+    assert order == [strong_quiet, middle, weak_plain]
