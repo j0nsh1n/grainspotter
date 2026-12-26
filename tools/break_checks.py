@@ -1498,6 +1498,17 @@ BREAKS = [
     ('missing: no reason from the failed checks', [(C, '    failed = [plain_of(c.name) for c in result.checks if not c.passed]\n    return "; ".join(failed) or "no reason given"', '    return "no reason given"')]),
     ('missing: the reading\'s own reason is not used', [(C, '    reason = result.details.get("reason")\n    if reason:\n        return str(reason)\n', '')]),
     ('missing: the report does not say what no value means', [(CK, 'A reading with no value was not measured', 'A reading with a value was measured')]),
+    # the pictures are said to lie on each other (aligned=True, --aligned)
+    ('aligned: the limit on the measured shift is 0.5 pixel, not 0.05', [(CMP, "LINED_UP_SHIFT = 0.05\n", "LINED_UP_SHIFT = 0.5\n")]),
+    ('aligned: the scatter of the shift widens nothing', [(CMP, "LINED_UP_SCATTERS = 3.0\n", "LINED_UP_SCATTERS = 0.0\n")]),
+    ('aligned: the movement across parallel bands is not judged', [(CMP, "    if isinstance(across, float):\n", "    if False:\n")]),
+    ('aligned: pictures that do not correlate pass', [(CMP, "    if correlation is not None and correlation.value is not None and not correlation.passed:\n", "    if False:\n")]),
+    ('aligned: a shift that could not be measured fails the check', [(CMP, '    if not cases:\n        return Check(\n            "lined_up_as_said",\n            True,', '    if not cases:\n        return Check(\n            "lined_up_as_said",\n            False,')]),
+    ('aligned: the added noise has no check of the user\'s word', [(CMP, "    if alignment.said:\n        # Only the check", "    if False:\n        # Only the check")]),
+    ('aligned: the shift readings give the zero the readers use', [(CMP, "    if alignment.measured is not None:\n        alignment = alignment.measured\n    results = []", "    results = []")]),
+    ('aligned: the readers get the spectra of the crop at the measured step', [(CMP, "    spectra = measured.spectra if measured.whole == (0, 0) else None\n", "    spectra = measured.spectra\n")]),
+    ('aligned: the report does not say the user aligned the pictures', [(CMP, '    if aligned:\n        block["aligned_by_the_user"] = True\n', "")]),
+    ('aligned: the option works without a reference', [(C, "    if args.aligned and args.reference is None:\n", "    if False:\n")]),
 ]  # fmt: skip
 
 
