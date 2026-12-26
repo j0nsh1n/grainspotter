@@ -16,7 +16,7 @@ from noise_analyzer.image import WorkingImage, load_image
 from noise_analyzer.localmap import LocalNoise, local_noise_block
 from noise_analyzer.mapimage import grey_picture, render_map, render_noise_map
 from noise_analyzer.patches import DIM, Patches, patches_block
-from noise_analyzer.periodic import Waves, periodic_block
+from noise_analyzer.periodic import QUIET, Waves, periodic_block
 from noise_analyzer.report import analyze_all, build_report, write_report
 from noise_analyzer.result import Result
 from noise_analyzer.spectrumimage import render_spectrum
@@ -184,12 +184,18 @@ def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
                 if p.even_over_the_picture
                 else "not even over the picture"
             )
+            by = ", found by the second pass" if p.found_by == QUIET else ""
             shown.append(
                 f"{p.rank}) period {p.period:.4g} px at {p.direction:.1f} degrees, amplitude "
-                f"{amplitude:.3g}{unit}, {p.height:.3g} times the floor, {where}"
+                f"{amplitude:.3g}{unit}, {p.height:.3g} times the floor, {where}{by}"
             )
         more = waves.count - len(shown)
         tail = f"; and {more} more in the report" if more > 0 else ""
+        if waves.quiet_only:
+            tail += (
+                f"; {waves.quiet_only} found by the second pass only "
+                "(the scene's loud places held down)"
+            )
         head = f"repeating patterns: {waves.count} found; " + "; ".join(shown) + tail
     return f"{head}; a check failed ({', '.join(failed)})" if failed else head
 

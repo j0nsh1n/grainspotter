@@ -110,7 +110,7 @@ READINGS: dict[str, Reading] = {
         "scores best",
     ),
     "periodic_peaks": Reading(
-        2,
+        3,
         "judge",
         "a count of bins over a bar, which changes in whole patterns and has no slope, and a "
         "picture with its patterns smoothed out or its fine detail blurred scores best",

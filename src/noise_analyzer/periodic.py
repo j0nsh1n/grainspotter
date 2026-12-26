@@ -76,6 +76,7 @@ from typing import Any
 import numpy as np
 
 from noise_analyzer.image import WorkingImage
+from noise_analyzer.quiet import quiet_picture
 from noise_analyzer.result import Check, Result
 
 # False patterns allowed per picture of white noise.
@@ -168,6 +169,29 @@ SCAN_STEPS = 3
 # of a quarter apart, where a quarter's window cannot tell them apart: it sees the beat of the two.
 CROWD_BINS = 5.0
 
+# The second pass (the picture with the scene's loud places held down, see `quiet`) spends this
+# share of the chance that the whole picture is given, the first pass the rest: a false pattern
+# of the whole picture is one of either pass, so the two chances add up to what the whole picture
+# is given (WHOLE_SHARE of FALSE_RATE), whatever the two share.
+QUIET_SHARE = 0.3
+# A pattern of the second pass is the first pass's when it lies within this many bins of the
+# whole picture of a candidate that passed there.
+QUIET_MATCH = 2.5
+# The second pass is used only when its bins follow the exponential law its bars are made for, as
+# `bins_follow_the_noise_law` tests it for the first: the same slack on the shares over 3 and
+# under a quarter of the floor's mean (LAW_SLACK, and 3 scatters).
+QUIET_LAW = 1.0
+# A quarter shows that a second-pass pattern runs evenly only when its amplitude is this many
+# times its own scatter: the scene's power at the pattern's place is as strong as the pattern, and
+# a quarter whose amplitude is within the scatter would hold for any wave.
+QUARTER_SNR = 3.0
+# The second pass is left out when more than this share of the pixels is invalid or clipped
+# (a limit holds the limit and not the scene, so a stripe is not in it).
+MAX_QUIET_HOLES = 0.3
+PLAIN = "plain"
+QUIET = "quiet"
+BOTH = "both"
+
 # The two scopes a pattern of the tiles can have.
 PART = "part of the picture"
 MANY = "many tiles, not confirmed as one wave of the picture"
@@ -175,7 +199,9 @@ MANY = "many tiles, not confirmed as one wave of the picture"
 BLIND_SPOTS = (
     "a pattern slower than 6 cycles across the picture (the longest period found is a sixth "
     "of the width along x, or of the height along y, and a sixth of a tile's 64 pixels, 10.7, "
-    "for a part of the frame), which is left to the scene",
+    "for a part of the frame), which is left to the scene; the second pass takes the gentlest "
+    "gradients of the picture out first (the lowest 8 cosines across each side), so a pattern "
+    "of fewer cycles than that is found by the first pass alone",
     "a pattern that lies along a straight edge's streak, a line through the centre of the "
     "spectrum, where the second test cannot tell it from the edge",
     "two patterns less than 3 bins apart, which merge into one",
@@ -183,7 +209,12 @@ BLIND_SPOTS = (
     "under the bar though it is clear to the eye",
     "a wave that is weaker than the scene's own power at its place in the spectrum, as a wave of "
     "the size of the noise is over fine texture, clouds or small marks at 10 to 40 pixels: no bar "
-    "tells it from the scene, and the count then lacks it",
+    "tells it from the scene, and the count then lacks it; the second pass finds it only when the "
+    "scene is loud in a few places and quiet in the rest, as detail on a calm ground is",
+    "texture that covers the whole picture with the stripe's own spacing (grass, cloth, tiles, "
+    "fine print over all of the frame): the second pass has no quiet place to see the stripe in, "
+    "and it levels the picture by the texture's own power, so a stripe at the texture's own "
+    "strength is left out of the count",
     "a scene that repeats (fences, bricks, fabric, blinds, halftone): it is listed as a pattern "
     "and is marked as not even over the picture when it does not hold in all four quarters; "
     "one that does hold is marked even, and so can be tiles, rows of text or fabric seen "
@@ -334,6 +365,12 @@ class Pattern:
     region: tuple[int, int, int, int] | None = None
     period_low: float | None = None
     period_high: float | None = None
+    # Which pass found it: "plain" (the spectrum of the picture), "quiet" (the spectrum of the
+    # picture with the scene's loud places held down) or "both"; and, for a quiet one, the height
+    # over the floor that the picture itself has at its place (the first search left it out: under
+    # its bar, or, where it is over it, by the line test, as a straight edge's streak).
+    found_by: str = PLAIN
+    plain_height: float | None = None
 
 
 @dataclass(frozen=True)
@@ -388,6 +425,20 @@ class Waves:
     # and the strongest MAX_TURNED_AWAY of them.
     turned_away_count: int = 0
     turned_away: tuple[Hump, ...] = ()
+    # The second pass: whether it was searched, why not (or why it was not used), the patterns
+    # that only it found and that both found, the chance it was given, its first bar, the shares
+    # of its bins over 3 and under a quarter of the floor's mean with their number (the law of
+    # its bins), and how much of a normal field its values were (see `quiet.quiet_picture`).
+    quiet_ran: bool = False
+    quiet_reason: str | None = None
+    quiet_only: int = 0
+    quiet_both: int = 0
+    quiet_chance: float = 0.0
+    quiet_bar_first: float | None = None
+    quiet_share_high: float | None = None
+    quiet_share_low: float | None = None
+    quiet_shares_n: int = 0
+    quiet_body: float | None = None
 
 
 def _empty(height: int, width: int, reason: str, holes: float = 0.0, bins: int = 0) -> Waves:
@@ -793,19 +844,29 @@ def _signed(v: np.ndarray, rows: int) -> np.ndarray:
     return np.where(v > (rows - 1) // 2, v - rows, v)
 
 
-def _find_whole(
-    luma: np.ndarray,
-    invalid: np.ndarray,
-    white: float,
-    keep_spectrum: bool = True,
-    false_rate: float = FALSE_RATE,
-    quarters: bool = True,
-    trend: bool = True,
-) -> Waves:
-    """The patterns that run across the whole of a picture, `luma` in file units with `invalid`
-    marking pixels to leave out. `false_rate` is the chance of a false pattern in a picture of
-    white noise, `quarters` says whether each pattern is measured again in the four quarters and
-    `trend` whether the line test may also judge a candidate against the trend of its line.
+@dataclass(frozen=True)
+class _Spectrum:
+    """The windowed spectrum of one picture and the floor under it, which a search of the whole
+    picture and the description of a pattern both need."""
+
+    rows: int
+    cols: int
+    holes: float
+    bins: int
+    data: np.ndarray = field(repr=False)
+    valid: np.ndarray = field(repr=False)
+    s1: float
+    s2: float
+    power: np.ndarray = field(repr=False)
+    floor_median: np.ndarray = field(repr=False)
+    least: int
+    independent: int
+    blocks: int
+
+
+def _spectrum(luma: np.ndarray, invalid: np.ndarray) -> _Spectrum | Waves:
+    """The spectrum and floor of a picture, `luma` in file units with `invalid` marking pixels to
+    leave out; or the `Waves` that says why there is no floor.
 
     A picture of constant brightness, with fewer than MIN_INDEPENDENT independent bins, or one
     with more than MAX_HOLES of its pixels invalid, gets no floor and so no patterns.
@@ -835,7 +896,44 @@ def _find_whole(
     if not np.any(medians > 0):
         return _empty(rows, cols, "the picture does not vary", holes, bins)
     floor_median = _floor_median(medians, centre_v, centre_u, rows, cols)
+    return _Spectrum(
+        rows, cols, holes, bins, data, valid, s1, s2, power, floor_median, least, independent,
+        blocks,
+    )  # fmt: skip
 
+
+def _find_whole(
+    luma: np.ndarray,
+    invalid: np.ndarray,
+    white: float,
+    keep_spectrum: bool = True,
+    false_rate: float = FALSE_RATE,
+    quarters: bool = True,
+    trend: bool = True,
+) -> Waves:
+    """The patterns that run across the whole of a picture, `luma` in file units with `invalid`
+    marking pixels to leave out. `false_rate` is the chance of a false pattern in a picture of
+    white noise, `quarters` says whether each pattern is measured again in the four quarters and
+    `trend` whether the line test may also judge a candidate against the trend of its line.
+    """
+    spec = _spectrum(luma, invalid)
+    if isinstance(spec, Waves):
+        return spec
+    return _find_in(spec, keep_spectrum, false_rate, quarters, trend)
+
+
+def _find_in(
+    spec: _Spectrum,
+    keep_spectrum: bool = True,
+    false_rate: float = FALSE_RATE,
+    quarters: bool = True,
+    trend: bool = True,
+) -> Waves:
+    """The patterns of a spectrum (see `_find_whole`)."""
+    rows, cols, holes = spec.rows, spec.cols, spec.holes
+    data, valid, s1, s2 = spec.data, spec.valid, spec.s1, spec.s2
+    power, floor_median = spec.power, spec.floor_median
+    least, independent, blocks = spec.least, spec.independent, spec.blocks
     half = cols // 2 + 1
     v_all = _signed(np.arange(rows), rows)
     radius2 = v_all[:, None] ** 2 + np.arange(half)[None, :] ** 2
@@ -1274,6 +1372,52 @@ def _between_bins(
     return (u + delta_u) / cols, (v + delta_v) / rows, delta_u, delta_v
 
 
+def _multiples(
+    fx: np.ndarray, fy: np.ndarray, rows: int, cols: int
+) -> tuple[list[int | None], list[int | None]]:
+    """For each pattern the number (position + 1) of the slowest one that it is a multiple of, if
+    any, and the order of the multiple."""
+    k = fx.size
+    radius = np.hypot(fx, fy)
+    multiple_of: list[int | None] = [None] * k
+    order_of: list[int | None] = [None] * k
+    for j in range(k):
+        best: tuple[float, int, int] | None = None
+        for i in range(k):
+            if i == j or radius[i] >= radius[j]:
+                continue
+            for m in range(2, 9):
+                for sign in (1, -1):
+                    gap = math.hypot(
+                        (fx[j] - sign * m * fx[i]) * cols, (fy[j] - sign * m * fy[i]) * rows
+                    )
+                    if gap <= MULTIPLE_TOLERANCE + 0.1 * m and (
+                        best is None or radius[i] < best[0]
+                    ):
+                        best = (float(radius[i]), i, m)
+        if best is not None:
+            multiple_of[j], order_of[j] = best[1] + 1, best[2]
+    return multiple_of, order_of
+
+
+def _linked(patterns: list[Pattern], rows: int, cols: int) -> list[Pattern]:
+    """The patterns, ranked by their place in the list, with each one's multiples found again
+    among them all."""
+    ranked = [replace(p, rank=i + 1) for i, p in enumerate(patterns)]
+    fx = np.array([p.fx for p in ranked])
+    fy = np.array([p.fy for p in ranked])
+    multiple_of, order_of = _multiples(fx, fy, rows, cols)
+    return [
+        replace(
+            p,
+            multiple_of=multiple_of[j],
+            multiple_order=order_of[j],
+            multiples=tuple(i + 1 for i in range(len(ranked)) if multiple_of[i] == j + 1),
+        )
+        for j, p in enumerate(ranked)
+    ]
+
+
 def _describe(
     power: np.ndarray,
     floor_median: np.ndarray,
@@ -1310,24 +1454,7 @@ def _describe(
 
     k = v.size
     radius = np.hypot(fx, fy)
-    multiple_of: list[int | None] = [None] * k
-    order_of: list[int | None] = [None] * k
-    for j in range(k):
-        best: tuple[float, int, int] | None = None
-        for i in range(k):
-            if i == j or radius[i] >= radius[j]:
-                continue
-            for m in range(2, 9):
-                for sign in (1, -1):
-                    gap = math.hypot(
-                        (fx[j] - sign * m * fx[i]) * cols, (fy[j] - sign * m * fy[i]) * rows
-                    )
-                    if gap <= MULTIPLE_TOLERANCE + 0.1 * m and (
-                        best is None or radius[i] < best[0]
-                    ):
-                        best = (float(radius[i]), i, m)
-        if best is not None:
-            multiple_of[j], order_of[j] = best[1] + 1, best[2]
+    multiple_of, order_of = _multiples(fx, fy, rows, cols)
     patterns = []
     for j in range(k):
         direction = _direction(float(fx[j]), float(fy[j]))
@@ -1394,6 +1521,74 @@ def _refit_near(
     return fx, fy, amplitude, spread, exact
 
 
+def _describe_in(spec: _Spectrum, found: tuple[Pattern, ...]) -> tuple[Pattern, ...]:
+    """The patterns that the second pass found, measured in the picture itself: the frequency is
+    the second pass's, but the amplitude is the fit of one real wave to the windowed picture at
+    that frequency, its scatter and the four quarters come from the picture's own floor, and its
+    height is what the picture itself has there (the first pass left it out, under its bar or by
+    the line test).
+
+    The scatter is that of the noise floor alone: the scene's own power at that place adds to the
+    amplitude and is not in it (a planted 4.5 was measured from 3.7 to 5.4 with a scatter of 0.2).
+
+    The levelled and limited picture has the pattern's frequency and not its amplitude: the limit
+    takes some of a wave's power in the places where the scene is loud, and the levelling scales
+    each ring by its own median. Whether the pattern runs evenly is said only where a quarter
+    shows it: where the scene is as strong as the wave a quarter's amplitude is within its own
+    scatter and holds for any wave, which is no evidence (QUARTER_SNR)."""
+    rows, cols = spec.rows, spec.cols
+    fx = np.array([p.fx for p in found])
+    fy = np.array([p.fy for p in found])
+    v, u = _canon(
+        np.rint(fy * rows).astype(np.int64), np.rint(fx * cols).astype(np.int64), rows, cols
+    )
+    floor_here = spec.floor_median[np.mod(v, rows), u] / math.log(2)
+    plain = spec.power[np.mod(v, rows), u] / floor_here
+    wy, wx = _hann(rows), _hann(cols)
+    weight = (wy[:, None] * wx[None, :]) * spec.valid
+    sep = (wy, wx) if bool(spec.valid.all()) else None
+    z = spec.data - float((weight * spec.data).sum() / spec.s1)
+    xs, ys = np.arange(cols) - (cols - 1) / 2, np.arange(rows) - (rows - 1) / 2
+    amplitude, spread, _, _ = _fit_wave(
+        z, weight, sep, xs, ys, fx, fy, spec.s1, spec.s2, floor_here / spec.s2
+    )
+    own = (np.abs(2 * fx - np.round(2 * fx)) < 1e-9) & (np.abs(2 * fy - np.round(2 * fy)) < 1e-9)
+    quarters = _quarters(
+        spec.data, spec.valid, fx, fy, floor_here / spec.s2, own, _crowded(fx, fy, rows, cols)
+    )
+    out = []
+    for j, p in enumerate(found):
+        even, why = _verdict(quarters[j], p.along_axis)
+        weak = [
+            q
+            for q in quarters[j]
+            if q.amplitude is not None and q.amplitude < QUARTER_SNR * (q.spread or 0.0)
+        ]
+        if even and weak:
+            even, why = (
+                None,
+                (
+                    f"in the {', '.join(q.name for q in weak)} quarter "
+                    f"the amplitude is under {QUARTER_SNR:g} of its own scatters, as the scene's "
+                    "power at this place is as strong as the pattern, so the quarters cannot "
+                    "show whether it runs evenly"
+                ),
+            )
+        out.append(
+            replace(
+                p,
+                amplitude=float(amplitude[j]),
+                amplitude_spread=float(spread[j]),
+                quarters=quarters[j],
+                even_over_the_picture=even,
+                why=f"found by the second pass, which holds the scene's loud places down; {why}",
+                found_by=QUIET,
+                plain_height=float(plain[j]),
+            )
+        )
+    return tuple(out)
+
+
 def _verdict(quarters: tuple[Quarter, ...], axis: str | None) -> tuple[bool | None, str]:
     """Whether a pattern runs evenly over the whole picture, and why; None when the quarters
     cannot judge it, as that is no evidence that it does not."""
@@ -1424,7 +1619,55 @@ def _in_levels(image: WorkingImage) -> float | None:
 
 def analyze_waves(image: WorkingImage) -> Waves:
     """The patterns of a working image."""
-    return find_waves(image.luma, image.invalid, image.white)
+    return find_waves(image.luma, image.invalid, image.white, clipped=image.at_low | image.at_high)
+
+
+def _law_room(wanted: float, n: int, slack: float) -> float:
+    return wanted * slack + 3 * math.sqrt(wanted * (1 - wanted) / n)
+
+
+def _law_text(high: float, low: float, wanted_high: float, wanted_low: float, n: int) -> str:
+    return (
+        f"{high:.1%} of the {n} independent bins lie over 3 times the floor's mean; "
+        f"{low:.1%} lie under a quarter of it; honest noise gives {wanted_high:.1%} and "
+        f"{wanted_low:.1%}"
+    )
+
+
+def _quiet_law_holds(waves: Waves) -> bool:
+    """Whether the second pass's bins follow the law its bars are made for."""
+    if waves.quiet_share_high is None or waves.quiet_share_low is None or not waves.quiet_shares_n:
+        return False
+    n = waves.quiet_shares_n
+    wanted_high, wanted_low = math.exp(-3), 1 - math.exp(-0.25)
+    return abs(waves.quiet_share_high - wanted_high) <= _law_room(
+        wanted_high, n, QUIET_LAW
+    ) and abs(waves.quiet_share_low - wanted_low) <= _law_room(wanted_low, n, QUIET_LAW)
+
+
+def _quiet_law_check(waves: Waves) -> Check | None:
+    """The second pass's counterpart of `bins_follow_the_noise_law`, when that pass was searched.
+    When it fails the second pass is not used: its bars are for exponential bins."""
+    if not waves.quiet_ran or waves.quiet_share_high is None or waves.quiet_share_low is None:
+        return None
+    holds = _quiet_law_holds(waves)
+    n = waves.quiet_shares_n
+    return Check(
+        "quiet_bins_follow_the_noise_law",
+        holds,
+        _law_text(
+            waves.quiet_share_high, waves.quiet_share_low, math.exp(-3), 1 - math.exp(-0.25), n
+        )
+        + (
+            f", allowed {QUIET_LAW:.0%} either way and 3 scatters, for the picture with the "
+            "scene's loud places held down"
+            if holds
+            else f", allowed {QUIET_LAW:.0%} either way and 3 scatters: the bins of the picture "
+            "with the scene's loud places held down do not follow the law the bars are made "
+            "for here, so the second pass was not used and a pattern behind detail may be missed"
+        ),
+        waves.quiet_share_high,
+    )
 
 
 def _law_check(waves: Waves) -> Check:
@@ -1438,7 +1681,7 @@ def _law_check(waves: Waves) -> Check:
         ("over 3 times", waves.share_high, waves.share_high_wanted),
         ("under a quarter of", waves.share_low, waves.share_low_wanted),
     ):
-        room = wanted * LAW_SLACK + 3 * math.sqrt(wanted * (1 - wanted) / n)
+        room = _law_room(wanted, n, LAW_SLACK)
         parts.append(f"{seen:.1%} of the {n} independent bins lie {label} the floor's mean")
         ok = ok and abs(seen - wanted) <= room
     return Check(
@@ -1461,8 +1704,8 @@ def _turned_away_check(waves: Waves) -> Check:
             name,
             True,
             "no narrow peak over the first bar was left out by the line test alone (this covers "
-            "the search over the whole picture; a peak that the tiles list as a pattern is not "
-            "named here)",
+            "the search over the whole picture; a peak that the tiles or the second pass list as "
+            "a pattern is not named here)",
             0.0,
         )
     named = "; ".join(
@@ -1479,8 +1722,8 @@ def _turned_away_check(waves: Waves) -> Check:
         f"left out by the line test alone{more}: {named}. The line test turns away the streak of "
         "a straight edge, and it turns away a real stripe that lies where such a streak is "
         "stronger, so a real stripe may be among them and the count may lack it. This covers "
-        "the search over the whole picture: a peak that the tiles list as a pattern is not "
-        "named here",
+        "the search over the whole picture: a peak that the tiles or the second pass list as "
+        "a pattern is not named here",
         float(n),
     )
 
@@ -1523,8 +1766,20 @@ def periodic_reading(waves: Waves, image: WorkingImage) -> Result:
             "to the centre and its copies, or, at a period of 8 pixels or more, over the trend "
             "of the line (the geometric mean of the bins the same number of steps before and "
             "behind it) at a bar that allows a tenth of the false rate of the first route, "
-            "and over those 3 bins round it"
+            "and over those 3 bins round it. The picture is searched a second time with the "
+            "scene's loud places held down: the plane and the gentlest gradients taken out, each "
+            "ring of the spectrum levelled by the root of its median power, and the values "
+            "limited to 2.5 spreads, so that a stripe behind detail stands out; a pattern "
+            "either search finds counts, once, and the 0.005 of the false rate that the whole "
+            "picture is given is shared between the two searches"
         ),
+        "second_pass_ran": int(waves.quiet_ran),
+        "second_pass_not_run_because": None if waves.quiet_ran else waves.quiet_reason,
+        "second_pass_not_used_because": waves.quiet_reason if waves.quiet_ran else None,
+        "patterns_found_by_the_second_pass_only": waves.quiet_only,
+        "patterns_found_by_both_passes": waves.quiet_both,
+        "second_pass_chance": waves.quiet_chance if waves.quiet_ran else None,
+        "second_pass_bar_first_test": waves.quiet_bar_first if waves.quiet_ran else None,
     }
     holes_ok = Check(
         "few_pixels_missing",
@@ -1550,6 +1805,8 @@ def periodic_reading(waves: Waves, image: WorkingImage) -> Result:
         _law_check(waves),
         _turned_away_check(waves),
     )
+    if (second_law := _quiet_law_check(waves)) is not None:
+        checks = (*checks[:3], second_law, checks[3])
     return Result(
         "periodic_peaks", float(waves.count), "patterns", math.sqrt(FALSE_RATE), checks, details,
         BLIND_SPOTS,
@@ -1596,6 +1853,8 @@ def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
                 "amplitude_spread": p.amplitude_spread,
                 "height_over_floor": p.height,
                 "height_over_neighbours": p.neighbour_height,
+                "found_by": p.found_by,
+                "height_the_picture_itself_has": p.plain_height,
                 "multiple_of": p.multiple_of,
                 "multiple_order": p.multiple_order,
                 "multiples": list(p.multiples),
@@ -1639,6 +1898,15 @@ def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
             for h in waves.humps
         ],
         "broad_humps_cap": MAX_HUMPS,
+        "second_pass": {
+            "ran": waves.quiet_ran,
+            "not_run_because": None if waves.quiet_ran else waves.quiet_reason,
+            "not_used_because": waves.quiet_reason if waves.quiet_ran else None,
+            "patterns_only_it_found": waves.quiet_only,
+            "patterns_both_found": waves.quiet_both,
+            "chance": waves.quiet_chance if waves.quiet_ran else None,
+            "bar_first_test_over_floor_median": waves.quiet_bar_first,
+        },
         "narrow_peaks_turned_away": waves.turned_away_count,
         "narrow_peaks_turned_away_strongest": [
             {
@@ -1650,7 +1918,14 @@ def periodic_block(waves: Waves, image: WorkingImage) -> dict[str, Any]:
         ],
         "note": "a pattern here is a regular repeat in the picture; it may be part of the scene "
         "(a fence, bricks, fabric, blinds, a halftone) or put there by a machine, and nothing "
-        "here calls it a fault. even_over_the_picture says that it holds in all four quarters "
+        "here calls it a fault. found_by says which search found a pattern: the picture's "
+        "spectrum, the second search (the picture with the scene's loud places held down, whose "
+        "pattern's amplitude and quarters are measured in the picture itself, with the height "
+        "the picture has at its place in height_the_picture_itself_has; the first search left "
+        "it out under its bar or by the line test), or both; "
+        "the scene's own power at a second-search pattern's place adds to its amplitude, which "
+        "amplitude_spread (the noise floor's) does not hold. "
+        "even_over_the_picture says that it holds in all four quarters "
         "with the same amplitude and phase: a machine pattern does, and so do tiles, rows of "
         "text and fabric seen square on, so it does not say where the pattern came from; it is "
         "null where the quarters could not judge the pattern, and why says so. "
@@ -1828,24 +2103,133 @@ def _part_why(
     return f"seen {where}, and not as a wave of the whole picture, {said}{own}"
 
 
+def _near_candidate(
+    fx: np.ndarray, fy: np.ndarray, at: np.ndarray | None, rows: int, cols: int
+) -> np.ndarray:
+    """Which of the frequencies (fx, fy) lie within QUIET_MATCH bins of the whole picture of a
+    frequency in `at` (fx, fy per row)."""
+    if at is None or at.size == 0 or fx.size == 0:
+        return np.zeros(fx.size, dtype=bool)
+    gap = _alias_gap(fx[:, None], fy[:, None], at[None, :, 0], at[None, :, 1], rows, cols)
+    return np.asarray(np.any(gap <= QUIET_MATCH, axis=1))
+
+
+def _with_quiet(
+    whole: Waves, spec: _Spectrum, picture: np.ndarray, left_out: np.ndarray, rate: float
+) -> Waves:
+    """`whole` with the patterns of the second pass: the spectrum of `picture` (the scene's loud
+    places held down) searched like the first, at the chance `rate`.
+
+    A pattern counts when either pass finds it, and is listed once with the pass that found it
+    (both, when the second pass has a candidate within QUIET_MATCH bins of it). The second pass
+    is used only when its bins follow the exponential law (see `quiet` and `QUIET_LAW`); a
+    pattern it finds is measured in the picture itself (`_describe_in`) and is no longer named
+    among the narrow peaks that the line test turned away.
+    """
+    second = _spectrum(picture, left_out)
+    if isinstance(second, Waves):
+        return replace(whole, quiet_reason=second.reason)
+    found = _find_in(second, keep_spectrum=False, false_rate=rate, quarters=False)
+    shares = replace(
+        whole,
+        quiet_ran=True,
+        quiet_chance=rate,
+        quiet_bar_first=found.bar_first,
+        quiet_share_high=found.share_high,
+        quiet_share_low=found.share_low,
+        quiet_shares_n=found.shares_n,
+    )
+    if not _quiet_law_holds(shares):
+        return replace(
+            shares,
+            quiet_reason="its bins do not follow the exponential law its bars are made for",
+        )
+    rows, cols = spec.rows, spec.cols
+    at = found.passed_at
+    new_at = (
+        ~_near_candidate(at[:, 0], at[:, 1], whole.passed_at, rows, cols)
+        if at is not None and at.size
+        else np.zeros(0, dtype=bool)
+    )
+    fresh = tuple(
+        p
+        for p in found.patterns
+        if not _near_candidate(np.array([p.fx]), np.array([p.fy]), whole.passed_at, rows, cols)[0]
+    )
+    first_fx = np.array([p.fx for p in whole.patterns])
+    first_fy = np.array([p.fy for p in whole.patterns])
+    seen_by_both = _near_candidate(first_fx, first_fy, at, rows, cols)
+    listed = [
+        replace(p, found_by=BOTH) if both else p
+        for p, both in zip(whole.patterns, seen_by_both, strict=True)
+    ]
+    if fresh:
+        listed = _linked([*listed, *_describe_in(spec, fresh)], rows, cols)
+    kept_away = tuple(
+        h
+        for h in whole.turned_away
+        if not _near_candidate(np.array([h.fx]), np.array([h.fy]), at, rows, cols)[0]
+    )
+    only = int(new_at.sum())
+    return replace(
+        shares,
+        patterns=tuple(listed[:MAX_LISTED]),
+        count=whole.count + only,
+        passed_at=np.concatenate([whole.passed_at, at[new_at]])
+        if at is not None and whole.passed_at is not None
+        else whole.passed_at,
+        turned_away=kept_away,
+        turned_away_count=len(kept_away),
+        quiet_only=only,
+        quiet_both=int(seen_by_both.sum()),
+    )
+
+
 def find_waves(
     luma: np.ndarray,
     invalid: np.ndarray,
     white: float,
     keep_spectrum: bool = True,
+    clipped: np.ndarray | None = None,
+    quiet: bool = True,
 ) -> Waves:
     """The patterns of a picture: those that run across all of it, and those of parts of the
     frame found tile by tile, `luma` in file units with `invalid` marking pixels to leave out.
 
-    The false rate FALSE_RATE per picture of white noise is shared between the two searches.
+    The whole picture is searched twice: as it is, and, when `quiet` is True, with the scene's
+    loud places held down (`quiet.quiet_picture`; `clipped` pixels are left out of that second
+    picture, as a limit holds the limit and not the scene). A false pattern of the whole picture
+    is one of either search, so the chance WHOLE_SHARE of FALSE_RATE gives the whole picture is
+    shared between them, QUIET_SHARE to the second and the rest to the first; the two chances add
+    up (the chance of either is at most their sum), which is what the picture is promised. The tiles
+    share the rest of FALSE_RATE as before. A picture that the second search cannot be made of (a
+    side under 32 pixels, no variation, mostly one value, more than MAX_QUIET_HOLES of its pixels
+    invalid or clipped) gives the first search the whole chance, and says why.
+
     A picture of constant brightness, or with too few independent bins, gets no floor and so no
     patterns.
     """
-    whole = _find_whole(
-        luma, invalid, white, keep_spectrum, FALSE_RATE * WHOLE_SHARE, quarters=True
+    whole_rate = FALSE_RATE * WHOLE_SHARE
+    left_out = invalid if clipped is None else invalid | clipped
+    picture, reason, body = None, None, None
+    if quiet:
+        if left_out.size and float(np.mean(left_out)) > MAX_QUIET_HOLES:
+            reason = f"more than {MAX_QUIET_HOLES:.0%} of the pixels are invalid or clipped"
+        else:
+            picture, reason, body = quiet_picture(luma, ~left_out & np.isfinite(luma))
+    else:
+        reason = "not asked for"
+    plain_rate = whole_rate * (1 - QUIET_SHARE) if picture is not None else whole_rate
+    spec = _spectrum(luma, invalid)
+    if isinstance(spec, Waves):
+        return spec
+    whole = replace(
+        _find_in(spec, keep_spectrum, plain_rate, quarters=True),
+        quiet_reason=reason,
+        quiet_body=body,
     )
-    if whole.reason is not None:
-        return whole
+    if picture is not None:
+        whole = _with_quiet(whole, spec, picture, left_out, whole_rate * QUIET_SHARE)
     part, size, total, chance = _part_patterns(luma, invalid, white, whole)
     away = _not_listed_by_the_tiles(whole.turned_away, part, size)
     whole = replace(whole, turned_away=away[:MAX_TURNED_AWAY], turned_away_count=len(away))

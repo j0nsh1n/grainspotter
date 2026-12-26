@@ -454,6 +454,11 @@ def reading_of(luma):
     return image, periodic_reading(analyze_waves(image), image)
 
 
+def first_pass_of(luma):
+    """The search of the picture as it is, without the second one (test_quiet.py has that one)."""
+    return find_waves(luma, np.zeros(luma.shape, bool), 255.0, quiet=False)
+
+
 def check(result, name):
     return next(c for c in result.checks if c.name == name)
 
@@ -589,13 +594,14 @@ def test_the_odd_sizes_and_small_pictures_do_not_raise():
             assert result.value is None or result.value >= 0
 
 
-def test_four_k_costs_at_most_two_seconds():
+def test_four_k_costs_at_most_three_seconds():
     luma = noise((2160, 3840), 43, 3.0) + wave((2160, 3840), 12.0, 30.0, 1.0)
     start = time.perf_counter()
     found = waves_of(luma, keep_spectrum=True)
     took = time.perf_counter() - start
     assert found.count == 1 and found.patterns[0].period == pytest.approx(12.0, rel=0.002)
-    assert took < 2.0
+    # 1.1 s for the first search and about 1 s more for the second (the brief allows 1 s more)
+    assert took < 3.0
 
 
 # --- the command and the picture ---
@@ -709,9 +715,8 @@ def test_a_quarter_shifted_in_phase_alone_does_not_hold_and_says_so():
 def test_the_first_bar_is_the_exact_one_for_the_smallest_block_and_the_bins_tested():
     found = waves_of(noise((256, 256), 51, 3.0))
     m = (found.block_bins + 1) // 2
-    wanted = bar_over_median(
-        found.block_bins, m, FALSE_RATE * periodic_module.WHOLE_SHARE / found.bins
-    )
+    # the first search has what the second one leaves of the whole picture's share
+    wanted = bar_over_median(found.block_bins, m, PLAIN_RATE / found.bins)
     assert found.bar_first == pytest.approx(wanted, rel=1e-9)
     assert found.tiles_total == 16 and found.tile_size == 64
     share = FALSE_RATE * (1 - periodic_module.WHOLE_SHARE) / found.tiles_total
@@ -1373,9 +1378,7 @@ def test_the_second_bar_is_shared_over_a_ninth_of_the_candidates_which_stand_thr
         found = waves_of(luma)
         shared = max(found.merged, -(-found.candidates // 9), 1)
         ninth_wins.append(-(-found.candidates // 9) > found.merged)
-        expected = periodic_module.bar_over_median(
-            8, 4, FALSE_RATE * periodic_module.WHOLE_SHARE / shared
-        )
+        expected = periodic_module.bar_over_median(8, 4, PLAIN_RATE / shared)
         assert found.bar_second == pytest.approx(expected, rel=1e-6)
     assert ninth_wins == [True, False, True]
 
@@ -1530,6 +1533,8 @@ def test_a_wide_peak_over_the_trend_of_its_line_stands_out_when_the_bins_nearer_
 
 
 CHANCE = 7.58e-5
+# what the first search has of the whole picture's share when the second search is made
+PLAIN_RATE = FALSE_RATE * periodic_module.WHOLE_SHARE * (1 - periodic_module.QUIET_SHARE)
 ONE_OVER = [1.0, 1.0, 1.0, 1e4]
 
 
@@ -1657,16 +1662,17 @@ def test_the_trend_of_the_line_is_not_used_for_the_short_periods_of_lines_and_ed
 
 def test_the_tiles_do_not_use_the_trend_of_the_line_and_the_whole_picture_does(monkeypatch):
     seen = []
-    real = periodic_module._find_whole
+    real = periodic_module._find_in
 
-    def spy(*args, **kw):
-        seen.append((kw.get("quarters", True), kw.get("trend", True)))
-        return real(*args, **kw)
+    def spy(spec, keep_spectrum=True, false_rate=FALSE_RATE, quarters=True, trend=True):
+        seen.append((quarters, trend))
+        return real(spec, keep_spectrum, false_rate, quarters, trend)
 
-    monkeypatch.setattr(periodic_module, "_find_whole", spy)
+    monkeypatch.setattr(periodic_module, "_find_in", spy)
     waves_of(noise((256, 256), 61, 3.0))
-    assert seen[0] == (True, True)
-    assert len(seen) == 17 and all(s == (False, False) for s in seen[1:])
+    # the first search, the second one (which uses the trend too) and the 16 tiles
+    assert seen[:2] == [(True, True), (False, True)]
+    assert len(seen) == 18 and all(s == (False, False) for s in seen[2:])
 
 
 def test_a_streak_of_the_pairs_asks_for_the_bar_over_the_highest_pair():
@@ -1700,7 +1706,9 @@ def test_the_reference_of_a_candidate_that_stands_out_on_the_trend_is_the_median
 
 def test_a_wave_turned_away_as_a_streak_is_named_by_a_failed_check_with_its_period_and_direction():
     luma, _ = wide_wave_picture(0)
-    image, result = reading_of(luma)
+    image = working(luma)
+    found = first_pass_of(luma)
+    result = periodic_reading(found, image)
     assert result.value == 0.0
     failed = check(result, "no_strong_peak_turned_away")
     assert not failed.passed and failed.value >= 1.0
@@ -1708,7 +1716,6 @@ def test_a_wave_turned_away_as_a_streak_is_named_by_a_failed_check_with_its_peri
     # (0.6 radian is 34.4) and over the floor by thousands
     assert "period 37.6 px at 36.0 degrees" in failed.note
     assert "a real stripe may be among them" in failed.note
-    found = analyze_waves(image)
     first = found.turned_away[0]
     assert first.period == pytest.approx(37.1, rel=0.02)
     assert first.direction == pytest.approx(math.degrees(0.6), abs=2.0)
@@ -1726,8 +1733,8 @@ def test_the_turned_away_check_passes_when_no_narrow_peak_was_left_out_by_the_li
 def test_the_block_names_the_peaks_turned_away_and_how_many():
     luma, _ = wide_wave_picture(0)
     image = working(luma)
-    block = periodic_block(analyze_waves(image), image)
-    found = analyze_waves(image)
+    found = first_pass_of(luma)
+    block = periodic_block(found, image)
     assert block["narrow_peaks_turned_away"] == found.turned_away_count >= 1
     first = block["narrow_peaks_turned_away_strongest"][0]
     assert first["period_pixels"] == pytest.approx(found.turned_away[0].period)
@@ -1748,7 +1755,7 @@ def test_the_peaks_turned_away_are_the_narrow_ones_among_the_humps_left_out_as_s
     # strongest hump is the wave and the next ones are broad, stronger than the second peak
     # that was turned away, which is not counted with them
     luma, _ = wide_wave_picture(0)
-    found = analyze_waves(working(luma))
+    found = first_pass_of(luma)
     narrow = [h for h in found.humps if h.reason.startswith("as high as the bins along a line")]
     broad = [h for h in found.humps if h.reason.startswith("broader")]
     assert found.turned_away[0].height == pytest.approx(narrow[0].height)
@@ -1887,13 +1894,13 @@ def test_the_check_does_not_name_a_peak_that_the_tiles_list_and_says_what_it_cov
         > link
     ]
     assert len(expected) < len(whole.turned_away)
-    found = periodic_module.find_waves(luma, np.zeros(luma.shape, bool), 255.0)
+    found = first_pass_of(luma)
     assert found.turned_away_count == len(expected)
     assert found.turned_away == tuple(expected[: periodic_module.MAX_TURNED_AWAY])
     assert top not in found.turned_away
     note = check(periodic_reading(found, image), "no_strong_peak_turned_away").note
     assert "covers the search over the whole picture" in note
-    assert "that the tiles list as a pattern is not named here" in note
+    assert "that the tiles or the second pass list as a pattern is not named here" in note
 
 
 def test_the_rule_names_the_second_route_the_trend_of_the_line():

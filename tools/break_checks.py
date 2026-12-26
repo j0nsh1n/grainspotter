@@ -38,6 +38,7 @@ PE, SP = "periodic.py", "spectrumimage.py"
 BG = "blockgrid.py"
 DC = "dctcomb.py"
 PA = "patches.py"
+QU = "quiet.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -822,13 +823,13 @@ BREAKS = [
     ('waves: amplitude judged without its scatter', [(PE, '            amp_ok = abs(clean - reference) <= HOLD_AMPLITUDE * reference + 3 * spread\n', '            amp_ok = abs(clean - reference) <= HOLD_AMPLITUDE * reference\n')]),
     ('waves: quarter amplitude not cleaned of noise', [(PE, '        clean = np.sqrt(np.maximum(amp**2 - 2 * spread**2, 0.0))\n', '        clean = amp.copy()\n')]),
     ('waves: strongest not first', [(PE, '            order = np.argsort(-(cp / floor_median[np.mod(cv, rows), cu]), kind="stable")\n', '            order = np.argsort(cp / floor_median[np.mod(cv, rows), cu], kind="stable")\n')]),
-    ('waves: the list is not capped', [(PE, 'order = order[:MAX_LISTED]', 'order = order'), (PE, 'listed[:MAX_LISTED]', 'listed')]),
+    ('waves: the list is not capped', [(PE, 'order = order[:MAX_LISTED]', 'order = order'), (PE, 'enumerate(listed[:MAX_LISTED]))', 'enumerate(listed))')]),
     ('waves: patterns slower than one cycle allowed', [(PE, 'MIN_RADIUS = 6.0\n', 'MIN_RADIUS = 1.0\n')]),
     ('waves: invalid pixels not set aside before the transform', [(PE, '    data = np.where(valid, luma, 0.0)\n', '    data = luma\n')]),
     ('waves: mean not taken off', [(PE, '    mean = float((weight * data).sum() / s1)\n', '    mean = 0.0\n')]),
     ('waves: no window', [(PE, '    wy, wx = _hann(rows), _hann(cols)\n    weight = (wy[:, None] * wx[None, :]) * valid\n    s1 = ', '    wy, wx = np.ones(rows), np.ones(cols)\n    weight = (wy[:, None] * wx[None, :]) * valid\n    s1 = ')]),
     ('waves: the noise law allowed any share', [(PE, 'LAW_SLACK = 0.2\n', 'LAW_SLACK = 50.0\n')]),
-    ('waves: the noise law without the chance scatter', [(PE, '        room = wanted * LAW_SLACK + 3 * math.sqrt(wanted * (1 - wanted) / n)\n', '        room = wanted * LAW_SLACK\n')]),
+    ('waves: the noise law without the chance scatter', [(PE, '    return wanted * slack + 3 * math.sqrt(wanted * (1 - wanted) / n)\n', '    return wanted * slack\n')]),
     ('waves: holes allowed to any share', [(PE, 'MAX_HOLES = 0.10\n', 'MAX_HOLES = 0.9\n')]),
     ("waves: the reading's scatter is 0", [(PE, '"periodic_peaks", float(waves.count), "patterns", math.sqrt(FALSE_RATE), checks, details,', '"periodic_peaks", float(waves.count), "patterns", 0.0, checks, details,')]),
     ('waves: levels without the 255 over white', [(PE, 'else 255 / image.white\n', 'else 1 / image.white\n')]),
@@ -904,7 +905,7 @@ BREAKS = [
     ('tiles: the mirror image of a tile pattern is not near', [(PE, '        if not any(_alias_gap(h.fx, h.fy, p.fx, p.fy) * size <= TILE_LINK for p in part)\n', '        if not any(math.hypot(h.fx - p.fx, h.fy - p.fy) * size <= TILE_LINK for p in part)\n')]),
     ('tiles: the count of peaks turned away is of those before the tiles', [(PE, 'turned_away_count=len(away))\n', 'turned_away_count=whole.turned_away_count)\n')]),
     ('tiles: every peak turned away is named, not the strongest few', [(PE, 'turned_away=away[:MAX_TURNED_AWAY]', 'turned_away=away')]),
-    ('tiles: the check does not say it covers the whole picture', [(PE, '        "stronger, so a real stripe may be among them and the count may lack it. This covers "\n        "the search over the whole picture: a peak that the tiles list as a pattern is not "\n        "named here",\n', '        "stronger, so a real stripe may be among them and the count may lack it",\n')]),
+    ('tiles: the check does not say it covers the whole picture', [(PE, '        "stronger, so a real stripe may be among them and the count may lack it. This covers "\n        "the search over the whole picture: a peak that the tiles or the second pass list as "\n        "a pattern is not named here",\n', '        "stronger, so a real stripe may be among them and the count may lack it",\n')]),
     ('tiles: the rule names no trend route', [(PE, '"to the centre and its copies, or, at a period of 8 pixels or more, over the trend "\n', '"to the centre and its copies, over the trend "\n')]),
     ('even: the line says nothing of a pattern that was not judged', [(C, '                "evenness not measured"\n                if p.even_over_the_picture is None\n', '                "evenness not measured"\n                if False\n')]),
     ('even: the block note does not say null', [(PE, 'it is "\n        "null where the quarters could not judge the pattern, and why says so. "', 'it is "\n        "not where the quarters could not judge the pattern, and why says so. "')]),
@@ -923,7 +924,7 @@ BREAKS = [
     ("waves: the command's report without the patterns block", [(C, '                    stray_block(strays, image),\n                    periodic_block(waves, image),\n', '                    stray_block(strays, image),\n')]),
     ('waves: pairs report without the patterns block', [(PR, '    repeating = periodic_block(waves, image)\n', '    repeating = None\n')]),
     ('waves: the reading is not in the results', [(R, '        periodic_reading(waves, image),\n', '')]),
-    ("waves: the reading's version stays after its numbers move", [(RD, '    "periodic_peaks": Reading(\n        2,\n', '    "periodic_peaks": Reading(\n        3,\n')]),
+    ("waves: the reading's version stays after its numbers move", [(RD, '    "periodic_peaks": Reading(\n        3,\n', '    "periodic_peaks": Reading(\n        4,\n')]),
     ('waves: the verdict words along an axis swapped', [(PE, '    where = {"x": " along the horizontal axis", "y": " along the vertical axis"}', '    where = {"y": " along the horizontal axis", "x": " along the vertical axis"}')]),
     # block grid
     ('grid: periods only up to 16', [(BG, 'MIN_PERIOD, MAX_PERIOD = 2, 32\n', 'MIN_PERIOD, MAX_PERIOD = 2, 16\n')]),
@@ -1288,6 +1289,41 @@ BREAKS = [
     ('join: the refused 8 beside a refusal is not said', [(BG, '        said.append(RefusedEight(final.name, refusing.repeat, final.z or 0.0, refusing.direction))\n', '        pass\n')]),
     ('join: the refused 8 beside a refusal stays a grid', [(BG, '        out.append(original if shown else replace(final, significant=False))\n', '        out.append(final)\n')]),
     ('join: version of block_grid left at 3', [(RD, '    "block_grid": Reading(\n        4,', '    "block_grid": Reading(\n        3,')]),
+    ('second: the second search has no share of the chance', [(PE, 'QUIET_SHARE = 0.3\n', 'QUIET_SHARE = 0.0\n')]),
+    ('second: the second search has most of the chance', [(PE, 'QUIET_SHARE = 0.3\n', 'QUIET_SHARE = 0.9\n')]),
+    ('second: the first search keeps the whole chance beside the second', [(PE, '    plain_rate = whole_rate * (1 - QUIET_SHARE) if picture is not None else whole_rate\n', '    plain_rate = whole_rate\n')]),
+    ('second: the second search is given the whole chance', [(PE, 'whole = _with_quiet(whole, spec, picture, left_out, whole_rate * QUIET_SHARE)', 'whole = _with_quiet(whole, spec, picture, left_out, whole_rate)')]),
+    ('second: a pattern the first search had is not matched', [(PE, 'QUIET_MATCH = 2.5\n', 'QUIET_MATCH = 0.0\n')]),
+    ('second: a pattern is matched from any distance', [(PE, 'QUIET_MATCH = 2.5\n', 'QUIET_MATCH = 500.0\n')]),
+    ('second: its bins are not tested against the law', [(PE, '    if not _quiet_law_holds(shares):\n', '    if False:\n')]),
+    ('second: the law check allows any share', [(PE, '    return abs(waves.quiet_share_high - wanted_high) <= _law_room(\n        wanted_high, n, QUIET_LAW\n    ) and abs(waves.quiet_share_low - wanted_low) <= _law_room(wanted_low, n, QUIET_LAW)\n', '    return True\n')]),
+    ('second: a quarter too weak against its scatter still judges', [(PE, '        if even and weak:\n', '        if False and weak:\n')]),
+    ('second: invalid or clipped pixels never rule the pass out', [(PE, 'MAX_QUIET_HOLES = 0.3\n', 'MAX_QUIET_HOLES = 1.0\n')]),
+    ('second: clipped pixels are not left out of the second picture', [(PE, '    left_out = invalid if clipped is None else invalid | clipped\n', '    left_out = invalid\n')]),
+    ('second: both is not said', [(PE, '        replace(p, found_by=BOTH) if both else p\n', '        p\n')]),
+    ('second: a pattern both found is counted twice', [(PE, '        count=whole.count + only,\n', '        count=whole.count + found.count,\n')]),
+    ('second: a pattern both found is listed twice', [(PE, '        for p in found.patterns\n        if not _near_candidate(np.array([p.fx]), np.array([p.fy]), whole.passed_at, rows, cols)[0]\n', '        for p in found.patterns\n')]),
+    ('second: a peak the second search found is still turned away', [(PE, '    kept_away = tuple(\n        h\n        for h in whole.turned_away\n        if not _near_candidate(np.array([h.fx]), np.array([h.fy]), at, rows, cols)[0]\n    )\n', '    kept_away = whole.turned_away\n')]),
+    ('second: every candidate of the second search is added to the passed ones', [(PE, 'np.concatenate([whole.passed_at, at[new_at]])', 'np.concatenate([whole.passed_at, at])')]),
+    ("second: the amplitude is the second picture's", [(PE, '                amplitude=float(amplitude[j]),\n', '                amplitude=p.amplitude,\n')]),
+    ('second: the height the picture itself has is not kept', [(PE, '                plain_height=float(plain[j]),\n', '                plain_height=None,\n')]),
+    ('second: the check of the second search is not in the reading', [(PE, '    if (second_law := _quiet_law_check(waves)) is not None:\n', '    if False and (second_law := _quiet_law_check(waves)) is not None:\n')]),
+    ('second: the block does not say which search found a pattern', [(PE, '                "found_by": p.found_by,\n', '')]),
+    ('second: the block does not give the height the picture has', [(PE, '                "height_the_picture_itself_has": p.plain_height,\n', '')]),
+    ("second: the block does not count the second search's own patterns", [(PE, '            "patterns_only_it_found": waves.quiet_only,\n', '            "patterns_only_it_found": 0,\n')]),
+    ('second: the reading does not say why the pass did not run', [(PE, '        "second_pass_not_run_because": None if waves.quiet_ran else waves.quiet_reason,\n', '        "second_pass_not_run_because": None,\n')]),
+    ('second: the blind spot of whole-picture texture is dropped', [(PE, '    "texture that covers the whole picture with the stripe\'s own spacing (grass, cloth, tiles, "\n    "fine print over all of the frame): the second pass has no quiet place to see the stripe in, "\n    "and it levels the picture by the texture\'s own power, so a stripe at the texture\'s own "\n    "strength is left out of the count",\n', '')]),
+    ('second: the line does not name the pattern the second search found', [(C, '            by = ", found by the second pass" if p.found_by == QUIET else ""\n', '            by = ""\n')]),
+    ("second: the line does not count the second search's own patterns", [(C, '        if waves.quiet_only:\n', '        if False:\n')]),
+    ('second: the limit is any size', [(QU, 'LIMIT = 2.5\n', 'LIMIT = 1e9\n')]),
+    ('second: the limit is not applied', [(QU, '        out = np.clip(levelled / spread, -LIMIT, LIMIT)\n', '        out = levelled / spread\n')]),
+    ('second: one round only', [(QU, 'ROUNDS = 2\n', 'ROUNDS = 1\n')]),
+    ('second: a big picture is levelled as often as a small one', [(QU, 'for turn in range(ROUNDS if h * w <= BIG_PICTURE else 1):', 'for turn in range(ROUNDS):')]),
+    ('second: no taper at the edge', [(QU, 'TAPER = 16\n', 'TAPER = 1e-9\n')]),
+    ('second: the spread is not scaled to a normal one', [(QU, 'MAD_TO_SPREAD = 0.6745\n', 'MAD_TO_SPREAD = 1.0\n')]),
+    ('second: no smooth part taken off', [(QU, '    data -= _smooth_part(data)\n', '    data -= float(data.mean())\n')]),
+    ('second: the picture of a short side is levelled', [(QU, 'MIN_SIDE = 32\n', 'MIN_SIDE = 4\n')]),
+    ('second: invalid pixels are not zero in the second picture', [(QU, '    out[~valid] = 0.0\n', '')]),
 ]  # fmt: skip
 
 
