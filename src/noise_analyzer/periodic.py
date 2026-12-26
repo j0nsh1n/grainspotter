@@ -30,9 +30,17 @@ puts a picture's width and height away: a straight edge in the scene leaves a st
 line, and a bin on the streak is high against the floor but not against its neighbours on the
 streak. A streak cut by a tile or the frame has lobes with nulls between them, so when two
 neighbours that are not next to the highest one are well over the floor, the candidate must also
-stand over the highest neighbour. The other test compares it with the 8 bins 3 away on a square
-round it, so that a broad hump of the scene, which a wave is not, does not pass. All have the same
-exact product and are held to the rest of 0.01 over all candidates together.
+stand over the highest neighbour. A scene's power falls steeply with the distance from the
+centre, so for a wave of many pixels the bins nearer in along the line are far over it and
+the median of them calls it a streak; such a candidate also passes when it stands over the trend
+of the line, the geometric mean of the two bins the same number of steps before it and behind it,
+for which a power of the distance gives a value at or just above the one between them. The bar
+for the median of at least 3 such means is exact for exponential bins too (computed by integral,
+the module's `bar_over_pair_median`), is held to a tenth of the chance of the other test, and is
+used only for the whole picture, not the tiles, and for periods of 8 pixels or more. The other
+test compares it with the 8 bins 3 away on a square round it, so that a broad hump of the scene,
+which a wave is not, does not pass. All have the same exact product and are held to the rest of
+0.01 over all candidates together.
 
 A pattern that covers only part of the frame spreads over several bins and may not pass these
 tests in the whole picture's spectrum, so the picture is also cut into tiles, each searched on
@@ -89,6 +97,19 @@ MIN_NEIGHBOURS = 4
 # it and no others; a streak lifts them all) the candidate must also pass the bar over the
 # highest neighbour, whatever the median says.
 STREAK_HIGH = 6.0
+# A scene's power falls as a power of the distance from the centre, steeply, so the bins nearer in
+# along a line to the centre are far above the bins behind a candidate and the median of all of
+# them says a candidate is not above its line. A candidate may instead pass on the trend of its
+# line, the geometric mean of the bins the same number of steps before it and behind it (see
+# `_pair_test`), which needs at least this many such pairs, ...
+MIN_PAIRS = 3
+# ... lies at a period of at least this many pixels (above that the spectrum is the picture's
+# own noise and flat, and the median of the bins is the trend already; the false patterns of
+# lines and edges at periods of 2 to 4 pixels were the same with and without it), ...
+TREND_PERIOD = 8.0
+# ... and stands over the trend by a bar that allows this share of the chance the other line test
+# allows, so that the two together allow at most 1 + this share times the chance of one.
+PAIR_SHARE = 0.1
 # A merge of neighbouring bins reaches this far in each direction.
 MERGE = 2
 # The listing stops here; the count beside it does not.
@@ -158,6 +179,9 @@ BLIND_SPOTS = (
     "two patterns less than 3 bins apart, which merge into one",
     "a pattern that covers part of the frame, which spreads over several bins and may stay "
     "under the bar though it is clear to the eye",
+    "a wave that is weaker than the scene's own power at its place in the spectrum, as a wave of "
+    "the size of the noise is over fine texture, clouds or small marks at 10 to 40 pixels: no bar "
+    "tells it from the scene, and the count then lacks it",
     "a scene that repeats (fences, bricks, fabric, blinds, halftone): it is listed as a pattern "
     "and marked as maybe scene when it does not hold in all four quarters, and a straight-on "
     "scene that does hold is listed without that mark",
@@ -190,6 +214,63 @@ def bar_over_median(n: int, m: int, chance: float) -> float:
         else:
             high = mid
     return high
+
+
+@cache
+def _mean_of_two() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """A grid of g with the chance that the geometric mean of two independent exponentials is
+    under g, over g, and its density at g.
+
+    With E1 exponential the chance that E1 x E2 is over g^2 is the mean of exp(-g^2 / E1), and the
+    others follow from it by the same integral; it is taken over the log of E1 on a fine grid
+    with the trapezoid rule, which converges fast for a function that falls off at both ends as
+    this one does. g is on a grid of equal steps of its log, for the same reason (the moments
+    and a simulation of 4 million draws agree with it to within 1e-6 of the total).
+    """
+    s = np.linspace(-45.0, 6.0, 1500)
+    t = np.exp(s)
+    weight = np.exp(s - t) * (s[1] - s[0])
+    g = np.exp(np.linspace(math.log(1e-9), math.log(60.0), 1500))
+    ratio = (g[:, None] ** 2) / t[None, :]
+    under = (weight[None, :] * -np.expm1(-ratio)).sum(axis=1)
+    over = (weight[None, :] * np.exp(-ratio)).sum(axis=1)
+    density = (weight[None, :] * (2 * g[:, None] / t[None, :]) * np.exp(-ratio)).sum(axis=1)
+    return g, under, over, density
+
+
+@cache
+def tail_of_pair_median(n: int, m: int, c: float) -> float:
+    """P(X > c x M) for X an exponential and M the m-th smallest of n independent geometric
+    means of two exponentials each (all independent), which is the mean of exp(-c M).
+
+    The m-th smallest of n draws with distribution function F and density f has the density
+    n! / ((m - 1)! (n - m)!) F^(m-1) (1 - F)^(n-m) f, and the chance is that density integrated
+    against exp(-c g).
+    """
+    g, under, over, density = _mean_of_two()
+    weight = math.comb(n, m) * m * under ** (m - 1) * over ** (n - m) * density
+    return float(np.trapezoid(np.exp(-c * g) * weight * g, np.log(g)))
+
+
+@cache
+def bar_over_pair_median(n: int, m: int, chance: float) -> float:
+    """The c at which X passes c times the m-th smallest of n geometric means of pairs with
+    probability `chance`."""
+    low, high = 0.0, 1.0
+    while tail_of_pair_median(n, m, high) > chance and high < 1e12:
+        high *= 2
+    for _ in range(50):
+        mid = (low + high) / 2
+        if tail_of_pair_median(n, m, mid) > chance:
+            low = mid
+        else:
+            high = mid
+    return high
+
+
+def _bars_for(bars: dict[int, float], counts: np.ndarray) -> np.ndarray:
+    """The bar for each candidate's count of neighbours, infinity where there is none."""
+    return np.array([bars.get(int(k), math.inf) for k in counts])
 
 
 def _canon(v: np.ndarray, u: np.ndarray, rows: int, cols: int) -> tuple[np.ndarray, np.ndarray]:
@@ -462,17 +543,17 @@ def _crowded(fx: np.ndarray, fy: np.ndarray, rows: int, cols: int) -> np.ndarray
     return np.any(gap < CROWD_BINS, axis=1)
 
 
-def _line_test(
+def _line_values(
     power: np.ndarray,
     v: np.ndarray,
     u: np.ndarray,
     rows: int,
     cols: int,
     origin: tuple[int, int],
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """For each candidate the median power of the bins along the line to `origin`, spaced SPACING
-    apart on both sides, the highest of them, the second highest of those not next to the highest
-    (a step either side of it), and how many bins that was out of.
+) -> np.ndarray:
+    """For each candidate the power of the bins along the line to `origin`, SPACING apart, the
+    SIDE_STEPS before it and the SIDE_STEPS behind it, in that order from far to near and near to
+    far, with infinity where the bin is left out.
 
     The origin is the centre of the spectrum or one of the 8 copies of it that sampling puts a
     picture's width and height away: the streak of a straight edge runs through the centre, and
@@ -499,17 +580,122 @@ def _line_test(
             left_out |= (cv == earlier_v) & (cu == earlier_u)
         seen.append((cv, cu))
         values.append(np.where(left_out, np.inf, power[np.mod(cv, rows), cu]))
-    raw = np.stack(values, axis=1)
+    return np.stack(values, axis=1)
+
+
+def _highest(present: np.ndarray, steps: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The highest of the values and the second highest of those not next to it (a step either
+    side), with -1 for a value that is not there."""
+    top = np.argmax(present, axis=1)
+    beside = np.abs(steps[None, :] - steps[top][:, None]) <= 1
+    apart = np.sort(np.where(beside, -1.0, present), axis=1)[:, -2]
+    return present[np.arange(present.shape[0]), top], apart
+
+
+def _line_test(
+    power: np.ndarray,
+    v: np.ndarray,
+    u: np.ndarray,
+    rows: int,
+    cols: int,
+    origin: tuple[int, int],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """For each candidate the median power of the bins along the line to `origin` (see
+    `_line_values`), the highest of them, the second highest of those not next to the highest
+    (a step either side of it), and how many bins that was out of."""
+    raw = _line_values(power, v, u, rows, cols, origin)
     stack = np.sort(raw, axis=1)
     counts = np.sum(np.isfinite(stack), axis=1)
     middle = np.maximum((counts + 1) // 2 - 1, 0)
     reference = stack[np.arange(v.size), middle]
-    high = stack[np.arange(v.size), np.maximum(counts - 1, 0)]
     steps = np.array([*range(-SIDE_STEPS, 0), *range(1, SIDE_STEPS + 1)])
     present = np.where(np.isfinite(raw), raw, -1.0)
-    beside = np.abs(steps[None, :] - steps[np.argmax(present, axis=1)][:, None]) <= 1
-    apart = np.sort(np.where(beside, -1.0, present), axis=1)[:, -2]
+    high, apart = _highest(present, steps)
     return reference, high, apart, counts
+
+
+def _pair_test(
+    power: np.ndarray,
+    v: np.ndarray,
+    u: np.ndarray,
+    rows: int,
+    cols: int,
+    origin: tuple[int, int],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The same as `_line_test` on the trend of the line instead of on its bins: the bins d steps
+    before the candidate and d steps behind it make a pair, and the pair's value is the geometric
+    mean of the two. For a power of the distance, which is how a scene's or an edge's power falls
+    along a line to the centre, that mean lies at or just above the value between them, so the
+    median of the pairs is the trend at the candidate, where the median of the bins is the
+    trend at a bin a few steps nearer in. Returns the median pair, the highest pair, the second
+    highest of those not next to it, and how many pairs there were (those with both bins)."""
+    raw = _line_values(power, v, u, rows, cols, origin)
+    near = raw[:, SIDE_STEPS:]
+    far = raw[:, SIDE_STEPS - 1 :: -1]
+    both = np.isfinite(near) & np.isfinite(far)
+    mean = np.where(both, np.sqrt(np.where(both, near, 1.0) * np.where(both, far, 1.0)), np.inf)
+    counts = np.sum(both, axis=1)
+    middle = np.maximum((counts + 1) // 2 - 1, 0)
+    reference = np.sort(mean, axis=1)[np.arange(v.size), middle]
+    high, apart = _highest(np.where(both, mean, -1.0), np.arange(1, SIDE_STEPS + 1))
+    return reference, high, apart, counts
+
+
+@dataclass(frozen=True)
+class LineBars:
+    """The bars of the line test for one chance, by the number of neighbours (pairs) there were."""
+
+    bins: dict[int, float]
+    bins_high: dict[int, float]
+    pairs: dict[int, float]
+    pairs_high: dict[int, float]
+
+
+@cache
+def _line_bars(chance: float) -> LineBars:
+    pair_chance = chance * PAIR_SHARE
+    return LineBars(
+        {n: bar_over_median(n, (n + 1) // 2, chance) for n in range(MIN_NEIGHBOURS, 9)},
+        {n: bar_over_median(n, n, chance) for n in range(MIN_NEIGHBOURS, 9)},
+        {n: bar_over_pair_median(n, (n + 1) // 2, pair_chance) for n in range(MIN_PAIRS, 5)},
+        {n: bar_over_pair_median(n, n, pair_chance) for n in range(MIN_PAIRS, 5)},
+    )
+
+
+def _line_verdict(
+    power: np.ndarray,
+    v: np.ndarray,
+    u: np.ndarray,
+    peak: np.ndarray,
+    floor: np.ndarray,
+    rows: int,
+    cols: int,
+    origin: tuple[int, int],
+    chance: float,
+    trend: bool = True,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Which candidates (bins (v, u) with power `peak` over a floor median `floor`) stand out of
+    the line to `origin`, and the reference each was measured against.
+
+    A candidate stands out when it is over the bar above the median of the bins along the line
+    and, if two of those that are not next to the highest are over STREAK_HIGH times the floor,
+    over the bar above the highest. It also stands out when the same two hold for the pairs of
+    `_pair_test` at the bars of PAIR_SHARE of the chance, if it has MIN_PAIRS of them, lies
+    at a period of TREND_PERIOD or more and `trend` allows it.
+    """
+    bars = _line_bars(chance)
+    ref, high, apart, n = _line_test(power, v, u, rows, cols, origin)
+    pref, phigh, papart, pairs = _pair_test(power, v, u, rows, cols, origin)
+    slow = np.hypot(u / cols, v / rows) * TREND_PERIOD <= 1.0
+    paired = (pairs >= MIN_PAIRS) & slow & trend
+    by_bins = peak > _bars_for(bars.bins, n) * ref
+    by_pairs = paired & (peak > _bars_for(bars.pairs, pairs) * pref)
+    high_by_bins = ~(apart > STREAK_HIGH * floor) | (peak > _bars_for(bars.bins_high, n) * high)
+    high_by_pairs = paired & (
+        ~(papart > STREAK_HIGH * floor) | (peak > _bars_for(bars.pairs_high, pairs) * phigh)
+    )
+    ok = (by_bins | by_pairs) & (high_by_bins | high_by_pairs)
+    return ok, np.where(by_bins | ~by_pairs, ref, pref)
 
 
 RING = ((3, 3), (3, 0), (3, -3), (0, 3), (0, -3), (-3, 3), (-3, 0), (-3, -3))
@@ -562,10 +748,12 @@ def _find_whole(
     keep_spectrum: bool = True,
     false_rate: float = FALSE_RATE,
     quarters: bool = True,
+    trend: bool = True,
 ) -> Waves:
     """The patterns that run across the whole of a picture, `luma` in file units with `invalid`
     marking pixels to leave out. `false_rate` is the chance of a false pattern in a picture of
-    white noise and `quarters` says whether each pattern is measured again in the four quarters.
+    white noise, `quarters` says whether each pattern is measured again in the four quarters and
+    `trend` whether the line test may also judge a candidate against the trend of its line.
 
     A picture of constant brightness, with fewer than MIN_INDEPENDENT independent bins, or one
     with more than MAX_HOLES of its pixels invalid, gets no floor and so no patterns.
@@ -637,18 +825,13 @@ def _find_whole(
         cv, cu, cp = cv[keep], cu[keep], cp[keep]
         merged = int(cv.size)
         chance = false_rate / max(merged, -(-candidates // SPACING**2), 1)
-        bars = {n: bar_over_median(n, (n + 1) // 2, chance) for n in range(MIN_NEIGHBOURS, 9)}
-        bars_high = {n: bar_over_median(n, n, chance) for n in range(MIN_NEIGHBOURS, 9)}
-        bar_second = bars[8]
+        bar_second = _line_bars(chance).bins[8]
         here = floor_median[np.mod(cv, rows), cu]
         on_line = np.ones(cv.size, dtype=bool)
         reference = np.full(cv.size, np.inf)
         for origin in _origins(rows, cols):
-            ref, high, apart, n = _line_test(power, cv, cu, rows, cols, origin)
-            need = np.array([bars.get(int(k), math.inf) for k in n])
-            on_line &= cp > need * ref
-            need_high = np.array([bars_high.get(int(k), math.inf) for k in n])
-            on_line &= ~(apart > STREAK_HIGH * here) | (cp > need_high * high)
+            ok, ref = _line_verdict(power, cv, cu, cp, here, rows, cols, origin, chance, trend)
+            on_line &= ok
             worse = cp / np.maximum(ref, 1e-300) < cp / np.maximum(reference, 1e-300)
             reference = np.where(worse | ~np.isfinite(reference), ref, reference)
         bar_ring = bar_over_median(len(RING), RING_RANK, chance)
@@ -1446,6 +1629,7 @@ def _part_patterns(
                 keep_spectrum=False,
                 false_rate=rate,
                 quarters=False,
+                trend=False,
             )
             found.extend((p, y0, x0) for p in tile.patterns)
     if not found:

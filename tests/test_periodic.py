@@ -436,7 +436,7 @@ def test_the_reading_is_the_count_and_passes_its_checks_on_white_noise_with_a_wa
     assert result.name == "periodic_peaks" and result.value == 1.0 and result.unit == "patterns"
     assert result.spread == pytest.approx(math.sqrt(FALSE_RATE))
     assert result.checks_passed
-    assert result.version == READINGS["periodic_peaks"].version == 1
+    assert result.version == READINGS["periodic_peaks"].version == 2
     assert result.use == "judge"
     assert result.details["patterns"] == 1 and result.details["listed"] == 1
 
@@ -1380,3 +1380,281 @@ def test_a_candidate_left_out_for_lying_on_a_line_is_a_streak_and_one_left_out_f
     left = sum(f.rejected_at.shape[0] for f in banded)
     streak = sum(int(f.rejected_streak.sum()) for f in banded)
     assert left - streak >= 3 and streak < left
+
+
+# --- the line test against the trend of the line ------------------------------------------------
+
+
+def test_the_geometric_mean_of_two_exponentials_has_the_moments_the_gamma_function_gives():
+    g, under, over, density = periodic_module._mean_of_two()
+    # E[(E1 E2)^(k/2)] = Gamma(1 + k/2)^2 for independent exponentials: pi/4, 1, 9 pi/16, 4
+    assert np.trapezoid(density, g) == pytest.approx(1.0, abs=1e-4)
+    for k in (1, 2, 3):
+        assert np.trapezoid(g**k * density, g) == pytest.approx(
+            math.gamma(1 + k / 2) ** 2, rel=1e-3
+        )
+    assert np.allclose(under + over, 1.0, atol=1e-9)
+
+
+def test_the_tail_of_one_geometric_mean_follows_its_moments_for_a_small_bar():
+    # E exp(-c G) = 1 - c E G + c^2 E G^2 / 2 - c^3 E G^3 / 6 + ..., with E G = pi / 4, E G^2 = 1
+    # and E G^3 = 9 pi / 16; the next term is c^4 E G^4 / 24 = c^4 x 4 / 24
+    c = 0.01
+    series = 1 - c * math.pi / 4 + c**2 / 2 - c**3 * 9 * math.pi / 16 / 6
+    assert periodic_module.tail_of_pair_median(1, 1, c) == pytest.approx(series, abs=1e-8)
+
+
+@pytest.mark.parametrize("n,m,c", [(3, 2, 4.0), (4, 2, 4.0), (4, 4, 4.0), (2, 1, 1.0)])
+def test_the_tail_of_a_median_of_pairs_matches_a_simulation_of_exponentials(n, m, c):
+    draws = 400_000
+    rg = np.random.default_rng(7)
+    means = np.sqrt(rg.exponential(size=(draws, n)) * rg.exponential(size=(draws, n)))
+    median = np.sort(means, axis=1)[:, m - 1]
+    seen = float(np.mean(rg.exponential(size=draws) > c * median))
+    wanted = periodic_module.tail_of_pair_median(n, m, c)
+    assert seen == pytest.approx(wanted, abs=4 * math.sqrt(wanted * (1 - wanted) / draws))
+
+
+@pytest.mark.parametrize("n,m", [(3, 2), (4, 2), (4, 4), (3, 3)])
+def test_the_bar_over_a_median_of_pairs_gives_back_the_chance_asked_for(n, m):
+    for chance in (1e-2, 1e-5, 1e-8):
+        bar = periodic_module.bar_over_pair_median(n, m, chance)
+        assert periodic_module.tail_of_pair_median(n, m, bar) == pytest.approx(chance, rel=1e-4)
+
+
+def power_with(rows, cols, at, value=1.0):
+    """A flat spectrum of 1 with `value` at the (v, u) bins of `at`."""
+    power = np.full((rows, cols // 2 + 1), 1.0)
+    for (v, u), x in at.items():
+        power[v % rows, u] = x
+    return power
+
+
+def test_the_pairs_of_a_power_law_give_the_trend_at_the_candidate_just_above_it():
+    rows = cols = 512
+    u0, p = 30, 3.0
+    power = np.full((rows, cols // 2 + 1), 1.0)
+    power[0, 1:] = np.arange(1, cols // 2 + 1) ** -p
+    v, u = np.array([0]), np.array([u0])
+    ref, high, apart, n = periodic_module._pair_test(power, v, u, rows, cols, (0, 0))
+    # the four pairs (u0 -+ 3d): the geometric means are (u0^2 - 9 d^2)^(-p / 2), rising with d;
+    # the median of four is the second smallest, d = 2; the highest is d = 4, and of those not
+    # next to it (d = 1 and 2) the second highest is d = 1
+    mean = lambda d: (u0**2 - 9 * d**2) ** (-p / 2)  # noqa: E731
+    assert int(n[0]) == 4
+    assert ref[0] == pytest.approx(mean(2), rel=1e-12)
+    assert high[0] == pytest.approx(mean(4), rel=1e-12) and apart[0] == pytest.approx(mean(1))
+    trend = u0**-p
+    assert trend < ref[0] < 1.1 * trend
+    # the median of the bins themselves (the 4th smallest of 8) is the bin 3 further out, under it
+    raw, _, _, m = periodic_module._line_test(power, v, u, rows, cols, (0, 0))
+    assert int(m[0]) == 8 and raw[0] == pytest.approx((u0 + 3) ** -p, rel=1e-12)
+    assert raw[0] < trend
+
+
+def test_a_pair_needs_both_its_bins():
+    rows = cols = 512
+    power = np.full((rows, cols // 2 + 1), 1.0)
+    # at u = 14 the bins 12, 9 and 6 steps in are 11, 8, 5 and 2, and 2 is within 3 of the centre
+    ref, high, apart, n = periodic_module._pair_test(
+        power, np.array([0]), np.array([14]), rows, cols, (0, 0)
+    )
+    assert int(n[0]) == 3 and ref[0] == 1.0 and high[0] == 1.0
+
+
+def trend_case(rows, cols, u0, outer, peak_over_pairs, inner=1e4, trend=True):
+    """A candidate at (0, u0) whose neighbours towards the centre are `inner` (a value or the 4
+    of k = 1 .. 4) and away from it `outer` (the 4 of k = -1 .. -4), on a floor of 1. Returns the
+    verdict of the line test for a peak of `peak_over_pairs` times the geometric mean of the
+    first pair, that peak, and the reference."""
+    inner = list(inner) if np.ndim(inner) else [inner] * 4
+    power = np.full((rows, cols // 2 + 1), 1.0)
+    for k in range(1, 5):
+        power[0, u0 - 3 * k] = inner[k - 1] if u0 - 3 * k >= 3 else 1.0
+        power[0, u0 + 3 * k] = outer[k - 1]
+    peak = peak_over_pairs * math.sqrt(inner[0] * outer[0])
+    ok, ref = periodic_module._line_verdict(
+        power, np.array([0]), np.array([u0]), np.array([peak]), np.array([1.0]),
+        rows, cols, (0, 0), 7.58e-5, trend,
+    )  # fmt: skip
+    return bool(ok[0]), peak, ref[0]
+
+
+def test_a_wide_peak_over_the_trend_of_its_line_stands_out_when_the_bins_nearer_in_do_not_let_it():
+    # u = 14: the neighbours 11, 8 and 5 are 1e4, and 2 is left out: 3 pairs, whose means are
+    # sqrt(1e4 x 1) = 100; the 4 bins out are 1, 1, 1 and 1e4, so that the median of the 7 bins
+    # is 1e4 and no peak under about 52 x 1e4 stands over it
+    chance = 7.58e-5
+    bar = periodic_module.bar_over_pair_median(3, 2, chance * periodic_module.PAIR_SHARE)
+    bar_high = periodic_module.bar_over_pair_median(3, 3, chance * periodic_module.PAIR_SHARE)
+    over = max(bar, bar_high) * 1.2
+    ok, peak, _ = trend_case(512, 512, 14, [1.0, 1.0, 1.0, 1e4], over)
+    assert ok and peak < 52 * 1e4
+    under = min(bar, bar_high) * 0.8
+    assert not trend_case(512, 512, 14, [1.0, 1.0, 1.0, 1e4], under)[0]
+
+
+CHANCE = 7.58e-5
+ONE_OVER = [1.0, 1.0, 1.0, 1e4]
+
+
+def test_a_peak_over_the_full_chance_bar_but_under_the_bar_of_the_pairs_does_not_stand_out():
+    share = periodic_module.PAIR_SHARE
+    bar = periodic_module.bar_over_pair_median(3, 2, CHANCE * share)
+    full = periodic_module.bar_over_pair_median(3, 2, CHANCE)
+    under = 0.7 * bar
+    # the pairs are allowed a share of the chance, so their bar is higher than at the full chance
+    assert 0 < share < 1 and full < under < bar
+    assert not trend_case(512, 512, 14, ONE_OVER, under)[0]
+
+
+def test_the_trend_of_the_line_is_used_only_when_asked_and_at_periods_of_8_pixels_or_more():
+    over = 1.2 * periodic_module.bar_over_pair_median(3, 2, CHANCE * periodic_module.PAIR_SHARE)
+    assert trend_case(512, 512, 14, ONE_OVER, over)[0]
+    # the tiles ask for none of it
+    assert not trend_case(512, 512, 14, ONE_OVER, over, trend=False)[0]
+    # the same bins in a picture 64 across are at a period of 64 / 14 = 4.6 pixels
+    assert not trend_case(64, 64, 14, ONE_OVER, over)[0]
+
+
+def test_two_pairs_are_not_enough_for_the_trend_of_the_line():
+    # u = 11: the neighbours 8 and 5 are in, 2 and -1 are left out, so 2 pairs, each sqrt(1e4 x 1);
+    # the bins out are 1, 1, 1e4, 1e4, so that the median of the 6 bins is 1e4. Two pairs have a
+    # bar of 2,700, which a peak of 1.2 times that stands over, and the bar for the median of the
+    # bins is 112 x 1e4, which it does not
+    bar2 = periodic_module.bar_over_pair_median(2, 1, CHANCE * periodic_module.PAIR_SHARE)
+    ok, peak, _ = trend_case(512, 512, 11, [1.0, 1.0, 1e4, 1e4], 1.2 * bar2)
+    assert bar2 > 1000 and peak < 112 * 1e4 and not ok
+
+
+def big_triangles(seed, size=512):
+    """Six flat triangles of a picture `size` across, drawn four times larger and averaged down:
+    hard edges, which leave streaks that are far over a wave of 16 levels near the centre."""
+    from PIL import ImageDraw
+
+    rg = np.random.default_rng(seed)
+    big = Image.new("L", (size * SUPERSAMPLE, size * SUPERSAMPLE), 60)
+    draw = ImageDraw.Draw(big)
+    for _ in range(6):
+        corners = [
+            (rg.uniform(0, 1) * size * SUPERSAMPLE, rg.uniform(0, 1) * size * SUPERSAMPLE)
+            for _ in range(3)
+        ]
+        draw.polygon(corners, fill=int(rg.integers(100, 240)))
+    return np.asarray(big.resize((size, size), Image.Resampling.BOX), dtype=float)
+
+
+WIDE = (37.1, 0.6)
+
+
+def wide_wave_picture(seed, amplitude=16.0):
+    """Hard edges, noise of 2 levels and a wave of 37.1 pixels at 0.6 radian."""
+    period, angle = WIDE
+    size = 512
+    yy, xx = grid((size, size))
+    fx, fy = math.cos(angle) / period, math.sin(angle) / period
+    pixels = big_triangles(seed) + amplitude * np.cos(2 * np.pi * (fx * xx + fy * yy) + 0.7)
+    pixels += np.random.default_rng(900 + seed).standard_normal((size, size)) * 2.0
+    return np.rint(pixels), (fx, fy)
+
+
+def has_wave(found, fx, fy, size=512):
+    return any(
+        math.hypot(p.fx - e * fx, p.fy - e * fy) * size < 1.5
+        for p in found.patterns
+        for e in (1, -1)
+    )
+
+
+# Seeds on which a wave of 37.1 pixels, 16 levels, 14 bins from the centre was turned away as the
+# streak of an edge before the line test took the trend of the line, and was one of 4 in 14.
+@pytest.mark.parametrize("seed", [2, 3, 6, 13])
+def test_a_wide_wave_over_hard_edges_is_found_though_the_bins_nearer_in_are_far_over_it(seed):
+    luma, (fx, fy) = wide_wave_picture(seed)
+    found = waves_of(luma)
+    assert has_wave(found, fx, fy) and found.count == 1
+    plain = periodic_module._find_whole(
+        luma, np.zeros(luma.shape, bool), 255.0, False,
+        FALSE_RATE * periodic_module.WHOLE_SHARE, trend=False,
+    )  # fmt: skip
+    assert not has_wave(plain, fx, fy)
+
+
+def sharp_lines(seed, shape=(256, 256)):
+    """Three straight lines 2 to 5 pixels wide at random angles (drawn four times larger and
+    averaged down) with noise of 0.6 level."""
+    from PIL import ImageDraw
+
+    height, width = shape
+    rg = np.random.default_rng(seed)
+    big = Image.new("L", (width * SUPERSAMPLE, height * SUPERSAMPLE), 60)
+    draw = ImageDraw.Draw(big)
+    for _ in range(3):
+        angle = rg.uniform(0, 2 * np.pi)
+        rg.uniform()
+        cx, cy = rg.uniform(0.2, 0.8) * width, rg.uniform(0.2, 0.8) * height
+        length = max(height, width)
+        draw.line(
+            [
+                (
+                    (cx - length * math.cos(angle)) * SUPERSAMPLE,
+                    (cy - length * math.sin(angle)) * SUPERSAMPLE,
+                ),
+                (
+                    (cx + length * math.cos(angle)) * SUPERSAMPLE,
+                    (cy + length * math.sin(angle)) * SUPERSAMPLE,
+                ),
+            ],
+            fill=int(rg.integers(100, 250)),
+            width=int(rg.integers(2, 6)) * SUPERSAMPLE,
+        )
+    flat = np.asarray(big.resize((width, height), Image.Resampling.BOX), dtype=float)
+    return flat + 0.6 * np.random.default_rng(777000 + seed).standard_normal(shape)
+
+
+# Pictures of sharp lines that gave no pattern before the trend of the line was used, and gave one
+# when it was used at every period: near half a cycle per pixel the spectrum is flat and the
+# median of the bins is the trend already.
+@pytest.mark.parametrize("seed", [75, 90])
+def test_the_trend_of_the_line_is_not_used_for_the_short_periods_of_lines_and_edges(seed):
+    assert waves_of(sharp_lines(seed)).count == 0
+
+
+def test_the_tiles_do_not_use_the_trend_of_the_line_and_the_whole_picture_does(monkeypatch):
+    seen = []
+    real = periodic_module._find_whole
+
+    def spy(*args, **kw):
+        seen.append((kw.get("quarters", True), kw.get("trend", True)))
+        return real(*args, **kw)
+
+    monkeypatch.setattr(periodic_module, "_find_whole", spy)
+    waves_of(noise((256, 256), 61, 3.0))
+    assert seen[0] == (True, True)
+    assert len(seen) == 17 and all(s == (False, False) for s in seen[1:])
+
+
+def test_a_streak_of_the_pairs_asks_for_the_bar_over_the_highest_pair():
+    # u = 30: the pair means are 1000, 100, 100, 100 (the bins in 1e6, 1e4, 1e4, 1e4 and out 1);
+    # the median of them is 100 and the highest, 1000, has two that are not next to it over 6
+    # times the floor, so that a peak must be over the bar of the highest too: 177 x 100 clears
+    # the median and 26 x 1000 is more than it has
+    share = periodic_module.PAIR_SHARE
+    bar = periodic_module.bar_over_pair_median(4, 2, CHANCE * share)
+    bar_high = periodic_module.bar_over_pair_median(4, 4, CHANCE * share)
+    inner = [1e6, 1e4, 1e4, 1e4]
+    outer = [1.0, 1.0, 1.0, 1.0]
+    just_over = 1.2 * bar * 100 / math.sqrt(1e6)
+    assert bar * 100 < 1.2 * bar * 100 < bar_high * 1000
+    assert not trend_case(512, 512, 30, outer, just_over, inner)[0]
+    clear = 1.2 * bar_high * 1000 / math.sqrt(1e6)
+    ok, peak, ref = trend_case(512, 512, 30, outer, clear, inner)
+    # (the bins' own median, 1, stands under the peak, so it is the reference; the highest bin
+    # is 1e6, over which no peak here stands, and only the pairs let it pass)
+    assert ok and ref == 1.0 and peak < 8 * 1e6
+
+
+def test_the_reference_of_a_candidate_that_stands_out_on_the_trend_is_the_median_pair():
+    over = 1.2 * periodic_module.bar_over_pair_median(3, 2, CHANCE * periodic_module.PAIR_SHARE)
+    ok, peak, ref = trend_case(512, 512, 14, ONE_OVER, over)
+    assert ok and ref == pytest.approx(100.0)
