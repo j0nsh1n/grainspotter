@@ -62,6 +62,11 @@ def second_opinion_line(found: Patches, level: Result, second: Result) -> str:
     agrees = next((c for c in level.checks if c.name == "agrees_with_second_opinion"), None)
     if agrees is None:
         return head + weak
+    if level.details.get("agreement_compared") is False:
+        return (
+            f"{head}, not compared: the patches reading failed a check, so it is not held "
+            f"against the median rule{weak}"
+        )
     if agrees.passed:
         return f"{head}, they agree{weak}"
     larger = level.details.get("larger_of_median_and_patches")

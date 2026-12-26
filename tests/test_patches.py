@@ -344,7 +344,9 @@ def test_hard_edged_shapes_read_high_at_low_noise_and_the_flat_tail_check_says_s
     level, second, found = both(noisy(shapes(256), 2, 0))
     assert second.value > 1.4 * level.value
     assert "flat_tail_long_enough" in failed(second)
-    assert not agrees(level)
+    # the second reading is the one that is wrong here, so the two are not compared
+    assert agrees(level) and level.details["agreement_compared"] is False
+    assert level.value == pytest.approx(math.sqrt(4 + 1 / 12), rel=0.03)
     # at noise 25 the reading is right and the two agree, yet the edges still fail the bell
     # check for 4 of 30 seeds (the first of them is 0): the blind spot of that check says so
     level, second, _ = both(noisy(shapes(256), 25, 0))
@@ -378,16 +380,20 @@ def test_the_ratio_on_noise_alone_is_stated_for_the_picture_sizes_it_was_measure
         assert low < min(ratios) and max(ratios) < high
 
 
-def test_uneven_noise_lifts_the_patches_above_the_median_and_the_agreement_check_fails():
+def test_uneven_noise_lifts_the_patches_above_the_median_and_the_two_are_not_compared():
     n = 256
     rg = np.random.default_rng(15)
     sigma = np.tile(np.linspace(2, 14, n), (n, 1))
     level, second, _ = both(np.rint(ramp(n) + sigma * rg.standard_normal((n, n))))
     assert second.value > 1.15 * level.value
-    assert not agrees(level)
     assert "tail_follows_a_bell_curve" in failed(second)
+    # the second reading failed a check, so the two are not compared; the median rule, which the
+    # uneven noise blends, still carries its own failed check
+    assert agrees(level) and level.details["agreement_compared"] is False
+    assert "one_bell_curve" in failed(level)
     check = next(c for c in level.checks if c.name == "agrees_with_second_opinion")
     assert level.details["larger_of_median_and_patches"] == "patches"
+    assert check.note.startswith("not compared") and "tail_follows_a_bell_curve" in check.note
     assert "the patches reading is the larger" in check.note
 
 
@@ -402,12 +408,12 @@ def test_stray_pixels_lift_the_patches_which_take_a_mean_and_the_median_rule_ign
     truth = math.sqrt(25 + 1 / 12)
     assert level.value == pytest.approx(truth, rel=0.06)
     assert second.value > 1.5 * truth
-    assert not agrees(level)
+    assert agrees(level) and level.details["agreement_compared"] is False
     assert level.details["larger_of_median_and_patches"] == "patches"
     assert "tail_follows_a_bell_curve" in failed(second)
 
 
-def test_smoothed_noise_is_read_low_by_both_and_the_patches_mark_their_unequal_eigenvalues():
+def test_smoothed_noise_is_read_low_by_both_and_the_whiteness_check_warns_in_the_median_rule():
     n = 256
     w = np.random.default_rng(17).standard_normal((n, n))
     p = np.pad(w, 1, mode="wrap")
@@ -416,7 +422,10 @@ def test_smoothed_noise_is_read_low_by_both_and_the_patches_mark_their_unequal_e
     level, second, _ = both(128 + 10 * sm / sm.std())
     assert level.value < 5 and second.value < 5
     assert "tail_is_white" in failed(second)
-    assert not agrees(level)  # lowered by different amounts
+    # lowered by different amounts, but the second reading failed a check: not compared, and
+    # the whiteness check of the median rule is what warns
+    assert agrees(level) and level.details["agreement_compared"] is False
+    assert "noise_is_white" in failed(level)
 
 
 # --- small, constant and holed pictures ---------------------------------------------------------
@@ -509,6 +518,45 @@ def test_the_agreement_check_allows_3_combined_scatters_and_a_tenth_of_the_large
     assert agrees(with_second_opinion(level(10.0, 0.0), second(9.01, 0.0)))
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["enough_patches", "flat_tail_long_enough", "tail_is_white", "tail_follows_a_bell_curve"],
+)
+def test_the_two_are_compared_only_when_the_second_reading_passes_each_of_its_checks(name):
+    def second(*checks):
+        return Result("noise_level_second_opinion", 5.0, "u", 0.1, checks)
+
+    level = Result("noise_level", 10.0, "u", 0.1)
+    # scatters 0.1 and 0.1 combine to sqrt(0.02); allowed 3 * sqrt(0.02) + 0.10 * 10; gap 5
+    allowed = 3 * math.sqrt(0.02) + 1.0
+    held = with_second_opinion(level, second(Check("x", True, ""), Check(name, False, "")))
+    check = next(c for c in held.checks if c.name == "agrees_with_second_opinion")
+    assert check.passed and check.value == pytest.approx(5.0 / allowed, rel=1e-6)
+    assert check.note.startswith("not compared") and f"failed {name}" in check.note
+    assert held.details["agreement_compared"] is False
+    assert held.value == 10.0 and held.details["second_opinion"] == 5.0
+    # the same two values with every check of the second reading passed are compared and fail
+    compared = with_second_opinion(level, second(Check("x", True, ""), Check(name, True, "")))
+    check = next(c for c in compared.checks if c.name == "agrees_with_second_opinion")
+    assert not check.passed and not check.note.startswith("not compared")
+    assert compared.details["agreement_compared"] is True
+    # several failed checks are all named
+    both_failed = with_second_opinion(level, second(Check(name, False, ""), Check("y", False, "")))
+    note = next(c.note for c in both_failed.checks if c.name == "agrees_with_second_opinion")
+    assert f"failed {name}, y" in note
+
+
+def test_a_failed_second_reading_leaves_the_failed_checks_that_warn_about_a_wrong_median_rule():
+    # marks of 5 levels at noise 1: the median rule reads 22% high (truth 1.04), the patches 17
+    # times high and fail the bell check; the two are not compared, and the median rule still
+    # carries two failed checks of its own
+    level, second, _ = both(noisy(marks(320), 1, 3))
+    assert level.value > 1.2 * math.sqrt(1 + 1 / 12)
+    assert failed(second) == ["tail_follows_a_bell_curve"]
+    assert agrees(level) and level.details["agreement_compared"] is False
+    assert {"one_bell_curve", "noise_is_white"} <= set(failed(level))
+
+
 def second_with(*failed_names):
     checks = tuple(Check(name, False, "") for name in failed_names)
     return Result("noise_level_second_opinion", 5.0, "u", 0.1, checks)
@@ -563,7 +611,7 @@ def test_hard_edges_at_noise_1_are_called_texture_in_the_note_the_line_and_the_b
     note = next(c.note for c in level.checks if c.name == "agrees_with_second_opinion")
     assert words in note and "uneven noise" not in note
     line = second_opinion_line(analyze_patches(working(noisy(shapes(256), 1, 0))), level, second)
-    assert words in line and "the patches reading is larger" in line
+    assert "not compared" in line and "flat_tail_long_enough" in line
     assert words in " ".join(patches_module.PATCHES_BLIND_SPOTS)
 
 
@@ -578,8 +626,10 @@ def gaussian_smoothed(sigma_px, seed=1, n=256):
 
 def test_lightly_smoothed_noise_is_called_smoothing_when_the_patches_read_higher():
     level, second, _ = both(np.clip(np.rint(gaussian_smoothed(0.5)), 0, 255))
-    assert second.value > level.value and not agrees(level)
+    assert second.value > level.value
     assert failed(second) == ["tail_is_white", "tail_follows_a_bell_curve"]
+    assert agrees(level) and level.details["agreement_compared"] is False
+    assert "noise_is_white" in failed(level)
     assert level.details["likely_reason_they_differ"] == patches_module.WHY_SMOOTHED
     assert "smoothed" in " ".join(patches_module.PATCHES_BLIND_SPOTS)
     # 0.4 pixel already fails the tail check although the two still agree
@@ -677,6 +727,7 @@ def test_the_report_has_one_block_with_both_readings_the_verdict_and_the_25_eige
     report = json.loads((tmp_path / "a.json").read_text())
     block = report["noise_second_opinion"]
     assert len(block["eigenvalues"]) == 25 and block["agree"] is False
+    assert block["compared"] is True
     assert block["eigenvalues"] == sorted(block["eigenvalues"], reverse=True)
     assert 1 <= block["eigenvalues_kept"] <= 25 and block["patches_used"] == 196 * 196
     assert block["larger"] == "median rule"
@@ -691,6 +742,31 @@ def test_the_report_has_one_block_with_both_readings_the_verdict_and_the_25_eige
         for c in names["noise_level"]["checks"]
     )
     assert "stays the main number" in block["meaning"]
+
+
+def test_a_second_reading_with_a_failed_check_is_not_compared_in_the_line_and_the_block(
+    capsys, tmp_path
+):
+    from PIL import Image
+
+    Image.fromarray(noisy(marks(320), 2, 3).astype(np.uint8)).save(tmp_path / "m.png")
+    assert main([str(tmp_path / "m.png"), "--out", str(tmp_path / "m.json")]) == 0
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("noise two ways:"))
+    assert "not compared" in line and "they agree" not in line and "disagree" not in line
+    assert "tail_follows_a_bell_curve" in line
+    report = json.loads((tmp_path / "m.json").read_text())
+    block = report["noise_second_opinion"]
+    assert block["agree"] is None and block["compared"] is False
+    assert block["median_rule"] is not None and block["patches"] > 5 * math.sqrt(4 + 1 / 12)
+    names = {r["name"]: r for r in report["results"]}
+    check = next(
+        c for c in names["noise_level"]["checks"] if c["name"] == "agrees_with_second_opinion"
+    )
+    assert check["passed"] and check["note"].startswith("not compared")
+    assert "one_bell_curve" in [
+        c["name"] for c in names["noise_level"]["checks"] if not c["passed"]
+    ]
+    assert "not compared" in block["meaning"]
 
 
 def test_a_pairs_report_has_the_block_too():
@@ -800,8 +876,8 @@ def test_under_half_a_step_the_reason_is_the_rounding_in_the_note_the_line_and_t
     note = next(c.note for c in level.checks if c.name == "agrees_with_second_opinion")
     assert words in note and "uneven noise" not in note
     line = second_opinion_line(found, level, second)
-    assert sigma != 0.3 or not agrees(level)
-    assert agrees(level) or words in line
+    assert level.details["agreement_compared"] is False and agrees(level)
+    assert "not compared" in line
     spots = " ".join(patches_module.PATCHES_BLIND_SPOTS)
     assert "the reason given is the rounding, not marks or edges" in spots
     assert "marks" in patches_module.WHY_MARKS and "rounding" not in patches_module.WHY_MARKS
@@ -935,7 +1011,10 @@ def test_small_marks_fool_the_other_checks_of_the_patches_and_fail_the_bell_chec
     assert second.value > 1.1 * truth
     assert found.tail_ratio > (1.3 if sigma <= 2 else 1.02)
     assert failed(second) == ["tail_follows_a_bell_curve"]
-    assert agrees(level) == (sigma == 25)  # at noise 25 the 12% is inside the agreement's room
+    # the second reading failed the bell check, so the two are not compared at any noise; below
+    # noise 25 the marks lift the median rule too and its own checks say so
+    assert agrees(level) and level.details["agreement_compared"] is False
+    assert ("one_bell_curve" in failed(level)) == (sigma < 25)
     assert level.details["likely_reason_they_differ"] == patches_module.WHY_MARKS
 
 

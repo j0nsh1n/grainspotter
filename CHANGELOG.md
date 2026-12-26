@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counted on the difference. No picture is changed.
 - Repeating patterns: stripes and waves with period, direction and strength, and the block grid that
   JPEG leaves, also behind another repetition. Each stripe says whether it is even over the picture.
-- A second noise reading from patch eigenvalues, with a check on the noise level when the two disagree.
+- A second noise reading from patch eigenvalues, with a check on the noise level when the two disagree and
+  the second reading passed all of its own checks.
 - Comparison with a clean reference (`--reference`): shift, gain, offset, added noise, detail kept per
   scale, noise that is not in the reference, and a map of where the pictures differ (`--map`).
 - 16-bit colour PNG files.
@@ -23,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/math-walkthrough.html`, the maths of every reading step by step.
 - Warnings where a reading cannot see: the share of the picture where a wrong pixel would not show, strong
   peaks turned away as the streak of an edge, small marks that fool the second noise reading.
+
+### Changed
+- The two noise readings are compared only when the second one passes all of its own checks. When it fails
+  one, `agrees_with_second_opinion` passes and its text says that nothing was compared and which check
+  failed. Over 670 test readings the alarm fell from 211 of 393 wrong readings and 21 of 277 right ones to
+  4 and 0, and no wrong reading lost its only warning. No value moves.
 
 ### Fixed
 - Very smooth pictures with single wrong pixels were lined up tens of pixels off. A shift is now taken only
