@@ -102,6 +102,14 @@ PIN_SNR = 1.5
 PIN_MIN_NOISE = 1.2 / 255
 ZONE = 3.0
 MIN_PIN_SCORE = 20.0
+PINNED_NOTE = (
+    "the scatter along the weak direction is the move of 3 pixels over the root of how much "
+    "worse the pictures fit when moved (the score); that is the scatter if the score were the "
+    "number of scatters off the move is, squared, which needs a misfit that is all noise and "
+    "quadratic in the move. What the reference does not explain also stays in the misfit and "
+    "lowers the score, so the scatter is over-stated and on the safe side: on planted pictures "
+    "0.047 to 0.061 pixel was stated where 0.013 to 0.017 was real"
+)
 # After the whole pixel part, the rest must lie within this. A larger rest means
 # the whole pixel part was probably taken wrong.
 MAX_FRACTION = 0.75
@@ -1269,10 +1277,14 @@ def align(pair: Pair) -> Alignment:
         if scores and min(scores) >= MIN_PIN_SCORE:
             # The pictures themselves pin the shift along the weak direction: moved off by 3
             # pixels they fit worse by MIN_PIN_SCORE or more. The scatter along it is the move
-            # over the root of the score, since the score is how many scatters off the move is,
-            # squared.
+            # over the root of the score. That is the scatter only if the score were the number
+            # of scatters off the move is, squared, which needs a fit that is all noise and a
+            # misfit that is quadratic in the move. Here the misfit left also holds what the
+            # reference does not explain, which lowers the score, so the scatter is over-stated:
+            # 0.047 to 0.061 pixel stated where 0.013 to 0.017 was real, on planted pictures.
             along = MOVES[0] / math.sqrt(min(scores[:2]))
             details["spread_pinned_along_weak"] = along
+            details["spread_pinned_note"] = PINNED_NOTE
             for i in range(2):
                 spreads[i] = max(spreads[i], abs(weak.vector[i]) * along)
             only_across = False
@@ -2132,6 +2144,13 @@ def _difference_step(pair: Pair, g: float) -> float | None:
     return max(steps, default=None)
 
 
+ACROSS_ONLY = (
+    "only the movement across parallel bands is known, not the shift along them, so the "
+    "reference was moved by the shortest shift that has it and its fine texture stays in the "
+    "difference as if the test picture had added it"
+)
+
+
 def difference_map(
     pair: Pair,
     alignment: Alignment,
@@ -2152,7 +2171,11 @@ def difference_map(
     g = float(gain.value) if gain_known and gain.value is not None else 1.0
     b = float(offset.value) if gain_known and offset.value is not None else 0.0
     flat = float(pair.x[pair.usable].std()) <= SIGMA_FLOOR if pair.usable.any() else True
-    shift_read = (alignment.read_x is not None and alignment.read_y is not None) or flat
+    # Only the shift that was read counts: where only the movement across parallel bands is
+    # known, the reference is moved by the shortest shift that has it (read_x, read_y), and what
+    # lies along the bands stays in the difference as the reference's own texture.
+    shift_read = (alignment.x is not None and alignment.y is not None) or flat
+    across_only = alignment.across_step is not None and not shift_read
     inputs = _aligned_map_inputs(pair, alignment)
     n = 0
     split = None
@@ -2170,7 +2193,8 @@ def difference_map(
             )
             difference = y - g * x_s - b
             step = _difference_step(pair, g)
-            added = added_strays(difference, usable, step, not _scale_unknown(pair))
+            if not across_only:
+                added = added_strays(difference, usable, step, not _scale_unknown(pair))
             if shift_read:
                 patterns = added_waves(difference, usable, step)
     # The kernel's margin is a known crop, stated in the details; only the pixels inside the area
@@ -2202,7 +2226,7 @@ def difference_map(
             "1 and 0 are used instead",
         ),
     )
-    if split is None or added is None:
+    if split is None:
         empty = {"reason": "too few pixels"}
         return [
             Result("stray_pixels_added", None, "fraction", None, checks, empty, ADDED_BLIND_SPOTS),
@@ -2270,7 +2294,20 @@ def difference_map(
         )
     scene_gone = (*checks, fine_detail_check(curve))
     factor = None if _scale_unknown(pair) else 255.0
-    results.insert(0, added_reading(added, scene_gone, factor, margin))
+    results.insert(
+        0,
+        added_reading(added, scene_gone, factor, margin)
+        if added is not None
+        else Result(
+            "stray_pixels_added",
+            None,
+            "fraction",
+            None,
+            scene_gone,
+            {"reason": ACROSS_ONLY},
+            ADDED_BLIND_SPOTS,
+        ),
+    )
     results.insert(
         1,
         added_waves_reading(
@@ -2279,6 +2316,8 @@ def difference_map(
             factor,
             None
             if shift_read
+            else ACROSS_ONLY
+            if across_only
             else "the shift could not be read along both axes, so the reference was not moved "
             "to the test picture's place and its scene stays in the difference",
         ),

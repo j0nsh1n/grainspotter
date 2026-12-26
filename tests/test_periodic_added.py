@@ -13,7 +13,7 @@ import pytest
 
 from noise_analyzer import from_array
 from noise_analyzer.cli import main
-from noise_analyzer.compare import compare_all, map_block
+from noise_analyzer.compare import ACROSS_ONLY, compare_all, map_block
 from noise_analyzer.periodic import Waves
 from noise_analyzer.readings import READINGS
 
@@ -132,6 +132,49 @@ def test_when_the_shift_is_not_known_there_is_no_value_and_the_reason_is_said():
     assert result.value is None
     assert "shift" in str(result.details["reason"])
     assert both.difference_map.waves is None
+
+
+def banded_pair(texture, period, shift=(3, 5), noise=2.0, bands=60.0):
+    """Parallel bands of 43 pixels (30 degrees) with a fine texture of `period` across 120 degrees,
+    the test picture moved by `shift` and noisy, the reference clean."""
+    yy, xx = np.mgrid[:256, :320].astype(float)
+    g = np.random.default_rng(5)
+
+    def picture(dx, dy, sigma):
+        x, y = xx - dx, yy - dy
+        t, u = math.radians(30), math.radians(120)
+        stripes = bands * np.sin(2 * np.pi * (x * math.cos(t) + y * math.sin(t)) / 43.0)
+        weave = texture * np.sin(2 * np.pi * (x * math.cos(u) + y * math.sin(u)) / period)
+        return 120 + stripes + weave + sigma * g.normal(size=x.shape)
+
+    reference = picture(0, 0, 0.0)
+    test = picture(*shift, noise)
+    return eight_bit(test), eight_bit(reference)
+
+
+def test_bands_with_only_the_movement_across_them_known_give_no_added_pattern_and_no_added_stray():
+    # Only the movement across the bands is read, so the reference is moved by the shortest shift
+    # that has it and the fine texture it has stays where it was: it would be listed as added
+    test, reference = banded_pair(6.0, 3.0)
+    both = compare_all(from_array(test, transfer="srgb"), from_array(reference, transfer="srgb"))
+    by_name = {r.name: r for r in both.results}
+    assert by_name["shift_x"].value is None and by_name["shift_x"].details["shift_across"]
+    for name in (NAME, "stray_pixels_added"):
+        result = by_name[name]
+        assert result.value is None, name
+        assert not check(result, "shift_measured").passed
+        assert result.details["reason"] == ACROSS_ONLY
+    assert both.difference_map is None or both.difference_map.waves is None
+
+
+def test_the_same_bands_with_both_shifts_read_are_searched_as_before():
+    test, reference = banded_pair(5.0, 6.1, noise=0.8)
+    both = compare_all(from_array(test, transfer="srgb"), from_array(reference, transfer="srgb"))
+    by_name = {r.name: r for r in both.results}
+    assert by_name["shift_x"].value == pytest.approx(3.0, abs=0.05)
+    assert by_name["shift_y"].value == pytest.approx(5.0, abs=0.05)
+    assert check(by_name[NAME], "shift_measured").passed
+    assert check(by_name["stray_pixels_added"], "shift_measured").passed
 
 
 def test_the_report_has_the_block_the_reading_and_the_version(tmp_path):

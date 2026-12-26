@@ -96,14 +96,14 @@ READINGS: dict[str, Reading] = {
         "scene scores near 0 or nothing at all",
     ),
     "stray_pixels": Reading(
-        2,
+        3,
         "judge",
         "a count of pixels past a threshold that are also alone among their neighbours, which "
         "changes in whole pixels and has no slope, and a picture with its strays taken out "
         "scores best",
     ),
     "stray_pixels_added": Reading(
-        2,
+        3,
         "judge",
         "a count of pixels of the aligned difference past a threshold, which changes in whole "
         "pixels and has no slope, and a picture that is smoothed or copied from the reference "

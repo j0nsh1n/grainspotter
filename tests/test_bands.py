@@ -271,6 +271,11 @@ def test_bands_with_a_faint_fine_texture_give_both_shifts_with_a_scatter_along_t
     # a shift along an axis is read no better than that along the bands leaves it.
     along = 3.0 / math.sqrt(details["pinned_score_least"])
     assert details["spread_pinned_along_weak"] == pytest.approx(along, rel=0.25)
+    # the note says the scatter is stated on the safe side and how it is made, not that the
+    # score is the number of scatters off squared
+    assert details["spread_pinned_note"] == compare_module.PINNED_NOTE
+    assert "safe side" in details["spread_pinned_note"]
+    assert "squared" in details["spread_pinned_note"]
     unit = across_of(angle)  # the bands run along (-unit y, unit x)
     # (the direction of the bands read from the pictures differs from the planted one by a few
     # parts in a thousand)

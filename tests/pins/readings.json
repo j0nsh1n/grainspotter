@@ -91,11 +91,11 @@
     },
     "blurred_and_moved/stray_pixels": {
       "value": 6.298815822625347e-05,
-      "version": 2
+      "version": 3
     },
     "blurred_and_moved/stray_pixels_added": {
       "value": 0.0,
-      "version": 2
+      "version": 3
     },
     "blurred_and_moved/unrelated_noise": {
       "value": 0.00810229532239476,
@@ -187,11 +187,11 @@
     },
     "noisy_copy/stray_pixels": {
       "value": 0.0,
-      "version": 2
+      "version": 3
     },
     "noisy_copy/stray_pixels_added": {
       "value": 0.0,
-      "version": 2
+      "version": 3
     },
     "noisy_copy/unrelated_noise": {
       "value": 0.01585615264307036,
@@ -235,7 +235,7 @@
     },
     "poisson_linear/stray_pixels": {
       "value": 0.0,
-      "version": 2
+      "version": 3
     },
     "poisson_linear/whiteness_ratio": {
       "value": 1.0592226586306082,
@@ -323,11 +323,11 @@
     },
     "unrelated/stray_pixels": {
       "value": 0.0,
-      "version": 2
+      "version": 3
     },
     "unrelated/stray_pixels_added": {
       "value": 0.0,
-      "version": 2
+      "version": 3
     },
     "unrelated/unrelated_noise": {
       "value": null,

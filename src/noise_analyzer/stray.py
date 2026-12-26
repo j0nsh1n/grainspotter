@@ -337,7 +337,7 @@ def blind_sides(
         # A stray of `reach` on the pixel as it is stands `need` over the window's median.
         for single, side, near, far, past, need in (
             (
-                valid & (bright > centre + reach - n[4]),
+                valid & (bright >= centre + reach - n[4]),
                 1.0,
                 n[4],
                 n[6],
@@ -345,7 +345,7 @@ def blind_sides(
                 centre + reach - n[4],
             ),
             (
-                valid & (dark > n[3] - centre + reach),
+                valid & (dark >= n[3] - centre + reach),
                 -1.0,
                 n[3],
                 n[1],
@@ -366,7 +366,7 @@ def blind_sides(
             lean = np.abs(far[rr, cc] - near[rr, cc])
             sg = sig[rr, cc]
             pair_h = np.maximum.reduce([page * sg, lean + GAP * sg, (1 + LEAN) * lean])
-            total += int(np.count_nonzero(~partner | (pair_h > need[rr, cc])))
+            total += int(np.count_nonzero(~partner | (pair_h >= need[rr, cc])))
     return total, left_out
 
 

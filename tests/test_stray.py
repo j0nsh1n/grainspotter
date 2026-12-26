@@ -533,8 +533,8 @@ def test_the_reading_is_the_share_flagged_with_the_scatter_of_a_count_and_a_tabl
     assert reading.name == "stray_pixels" and reading.unit == "fraction"
     assert reading.value == found.flagged / found.tested
     assert reading.spread == pytest.approx(math.sqrt(found.flagged) / found.tested)
-    assert reading.version == 2 and reading.use == "judge" and reading.use_reason
-    assert READINGS["stray_pixels"].version == 2
+    assert reading.version == 3 and reading.use == "judge" and reading.use_reason
+    assert READINGS["stray_pixels"].version == 3
     d = reading.details
     assert d["flagged"] == found.flagged == d["bright"] + d["dark"]
     assert d["pixels_tested"] == found.tested == 254 * 254
@@ -1389,7 +1389,7 @@ def test_the_page_s_test_on_the_difference_flags_what_the_test_added_and_needs_n
     want = set(spots_added) | set(row)
     result = next(r for r in both.results if r.name == "stray_pixels_added")
     assert result.value == pytest.approx(found.flagged / found.tested)
-    assert result.unit == "fraction" and result.version == 2 and result.use == "judge"
+    assert result.unit == "fraction" and result.version == 3 and result.use == "judge"
     # In the test picture's own places: the difference starts where the resampling kernel's
     # margin ends, so its own places are that many rows and columns less.
     in_picture = both.difference_map.strays_in_picture()
@@ -1446,8 +1446,8 @@ def test_the_report_lists_the_added_pixels_in_the_test_pictures_places_and_the_r
     names = [r["name"] for r in report["comparison"]["results"]]
     assert "stray_pixels_added" in names
     entry = report["comparison"]["results"][names.index("stray_pixels_added")]
-    assert entry["version"] == 2 and entry["value"] == block["flagged"] / block["pixels_tested"]
-    assert READINGS["stray_pixels_added"].version == 2
+    assert entry["version"] == 3 and entry["value"] == block["flagged"] / block["pixels_tested"]
+    assert READINGS["stray_pixels_added"].version == 3
 
 
 def test_pairs_with_a_reference_carry_the_added_pixels_too():
@@ -1728,8 +1728,13 @@ def blind_of(neighbours, sigma=1.0, value=0.0):
         ([0, 0, 0, 0, 0, 0, 0, 0], 1.0, 0.0, 0),
         # one neighbour 9 up: bright t - m + 3 = 12 > 10; dark side is flat, h = 4.86
         ([0, 0, 0, 0, 0, 0, 0, 9], 1.0, 0.0, 1),
-        # the same neighbour 7 up: t - m + 3 = 10, which is not over 10
-        ([0, 0, 0, 0, 0, 0, 0, 7], 1.0, 0.0, 0),
+        # the same neighbour 7 up: t - m + 3 = 10 exactly. A stray of 10 lands on m + h, which
+        # is not flagged (it has to be over), so a stray of the asked height is missed: blind
+        ([0, 0, 0, 0, 0, 0, 0, 7], 1.0, 0.0, 1),
+        ([0, 0, 0, 0, 0, 0, 0, 6.99], 1.0, 0.0, 0),
+        # the same tie on the dark side: one neighbour 7 down
+        ([0, 0, 0, 0, 0, 0, 0, -7], 1.0, 0.0, 1),
+        ([0, 0, 0, 0, 0, 0, 0, -6.99], 1.0, 0.0, 0),
         ([0, 0, 0, 0, 0, 0, 0, 7.01], 1.0, 0.0, 1),
         # three neighbours 3.5 up: s = n7 = 3.5, m = n5 = 0, 3 (s - m) = 10.5 > 10 bright only
         ([0, 0, 0, 0, 0, 3.5, 3.5, 3.5], 1.0, 0.0, 1),
@@ -2016,6 +2021,33 @@ def test_a_stray_made_by_adding_40_to_a_pixel_is_found_where_the_blind_share_say
     share_found = sum(p in seen for p in places_) / len(places_)
     assert 0.3 < found.blind_share < 0.8
     assert share_found == pytest.approx(1 - after.blind_share, abs=0.05)
+
+
+def test_the_blind_share_of_a_texture_of_whole_levels_is_the_share_tried_one_by_one():
+    # With whole levels many pixels sit exactly at m + h, a place where a stray of the asked height
+    # lands on the bar and is not flagged, so it counts as blind. The stated share is held against
+    # the share of 40-level strays, 1 of 25 pixels at a time, that the search really misses.
+    rg = np.random.default_rng(3)
+    luma = np.round(128 + 12 * rg.normal(size=(120, 120)))
+    none = np.zeros(luma.shape, bool)
+    kw = dict(picture_sigma=2.13, step=1.0, white=255.0)
+    missed = tried = 0
+    for sign in (1, -1):
+        for oy in range(5):
+            for ox in range(5):
+                moved = luma.copy()
+                ys, xs = np.mgrid[1 + oy : 119 : 5, 1 + ox : 119 : 5]
+                ys, xs = ys.ravel(), xs.ravel()
+                moved[ys, xs] += sign * 40
+                got = find_strays(moved, none, **kw)
+                hit = np.zeros(luma.shape, bool)
+                hit[got.ys, got.xs] = True
+                use = (moved[ys, xs] <= 255) & (moved[ys, xs] >= 0)
+                tried += int(use.sum())
+                missed += int((use & ~hit[ys, xs]).sum())
+    stated = find_strays(luma, none, **kw).blind_share
+    # within a point: counting a pixel exactly at h as seen made it 2.2 points off here
+    assert stated == pytest.approx(missed / tried, abs=0.01)
 
 
 def test_the_blind_pairs_of_a_planted_picture_are_the_ones_counted_by_hand():
