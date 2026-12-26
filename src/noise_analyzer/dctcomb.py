@@ -103,11 +103,11 @@ CALIBRATION = (
     "shapes, clouds, grain and glyphs; grey and colour; noise 0 to 8; 8-bit; seeds from 70000), "
     "never in a JPEG, except that the last set was saved as one and then enlarged. The bar was "
     "set on 289 read of 300 at 512 x 640 (random crops): the highest z was 6.09 and the 99th "
-    "percentile 4.6. The other 861 checked it and set nothing: 288 read of 300 more at 512 x 640 "
-    "(highest 4.23), 281 of 300 at 136 x 136 (highest 4.34), and 292 of 300 saved as JPEG at "
-    "quality 60 to 98 and enlarged 1.5 times (highest 3.81). The z of the 289 falls off by "
-    "about 2.1 for every tenfold fewer pictures, which puts the bar of 7 near 1 in 1000 "
-    "pictures, a tenth of FALSE_RATE; none of the 861 was over 4.4"
+    "percentile 4.3. The other 861 checked it and set nothing: 288 read of 300 more at 512 x 640 "
+    "(highest 4.76), 281 of 300 at 136 x 136 (highest 5.22), and 292 of 300 saved as JPEG at "
+    "quality 60 to 98 and enlarged 1.5 times (highest 6.66). None of the 861 reached 7, so for "
+    "pictures like these the rate is under 0.35% (3 in 861, 95% confidence), under FALSE_RATE; "
+    "the enlarged JPEGs come closest, and the margin and distinct tile rules sit on top"
 )
 # The draw of tiles is the same for the same picture.
 DRAW_SEED = 0

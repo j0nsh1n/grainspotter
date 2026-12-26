@@ -59,14 +59,16 @@ other direction is refused too (with the direction that refused named), unless t
 
 The borders are not the only way to a JPEG's grid. At quality 85 to 98 the steps across a tile
 border drown in text and detail, and the DCT comb that the rounding leaves in each tile (see
-`dctcomb`) finds the grid, with its place in both directions. On 139 scratch pictures at quality
-85 to 98 the borders alone had the right place in 6 to 68 of 100, the comb in 93 to 97, and the
-two together in 96 to 99. A grid of 8 is found when either finds it, and the block says which
-(`found_by`: "borders", "comb" or "both", for each direction and for the grid). The comb settles
-an 8 that the borders refused for the scene's repeat of 16, 24 or 32 px, and takes a direction
-where the borders show nothing or another period (kept as the repetition), each direction by
-itself: a direction in which the comb's centre does not stand clear of the other places in its
-line is left to the borders (see `dctcomb`). When both find a grid of 8 at different places the
+`dctcomb`) finds the grid, with its place in each direction it can tell. On 60 made pictures
+at each of quality 98, 95, 90 and 85 the borders alone had the right place in both directions
+in 5, 27, 57 and 75 of 100, and the two together in 97, 97, 95 and 98 (the comb alone, as it was
+before its margins and distinct tiles, 93, 93, 93 and 92). A grid of 8 is found when either
+finds it, and the block says which (`found_by`: "borders", "comb" or "both", for each direction
+and for the grid). The comb settles an 8 that the borders refused for the scene's repeat of 16,
+24 or 32 px, and takes a direction where the borders show nothing or another period (kept as
+the repetition), each direction by itself: a direction in which the comb's centre does not
+stand clear of the other places in its line is left to the borders (see `dctcomb`). When both
+find a grid of 8 at different places the
 comb's place is given if its margin is large (MARGIN_CHECK), the disagreement is named in the
 note, the details and the block, and the check `borders_and_comb_agree_on_the_place` fails; a
 comb with a smaller margin leaves the borders' place. The comb needs the 8-bit values as

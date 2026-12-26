@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counted on the difference. No picture is changed.
 - Repeating patterns: stripes and waves with period, direction and strength, and the block grid that
   JPEG leaves, also behind another repetition. Each stripe says whether it is even over the picture.
-- JPEG grid by the DCT comb: the block grid also finds a JPEG's tiles from the rounding of the coefficients, with the crop in both directions, and says whether the borders, the comb or both found it. `block_grid` is now version 3.
+- JPEG grid by the DCT comb: the block grid also finds a JPEG's tiles from the rounding of the coefficients, with the crop in both directions, and says whether the borders, the comb or both found it. The comb judges the column and the row each by itself, leaves out pictures of a few repeated tiles, and is the only way past a repeat of 16, 24 or 32 pixels in the scene. A grid it finds where the borders show no excess has no strength (none, with the reason), not 0. `block_grid` is now version 4.
 - A second noise reading from patch eigenvalues, with a check on the noise level when the two disagree.
 - Comparison with a clean reference (`--reference`): shift, gain, offset, added noise, detail kept per
   scale, noise that is not in the reference, and a map of where the pictures differ (`--map`).
