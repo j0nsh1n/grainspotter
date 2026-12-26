@@ -200,14 +200,38 @@ After it, two things were mended: a very smooth picture whose weakest direction 
 shift when the pictures cannot be asked (10 of 151 new pictures got one, all right to 0.03 pixel, none lost), and
 the note on an 8 without the rounding says that it may still be a JPEG.
 
+Two additions of 2026-12-26 (owner's yes): `--aligned` for pictures that lie on each other, and the height a wave
+needs to be found 19 times in 20. Measured at `4fbe5e9` on 242 new pictures and 120 pairs of bands, rules written
+first, 9 of 10 marks met:
+
+| What | Result |
+|---|---|
+| Waves at the stated height: found (promised 95%) | 1,830 of 1,936 = 94.5% |
+| at 1.4 times it, at half of it | 99.4%, 33% |
+| Waves missed with no failed check although over the stated height | 0 of 1,272 |
+| Stray pixels of 40 levels with `--aligned`, noise 4 or less | 10,880 of 10,880 |
+| Added waves of half the noise or more with `--aligned` | 355 of 362; the other 7 give no count (difference under one stored step) |
+| False warning on pictures that lie on each other | 0 of 362 |
+| Warning on moved pairs whose shift can be measured (mark 99%) | 84 of 85, not met: bands moved along themselves, 0.049 pixel across |
+
+An independent review found that a zoom or a turn about the centre has a mean shift of 0; the check now also asks for
+the drift at the edge. It also brought to light that a reference that varies by less than about two levels gives a low
+gain (its own rounding counts as contrast); a check says so.
+
 Known limits, for the next round:
+- `--aligned`: a noise-free sky gradient whose brightness was changed can fail the check although it lies right (16 of
+  40). On pictures under about 200 pixels a side a zoom of 0.4% is not seen. A shift too weak to be measured is not
+  seen either; it did not change the readings.
+- Enlarged pictures compared with the true one: every softened edge counts as an added stray pixel (484,619 on 17
+  pictures), and patterns of the scene can be listed as added.
 - A JPEG that is smooth or strongly compressed keeps hardly any value that was not rounded to 0, so there is no
   comb to see. The borders still show the 8, but it is not called a JPEG: 34 of 240 at quality 40, 135 of 239 at
   quality 20; in the other set 15 of 124 at 75 and 53 of 113 at 30. Flat cells of 8 pixels look the same.
-- Waves of 0.1 to 0.35 of the noise in textured scenes can be missed with no failed check. The reading does not
-  say yet how strong a wave has to be to be seen.
+- Waves of 0.1 to 0.35 of the noise in textured scenes can be missed with no failed check (6.6% of the waves from
+  0.1 of the noise); the reading now states the height from which waves are found. Waves in a part of the picture and
+  lines on every n-th row are not covered by that number.
 - Stripes and strays with a reference need the shift. On parallel bands, and on the smoothest pictures, there is
-  none, even when the user knows that the two pictures lie on each other.
+  none, unless the user says with `--aligned` that the two pictures lie on each other.
 - The rule for scenes that repeat every 16, 24 or 32 pixels also refuses the
   second direction of a JPEG whose first direction shows the 8. The comb
   settles it where there is one to see.

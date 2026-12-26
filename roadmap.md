@@ -43,6 +43,11 @@ was run on real pictures.
 - Complete when: the marks of the third measurement are met or the limit is written down.
 - Status: [x] 2026-12-26: 18 of 19 marks met; silent misses of faint waves are 7.0% (mark 5%), see the plan.
 
+## Phase 7b: already lined up, and the stated weakest wave
+- Tasks: `--aligned` with a check of the user's word; the height a wave needs to be found 19 times in 20.
+- Complete when: each has tests, one review, its maths on the page and a measurement on new pictures.
+- Status: [x] 2026-12-26: 9 of 10 marks met, see the plan.
+
 ## Phase 8: ringing and banding
 - Tasks: a check for each, the method gone through with the owner first (`docs/research/compression-artifacts.md`).
 - Complete when: each has tests, one review, its maths on the page and a measured miss rate.

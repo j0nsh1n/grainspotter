@@ -560,6 +560,31 @@
 <p>Two searches have two chances to be fooled. So the chance of a false stripe is shared between them, 70% for the plain one and 30% for this one, and the sum stays what it was. Period and direction come from the peak, the strength from the picture as it was. The method needs quiet places. Grass or cloth over the whole picture, with the same spacing as the stripe, leaves none.</p>
 <p>With a clean reference there is a better way. When the shift is known in both directions, move the reference into place, scale it, and subtract it, as in section 9. Nearly all of the scene is gone, and both searches run on what is left.</p>
 
+<h3>How faint is too faint?</h3>
+<p>The search can miss a stripe. That is no fault if it says how strong a stripe has to be. Turn the question round: not "is this peak high enough?" but "how high would a peak have to be here?" The answer lies in the picture itself, because every bar in this section is measured on the picture.</p>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><msup><mi>R</mi><mrow><mn>2</mn></mrow></msup><mo>=</mo><mtext>the highest of all bars at this place</mtext></mrow></math></div>
+<p>A peak has to pass every question: over the floor, over the line to the centre, over the ring around it. The hardest one decides. In a scene that is nearly always the line to the centre.</p></li>
+<li><div class="m"><math display="block"><mrow><msup><mi>R</mi><mrow><mn>2</mn></mrow></msup><mo>=</mo><msup><mrow><mrow><mo>(</mo><mrow><mi>w</mi><mo>+</mo><mi>a</mi><mi>cos</mi><mi>φ</mi></mrow><mo>)</mo></mrow></mrow><mrow><mn>2</mn></mrow></msup><mo>+</mo><msup><mrow><mrow><mo>(</mo><mrow><mi>a</mi><mi>sin</mi><mi>φ</mi></mrow><mo>)</mo></mrow></mrow><mrow><mn>2</mn></mrow></msup></mrow></math></div>
+<p>The place is not empty. The scene already put something of size <var>a</var> there. The stripe adds <var>w</var>, but the two can pull together or against each other, and the angle <var>φ</var> between them is chance. This is the rule of Pythagoras for two arrows.</p></li>
+<li><div class="m"><math display="block"><mrow><mi>w</mi><mo>=</mo><mo>−</mo><mi>a</mi><mi>cos</mi><mi>φ</mi><mo>+</mo><msqrt><mrow><mrow><msup><mi>R</mi><mrow><mn>2</mn></mrow></msup><mo>−</mo><msup><mi>a</mi><mrow><mn>2</mn></mrow></msup><msup><mi>sin</mi><mrow><mn>2</mn></mrow></msup><mi>φ</mi></mrow></mrow></msqrt></mrow></math></div>
+<p>Solve for the stripe's own part <var>w</var>.</p></li>
+<li class="result"><div class="m"><math display="block"><mrow><mi>A</mi><mo>=</mo><mfrac><mrow><mrow><mn>2</mn><mi>w</mi></mrow></mrow><mrow><msub><mi>S</mi><mn>1</mn></msub></mrow></mfrac></mrow></math></div>
+<p>Back to a height in gray levels, as in "From a peak to a period and a strength": a stripe of height <var>A</var> puts <var>A</var><var>S</var><sub>1</sub> ÷ 2 into its bin. The loss between two bins is divided out as before.</p></li>
+</ol>
+<p>An example. The bars ask for <var>R</var> = 100 and the scene left <var>a</var> = 40. Pulling together (<var>φ</var> = 0) the stripe needs only 100 − 40 = 60. Pulling against each other (<var>φ</var> = 180°) it needs 140. At a right angle it is √(10,000 − 1,600) = 91.7.</p>
+<p>One place says little about a picture, so the analyzer asks 300 places in each of four groups of periods, every time with another angle. Then it sorts the 300 heights and takes the one that 285 of them do not exceed. A stripe of that height would be found 19 times out of 20. In a smooth picture that can be a tenth of a gray level, and on a tiled floor ten levels.</p>
+<p>Does the number hold? We planted waves in 242 new pictures, at the stated height and around it, and counted.</p>
+<table>
+<tr><th>Height of the planted wave</th><th class="num">Found</th><th class="num">Share</th></tr>
+<tr><td>Half the stated height</td><td class="num">319 of 968</td><td class="num">33%</td></tr>
+<tr><td>The stated height</td><td class="num">1,830 of 1,936</td><td class="num">94.5%</td></tr>
+<tr><td>1.4 times the stated height</td><td class="num">962 of 968</td><td class="num">99.4%</td></tr>
+</table>
+<p>Try one: the bars ask for <var>R</var> = 50 and nothing was there before, <var>a</var> = 0. The window values add up to 20,000. How high must the stripe be?</p>
+<details class="data"><summary>Answer</summary><p><var>w</var> = 50, so <var>A</var> = 2 × 50 ÷ 20,000 = 0.005 in the picture's own units. If those run from 0 to 1, that is 0.005 × 255 = 1.3 gray levels.</p></details>
+<p>The number speaks of waves over the whole picture. A stripe in one corner, or a line on every eighth row, whose strength is split over several waves, needs more.</p>
+
 <h3>What it assumes, and how it fails</h3>
 <table>
 <tr><th>It assumes</th><th>False when</th><th>Then</th></tr>
@@ -826,6 +851,20 @@
 <p>Try one: bands with <var>θ</var> = 90° moved by (4, 7). What can be known?</p>
 <details class="data"><summary>Answer</summary><p>cos 90° = 0 and sin 90° = 1, so across is 7. These are level bands: the shift in <var>y</var> is known and the one in <var>x</var> is not.</p></details>
 
+<h3>When you know that the pictures lie on each other</h3>
+<p>Two renders of the same scene at the same size have no shift. Then nothing has to be measured, and the smoothest picture and the plainest bands can be compared as well. You say so, and the analyzer uses a shift of exactly 0.</p>
+<p>But what if it is not true? A small shift leaves something behind that looks like a fault. How much?</p>
+<ol class="steps">
+<li><div class="m"><math display="block"><mrow><mi>cos</mi><mrow><mo>(</mo><mi>α</mi><mo>)</mo></mrow><mo>−</mo><mi>cos</mi><mrow><mo>(</mo><mrow><mi>α</mi><mo>−</mo><mi>δ</mi></mrow><mo>)</mo></mrow><mo>=</mo><mo>−</mo><mn>2</mn><mi>sin</mi><mrow><mo>(</mo><mfrac><mrow><mi>δ</mi></mrow><mrow><mn>2</mn></mrow></mfrac><mo>)</mo></mrow><mi>sin</mi><mrow><mo>(</mo><mrow><mi>α</mi><mo>−</mo><mfrac><mrow><mi>δ</mi></mrow><mrow><mn>2</mn></mrow></mfrac></mrow><mo>)</mo></mrow></mrow></math></div>
+<p>A wave less its moved copy, by the rule for the difference of two cosines. <var>δ</var> is how far the copy lags, as an angle.</p></li>
+<li class="result"><div class="m"><math display="block"><mrow><mtext>what is left</mtext><mo>=</mo><mn>2</mn><mi>sin</mi><mrow><mo>(</mo><mrow><mi>π</mi><mi>f</mi><mi>s</mi></mrow><mo>)</mo></mrow><mtext>&#160;of the height</mtext></mrow></math></div>
+<p>The first factor is the height of what is left. A wave of <var>f</var> cycles per pixel, moved by <var>s</var> pixels, lags by <var>δ</var> = 2π<var>f</var><var>s</var>.</p></li>
+</ol>
+<p>Take a shift of 0.05 pixel. A wave with a period of 10 pixels has <var>f</var> = 0.1 and leaves 2 sin(0.0157) = 3.1% of its height. If it is 50 levels high, 1.6 levels stay in the difference. With a period of 4 pixels it is 7.9%, or 3.9 levels.</p>
+<p>So the analyzer still measures the shift where it can. If that is more than 0.05 pixel from 0, plus three times its own scatter, every number of the comparison gets the warning that it may be wrong. A picture that is slightly enlarged or turned about its middle has no shift on average, so the analyzer also compares the shifts of the four quarters. If they say that the pictures are more than half a pixel apart at the edge, the same warning comes. Where the shift cannot be measured it says that your word could not be checked.</p>
+<p>Try one: how much is left of a wave with a period of 4 pixels after a shift of 2 pixels?</p>
+<details class="data"><summary>Answer</summary><p><var>f</var><var>s</var> = 0.25 × 2 = 0.5, and 2 sin(π/2) = 2. The wave is turned upside down, so the difference is twice as high as the wave itself.</p></details>
+
 <h3>The gain, and a trap</h3>
 <p>The obvious way to find the gain is to plot every pixel of <var>y</var> against the same pixel of <var>x</var> and take the slope of the best line. On a softened picture that slope is wrong. A small case shows why.</p>
 <ol class="steps">
@@ -1079,6 +1118,7 @@
 <tr><td>The noise is equally strong everywhere.</td><td>Noise that grows with brightness, or toward the edges.</td><td>Both readings give one number for all of it. The second one weighs the middle of the picture most, because the window fades to the borders.</td></tr>
 <tr><td>In a tile, the test picture shows what the reference shows.</td><td>An object moved, is missing, or was made up.</td><td>The reference's own detail is missing there and other detail is in its place. The tile stands out on the map, but the difference is spread over all three parts. For one moved object it was 39% detail, 37% unrelated and 25% brightness. An object missing from a plain area gives almost no unrelated part, and one made up on a plain area gives no detail part.</td></tr>
 <tr><td>The noise reaches the finest waves.</td><td>The noise itself was smoothed, as after denoising or JPEG.</td><td>The finest rings hold less than the rest, and the second reading comes out too low. A check fails when the rings disagree. On a small picture, lightly smoothed noise can pass.</td></tr>
+<tr><td>The reference is finer than its own gray steps.</td><td>A reference that varies by less than about two levels, stored in whole levels.</td><td>Its rounding counts as contrast that the test picture does not have, and the gain reads low. A picture that varies by half a level read 0.67 instead of 1. A check compares the size of the rounding, 1/12 of a squared level, with the picture's own variation, and fails above 2%.</td></tr>
 <tr><td>The coarse waves carry enough contrast.</td><td>Small or flat pictures.</td><td>No gain is reported. A square picture needs at least 45 pixels a side.</td></tr>
 </table>
 <p class="src">Apart from the renders, the example readings come from generated pictures with planted values, between 256 and 960 pixels a side.</p>

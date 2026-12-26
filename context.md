@@ -1,8 +1,8 @@
 # context.md: image-noise-analyzer
 
 ## Current State
-- `main` (`e9d0758`) holds the first wave. Branch `feat/stripes-behind-detail` holds the mended faults on top of it
-  and waits for the owner's word to go into `main`.
+- `main` (`a267657`) holds the first wave and the mended faults. Branch `feat/weakest-wave` adds `--aligned` and the
+  stated weakest wave and waits for the owner's word to go into `main`.
 - One picture: noise level with a second reading beside it, clipping, whiteness, local noise map,
   noise against brightness, stray pixels, repeating patterns, block grid.
 - Two pictures: shift, gain, offset, added noise, detail per scale, difference map, added stray pixels, added
@@ -46,9 +46,9 @@
 
 ## Session Handoff
 - Date: 2026-12-26
-- Branch: `feat/stripes-behind-detail`, with `fix/known-limits` and `feat/jpeg-comb` joined in.
+- Branch: `feat/weakest-wave`, with `feat/already-lined-up` joined in.
 - Done: the known faults (JPEG comb, bands, stripes behind detail, hidden share at 40 levels, two kinds of
-  warnings), each with tests, one review and its maths on the page; measured a third time, by this project and by a
-  separate agent.
+  warnings), then `--aligned` and the stated weakest wave, each with tests, one review and its maths on the page;
+  measured a fourth time.
 - Next: the owner decides on merging into `main`. Then ringing and banding, the method gone through with the owner
   before anything is built; after them the viewer app.
