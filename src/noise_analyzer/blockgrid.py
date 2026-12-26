@@ -54,6 +54,19 @@ the groups of the other places by more than the Q groups differ among themselves
 out and the 8 is read from the full scan. An 8 that stood over its bar and is refused is said
 (`BlockGrid.refused`), never dropped in silence.
 
+The borders are not the only way to a JPEG's grid. At quality 85 to 98 the steps across a tile
+border drown in text and detail, and the DCT comb that the rounding leaves in each tile (see
+`dctcomb`) finds the grid, with its place in both directions. On 139 scratch pictures at quality
+85 to 98 the borders alone had the right place in 6 to 68 of 100, the comb in 93 to 97, and the
+two together in 96 to 99. A grid of 8 is found when either finds it, and the block says which
+(`found_by`: "borders", "comb" or "both", for each direction and for the grid). The comb settles
+an 8 that the borders refused for the scene's repeat of 16, 24 or 32 px, and takes a direction
+where the borders show nothing or another period (kept as the repetition). When both
+find a grid of 8 at different places the comb's place is given, the disagreement is named in the
+note, the details and the block, and the check `borders_and_comb_agree_on_the_place` fails. The
+comb needs the 8-bit values as stored; a picture of any other kind has none, and the reading
+then is the borders' alone with the reason in `jpeg_comb_reason`.
+
 After a picture has been enlarged the grid has the period of the enlargement (a whole factor
 only; 1.5 gives 12), after a resize to another factor it is smeared and not found, and a picture
 that was never cut into tiles has none. This module works on arrays only.
@@ -66,6 +79,8 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from noise_analyzer.dctcomb import FALSE_RATE as DCT_COMB_FALSE_RATE
+from noise_analyzer.dctcomb import CombGrid, find_comb
 from noise_analyzer.image import WorkingImage
 from noise_analyzer.result import Check, Result
 
@@ -115,7 +130,16 @@ BLIND_SPOTS = (
     "fewer, so a weak one is missed",
     "a grid of 8 behind a repetition of 16, 24 or 32 px in the scene: such a repetition can make "
     "a grid of 8 by itself, so an 8 is refused unless its groups stand over the repetition's "
-    "scatter, and one behind a repetition of 16 px is often refused (the report says so)",
+    "scatter, and one behind a repetition of 16 px is often refused (the report says so); the "
+    "DCT comb settles it when the picture is an 8-bit JPEG that was not changed since",
+    "a JPEG that was resized, blurred, sharpened or edited after it was saved: the comb of its "
+    "rounding is filled in, so only the borders can find the grid, if any is left",
+    "a picture saved as JPEG twice: the comb shows the grid of the last save, and the borders "
+    "show the stronger of the two",
+    "a JPEG with too little detail (a smooth ramp or sky, a flat graphic) for the comb to read; "
+    "it is then unknown, with its reason, which is not the same as no grid",
+    "a JPEG at a quality so low that its steps are mostly over 24, where the comb is weak and "
+    "the borders do the work",
 )
 
 
@@ -192,6 +216,10 @@ class AxisGrid:
     # full scan has it, which the other direction needs to know.
     eight_refusal: Refusal | None = None
     full_refusal: int | None = None
+    # Who found the grid of 8 here: "borders", "comb" or "both" (at the same place), and, when the
+    # two put it at different places, what each said (the cut is then the comb's).
+    found_by: str | None = None
+    disagreement: str | None = None
 
 
 @dataclass(frozen=True)
@@ -239,6 +267,12 @@ class BlockGrid:
     # Every period found beside the grid of 8, the strongest first (`other` is the first): a
     # direction can show a period that the other does not.
     others: tuple[OtherGrid, ...] = ()
+    # The tile grid as the DCT comb reads it, whether or not it found one (see `dctcomb`), who
+    # found the grid of 8 ("borders", "comb", "both"; None without one), and the places on which
+    # borders and comb disagree.
+    comb: CombGrid | None = None
+    found_by: str | None = None
+    conflicts: tuple[str, ...] = ()
 
 
 def _tail(z: float) -> float:
@@ -596,16 +630,20 @@ def _with_reason(axis: AxisGrid, reason: str) -> AxisGrid:
     )  # fmt: skip
 
 
-def find_grid(luma: np.ndarray, invalid: np.ndarray, white: float) -> BlockGrid:
+def find_grid(
+    luma: np.ndarray, invalid: np.ndarray, white: float, comb: CombGrid | None = None
+) -> BlockGrid:
     """The block grid of a picture: `luma` in file units, `invalid` marking pixels to leave out,
-    `white` the file's full scale (the cut-off is JUMP_LEVELS of 255 of it)."""
+    `white` the file's full scale (the cut-off is JUMP_LEVELS of 255 of it), `comb` the grid that
+    the DCT comb gave, when it was read (see `_comb_axis`)."""
     rows, cols = luma.shape
     usable = ~invalid & np.isfinite(luma)
     cutoff = JUMP_LEVELS / 255 * white
     results = {}
     for name, axis in (("columns", 1), ("rows", 0)):
         results[name] = _axis(luma, usable, axis, cutoff, white, name)
-    return _combine(rows, cols, results["columns"], results["rows"], FLOOR_LEVELS / 255 * white)
+    floor = FLOOR_LEVELS / 255 * white
+    return _combine(rows, cols, results["columns"], results["rows"], floor, comb)
 
 
 def _axis(
@@ -690,6 +728,47 @@ def _jpeg_view(axis: AxisGrid, floor: float, loose: bool) -> AxisGrid | None:
     )  # fmt: skip
 
 
+def _comb_axis(axis: AxisGrid, cut: int | None, comb: CombGrid, floor: float) -> AxisGrid:
+    """`axis` with the grid of 8 that the comb found, whose first tile border is `cut` columns
+    (or rows) cut from the picture's start.
+
+    A direction whose borders already show a grid of 8 keeps it when the comb has it at the same
+    place: it was found by both. At another place the two disagree. The comb's place is then the
+    one given, since the borders' limit allows a false grid in 1 picture in 100 and a wrong place
+    on top of that, while the comb's measured rate is a tenth of that and it never had a wrong
+    place in the pictures it was tried on; but the choice is not silent: the disagreement is kept
+    (`disagreement`, with both cuts), the reading's note says so and a check fails. Any other
+    direction takes the comb's 8, also when the borders showed another period or refused an 8
+    for the scene's repetition: the comb is the tile's own rounding and a repetition cannot fake
+    it. Its strength is the borders' own at the comb's place (a ratio, at least 0), with the
+    spread of the 8's tallest group, since the comb does not measure jumps; z and bar are the
+    comb's."""
+    if cut is None:
+        return axis
+    said = None
+    if axis.significant and axis.period == JPEG_TILE:
+        if axis.cut == cut:
+            return replace(axis, found_by="both")
+        said = f"in the {axis.name} the borders put a cut of {axis.cut} and the comb one of {cut}"
+    offset = (JPEG_TILE - 1 - cut) % JPEG_TILE
+    stat = next((s for s in axis.per_period if s.period == JPEG_TILE), None)
+    strength, spread, groups, tallest, lower = 0.0, 0.0, (), None, False
+    if stat is not None:
+        reference = max(float(np.median(np.delete(stat.means, offset))), floor)
+        strength = max(float(stat.means[offset]) / reference - 1, 0.0)
+        spread, groups, tallest = (
+            stat.spread,
+            tuple(float(v) for v in stat.means),
+            float(stat.means[offset]),
+        )
+        lower = reference <= floor
+    return replace(
+        axis, bar=comb.bar, period=JPEG_TILE, offset=offset, cut=cut, strength=strength,
+        spread=spread, z=comb.z, significant=True, groups=groups, tallest=tallest,
+        lower_bound=lower, from_the_other=False, eight=None, found_by="comb", disagreement=said,
+    )  # fmt: skip
+
+
 def _refusals(
     originals: tuple[AxisGrid, AxisGrid], finals: tuple[AxisGrid, AxisGrid], floor: float
 ) -> tuple[RefusedEight, ...]:
@@ -742,7 +821,12 @@ def _summary(
 
 
 def _combine(
-    rows: int, cols: int, columns: AxisGrid, rows_axis: AxisGrid, floor: float
+    rows: int,
+    cols: int,
+    columns: AxisGrid,
+    rows_axis: AxisGrid,
+    floor: float,
+    comb: CombGrid | None = None,
 ) -> BlockGrid:
     tested = [a for a in (columns, rows_axis) if a.tried > 0]
     quiet = not tested or all(a.tallest is None or a.tallest < floor for a in tested)
@@ -761,6 +845,13 @@ def _combine(
         ]  # fmt: skip
     hidden = [v is not None for v in views]
     columns, rows_axis = (v or a for a, v in zip(originals, views, strict=True))
+    if comb is not None and comb.found:
+        # the comb gives the grid in both directions and settles an 8 that the borders refused
+        columns = _comb_axis(columns, comb.cut_left, comb, floor)
+        rows_axis = _comb_axis(rows_axis, comb.cut_top, comb, floor)
+        hidden = [
+            h and a.found_by != "comb" for h, a in zip(hidden, (columns, rows_axis), strict=True)
+        ]
     sig = [a for a in (columns, rows_axis) if a.significant and a.period is not None]
     if len(sig) == 1:
         # one direction has a grid: the other is asked for the same period alone
@@ -772,7 +863,7 @@ def _combine(
     if not sig:
         return BlockGrid(
             rows, cols, columns, rows_axis, None, None, 0.0, None, None, None,
-            _refusal_note(refused), quiet, False, tried, tile_tried, refused=refused,
+            _refusal_note(refused), quiet, False, tried, tile_tried, refused=refused, comb=comb,
         )  # fmt: skip
     # A grid of 8 leads over any other period, since only 8 is a JPEG's tile.
     lead = max(sig, key=lambda a: (a.period == JPEG_TILE, a.z if a.z is not None else 0.0))
@@ -823,18 +914,34 @@ def _combine(
     elif len(sig) == 2 and len(same) == 1:
         other_axis = next(a for a in sig if a is not lead)
         note = f"the {other_axis.name} show a grid of period {other_axis.period} instead"
+    conflicts = tuple(a.disagreement for a in same if a.disagreement)
+    if conflicts:
+        note = "; ".join(
+            t
+            for t in (
+                note,
+                "the borders and the comb put the grid at different places ("
+                + "; ".join(conflicts)
+                + "), and the comb's place is the one given",
+            )
+            if t
+        )
+    sources = {a.found_by or "borders" for a in same}
+    found_by = None if lead.period != JPEG_TILE else sources.pop() if len(sources) == 1 else "both"
     note = "; ".join(t for t in (note, _refusal_note(refused)) if t)
     return BlockGrid(
         rows, cols, columns, rows_axis, lead.period, direction, value, spread, left, top, note,
         quiet, any(a.lower_bound for a in same), tried, tile_tried, other,
         any(h for a, h in zip((columns, rows_axis), hidden, strict=True) if a in same), refused,
-        tuple(others),
+        tuple(others), comb, found_by, conflicts,
     )  # fmt: skip
 
 
 def analyze_grid(image: WorkingImage) -> BlockGrid:
-    """The block grid of a working image."""
-    return find_grid(image.luma, image.invalid, image.white)
+    """The block grid of a working image: the borders' search joined with the DCT comb, which
+    needs the stored 8-bit values (and is unknown for any other picture)."""
+    comb = find_comb(image.stored, image.invalid)
+    return find_grid(image.luma, image.invalid, image.white, comb)
 
 
 def _in_levels(image: WorkingImage) -> float:
@@ -887,6 +994,13 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
         )
         or None,
         "eight_found_after_removing_another_period": int(grid.eight_after_removal),
+        "jpeg_grid_found_by": grid.found_by,
+        "jpeg_comb_found": _comb_found(grid),
+        "jpeg_comb_z": None if grid.comb is None else grid.comb.z,
+        "jpeg_comb_bar": None if grid.comb is None else grid.comb.bar,
+        "jpeg_comb_tiles": None if grid.comb is None else grid.comb.tiles,
+        "jpeg_comb_reason": None if grid.comb is None else grid.comb.reason,
+        "jpeg_grid_places_disagree": "; ".join(grid.conflicts) or None,
         "eight_refused_for_a_repetition": "; ".join(
             f"{r.repeat} px in the {r.direction} (z {r.z:.3g})" for r in grid.refused
         )
@@ -914,6 +1028,15 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
         details[f"{a.name}_reason"] = a.reason
     shares = [a.cut_share for a in tested if a.cut_share is not None]
     worst = max(shares) if shares else None
+    agree = Check(
+        "borders_and_comb_agree_on_the_place",
+        not grid.conflicts,
+        "the borders and the comb put the grid at different places, and the comb's is given: "
+        + "; ".join(grid.conflicts)
+        if grid.conflicts
+        else "the borders and the comb do not disagree on where the grid of 8 starts",
+        float(len(grid.conflicts)),
+    )
     checks = (
         Check(
             "borders_enough_for_a_period",
@@ -950,6 +1073,7 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
             ),
             max(typical) * _in_levels(image) if typical else None,
         ),
+        agree,
     )
     if not tested or quiet:
         return Result("block_grid", None, "ratio", None, checks, details, BLIND_SPOTS)
@@ -957,10 +1081,33 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
     return Result("block_grid", grid.strength, "ratio", spread, checks, details, BLIND_SPOTS)
 
 
+def _comb_found(grid: BlockGrid) -> bool | None:
+    """Whether the comb found a grid; None when it could not be read (see its reason)."""
+    return grid.comb.found if grid.comb is not None and grid.comb.known else None
+
+
+def _comb_block(grid: BlockGrid) -> dict[str, Any] | None:
+    comb = grid.comb
+    if comb is None:
+        return None
+    return {
+        "found": _comb_found(grid),
+        "z": comb.z,
+        "bar": comb.bar,
+        "false_grids_allowed_per_picture": DCT_COMB_FALSE_RATE,
+        "tiles_read": comb.tiles,
+        "cut_from_the_left": comb.cut_left,
+        "cut_from_the_top": comb.cut_top,
+        "reason": comb.reason,
+    }
+
+
 def _jpeg_grid_block(grid: BlockGrid) -> dict[str, Any] | None:
     if grid.period != JPEG_TILE:
         return None
     return {
+        "found_by": grid.found_by,
+        "places_disagree": list(grid.conflicts) or None,
         "period": JPEG_TILE,
         "direction": grid.direction,
         "strength": grid.strength,
@@ -1023,6 +1170,8 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
             "jumps_left_out_share": a.cut_share,
             "runner_up": a.runner_up,
             "borders_taken_out_to_read_the_8": a.taken_out,
+            "found_by": a.found_by if a.period == JPEG_TILE and a.significant else None,
+            "places_disagree": a.disagreement,
             "reason": a.reason,
         }
 
@@ -1041,6 +1190,7 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
         "jpeg_tile_size": found and grid.period == JPEG_TILE,
         "reading_holds": _reading_holds(grid),
         "jpeg_grid": _jpeg_grid_block(grid),
+        "dct_comb": _comb_block(grid),
         "eight_refused": [
             {"direction": r.direction, "repetition_period": r.repeat, "z": r.z}
             for r in grid.refused

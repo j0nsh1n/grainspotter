@@ -15,7 +15,7 @@
     },
     "blurred_and_moved/block_grid": {
       "value": 0.0,
-      "version": 2
+      "version": 3
     },
     "blurred_and_moved/clipped_fraction": {
       "value": 0.0,
@@ -58,7 +58,7 @@
       "version": 1
     },
     "blurred_and_moved/noise_level_second_opinion": {
-      "value": 2.207534388129363,
+      "value": 2.207534388129362,
       "version": 1
     },
     "blurred_and_moved/noise_unevenness": {
@@ -107,7 +107,7 @@
     },
     "noisy_copy/block_grid": {
       "value": 0.0,
-      "version": 2
+      "version": 3
     },
     "noisy_copy/clipped_fraction": {
       "value": 0.0,
@@ -150,7 +150,7 @@
       "version": 1
     },
     "noisy_copy/noise_level_second_opinion": {
-      "value": 12.552771741443866,
+      "value": 12.552771741443868,
       "version": 1
     },
     "noisy_copy/noise_unevenness": {
@@ -195,14 +195,14 @@
     },
     "poisson_linear/block_grid": {
       "value": 0.0,
-      "version": 2
+      "version": 3
     },
     "poisson_linear/clipped_fraction": {
       "value": 0.0,
       "version": 1
     },
     "poisson_linear/noise_gain": {
-      "value": 0.5102328475261877,
+      "value": 0.5102328475261888,
       "version": 3
     },
     "poisson_linear/noise_level": {
@@ -210,7 +210,7 @@
       "version": 1
     },
     "poisson_linear/noise_level_second_opinion": {
-      "value": 8.329769167888536,
+      "value": 8.32976916788857,
       "version": 1
     },
     "poisson_linear/noise_unevenness": {
@@ -222,7 +222,7 @@
       "version": 2
     },
     "poisson_linear/read_noise": {
-      "value": 3.1071201401115975,
+      "value": 3.1071201401115816,
       "version": 3
     },
     "poisson_linear/stray_pixels": {
@@ -239,7 +239,7 @@
     },
     "unrelated/block_grid": {
       "value": 0.0,
-      "version": 2
+      "version": 3
     },
     "unrelated/clipped_fraction": {
       "value": 0.0,
@@ -282,7 +282,7 @@
       "version": 1
     },
     "unrelated/noise_level_second_opinion": {
-      "value": 13.385220422208384,
+      "value": 13.385220422208382,
       "version": 1
     },
     "unrelated/noise_unevenness": {

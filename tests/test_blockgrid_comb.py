@@ -1,0 +1,191 @@
+"""The block grid joined with the DCT comb: who found the grid, where the two disagree, a repeat
+that the comb settles, a picture saved twice, and the pictures the comb cannot read."""
+
+import numpy as np
+import pytest
+from PIL import Image
+from test_blockgrid import repeating_scene, tiles, working
+from test_dctcomb import jpeg, smooth_scene
+from test_dctcomb import repeating_scene as repeating_8bit
+
+from noise_analyzer import dctcomb
+from noise_analyzer.blockgrid import (
+    JPEG_TILE,
+    analyze_grid,
+    find_grid,
+    grid_block,
+    grid_reading,
+)
+from noise_analyzer.cli import grid_line
+from noise_analyzer.dctcomb import CombGrid
+from noise_analyzer.readings import READINGS
+
+
+def comb_at(cut_left, cut_top, z=20.0):
+    """A comb that found a grid whose picture was cut by this many columns and rows."""
+    return CombGrid(
+        True, True, z, dctcomb.BAR, 700, (JPEG_TILE - cut_top) % JPEG_TILE,
+        (JPEG_TILE - cut_left) % JPEG_TILE,
+    )  # fmt: skip
+
+
+def borders_alone(image):
+    return find_grid(image.luma, image.invalid, image.white)
+
+
+def measured(picture):
+    image = working(picture)
+    grid = analyze_grid(image)
+    reading = grid_reading(grid, image)
+    return grid, reading, grid_block(grid, image), grid_line(grid, reading)
+
+
+def test_the_comb_finds_a_jpeg_grid_that_the_borders_do_not_and_the_block_says_so():
+    picture = jpeg(smooth_scene(21), 98)[3:, 5:]
+    assert borders_alone(working(picture)).period != JPEG_TILE
+    grid, reading, block, line = measured(picture)
+    assert (grid.period, grid.direction) == (JPEG_TILE, "both")
+    assert (grid.cut_left, grid.cut_top) == (5, 3)
+    assert grid.found_by == "comb" and not grid.conflicts
+    assert block["jpeg_tile_size"] and block["jpeg_grid"]["found_by"] == "comb"
+    assert block["columns"]["found_by"] == block["rows"]["found_by"] == "comb"
+    assert block["jpeg_grid"]["cut_from_the_left"] == 5
+    assert reading.details["jpeg_grid_found_by"] == "comb"
+    assert reading.details["jpeg_comb_found"] is True and reading.details["jpeg_comb_z"] > 7
+    assert reading.value is not None and reading.value >= 0
+    assert reading.checks_passed
+    assert "found by the comb" in line
+
+
+def test_a_grid_that_both_find_at_one_place_is_said_to_be_found_by_both():
+    picture = jpeg(smooth_scene(22), 60)[2:, 6:]
+    borders = borders_alone(working(picture))
+    assert (borders.period, borders.cut_left, borders.cut_top) == (JPEG_TILE, 6, 2)
+    grid, reading, block, line = measured(picture)
+    assert (grid.cut_left, grid.cut_top) == (6, 2) and grid.found_by == "both"
+    assert block["jpeg_grid"]["found_by"] == "both" and not block["jpeg_grid"]["places_disagree"]
+    assert reading.checks_passed and "borders and the comb" in line
+
+
+def test_a_picture_the_comb_cannot_read_has_the_borders_grid_alone_and_the_reason():
+    image = working(tiles((384, 512), 8, 2.0, 2.0, 5, left=3, top=5))
+    grid = analyze_grid(image)
+    assert (grid.period, grid.cut_left, grid.cut_top) == (JPEG_TILE, 3, 5)
+    assert grid.found_by == "borders"
+    reading = grid_reading(grid, image)
+    assert reading.details["jpeg_comb_found"] is None
+    assert "not 8-bit" in reading.details["jpeg_comb_reason"]
+    assert grid_block(grid, image)["dct_comb"]["found"] is None
+
+
+def test_a_comb_that_found_nothing_leaves_the_borders_reading_as_it_was():
+    luma = tiles((384, 512), 8, 2.0, 2.0, 6, left=3, top=5)
+    none = CombGrid(False, True, 2.0, dctcomb.BAR, 700, None, None)
+    invalid = np.zeros(luma.shape, bool)
+    with_comb = find_grid(luma, invalid, 255.0, none)
+    without = find_grid(luma, invalid, 255.0)
+    assert (with_comb.period, with_comb.cut_left, with_comb.cut_top) == (8, 3, 5)
+    assert with_comb.strength == without.strength and with_comb.found_by == "borders"
+
+
+def test_a_comb_at_the_place_of_the_borders_makes_it_found_by_both():
+    luma = tiles((384, 512), 8, 2.0, 2.0, 7, left=3, top=5)
+    grid = find_grid(luma, np.zeros(luma.shape, bool), 255.0, comb_at(3, 5))
+    assert (grid.cut_left, grid.cut_top) == (3, 5)
+    assert grid.found_by == "both" and grid.conflicts == ()
+    assert grid.columns.found_by == grid.rows.found_by == "both"
+
+
+def test_where_borders_and_comb_disagree_the_comb_place_is_given_and_the_disagreement_is_said():
+    luma = tiles((384, 512), 8, 2.0, 2.0, 7, left=3, top=5)
+    image = working(luma)
+    grid = find_grid(luma, np.zeros(luma.shape, bool), 255.0, comb_at(1, 5))
+    assert grid.period == JPEG_TILE and (grid.cut_left, grid.cut_top) == (1, 5)
+    assert len(grid.conflicts) == 1 and "columns" in grid.conflicts[0]
+    assert "a cut of 3" in grid.conflicts[0] and "the comb one of 1" in grid.conflicts[0]
+    assert grid.columns.found_by == "comb" and grid.rows.found_by == "both"
+    assert grid.found_by == "both"
+    assert "different places" in grid.note and "comb's place is the one given" in grid.note
+    reading = grid_reading(grid, image)
+    check = next(c for c in reading.checks if c.name == "borders_and_comb_agree_on_the_place")
+    assert not check.passed and check.value == 1.0 and "different places" in check.note
+    assert reading.details["jpeg_grid_places_disagree"] == "; ".join(grid.conflicts)
+    block = grid_block(grid, image)
+    assert block["jpeg_grid"]["places_disagree"] == list(grid.conflicts)
+    assert block["columns"]["places_disagree"] == grid.conflicts[0]
+    assert block["rows"]["places_disagree"] is None
+    assert "a check failed" in grid_line(grid, reading)
+
+
+def test_the_comb_gives_the_direction_the_borders_do_not_find():
+    # a grid in the rows' borders only (bands of 8 rows); the comb has it in both directions
+    rng = np.random.default_rng(9)
+    bands = 2.0 * rng.standard_normal(384 // 8 + 1)[np.arange(384) // 8]
+    luma = 128.0 + bands[:, None] + 2.0 * rng.standard_normal((384, 512))
+    grid = find_grid(luma, np.zeros(luma.shape, bool), 255.0, comb_at(4, 0))
+    assert (grid.period, grid.direction) == (JPEG_TILE, "both")
+    assert (grid.cut_left, grid.cut_top) == (4, 0)
+    assert grid.columns.found_by == "comb" and grid.rows.found_by == "both"
+    assert grid.found_by == "both"
+
+
+@pytest.mark.parametrize("cut_left,cut_top", [(0, 0), (3, 5), (7, 2)])
+def test_a_comb_strength_is_never_below_zero(cut_left, cut_top):
+    luma = 128.0 + 5 * np.random.default_rng(10).standard_normal((300, 400))
+    grid = find_grid(luma, np.zeros(luma.shape, bool), 255.0, comb_at(cut_left, cut_top))
+    assert grid.period == JPEG_TILE and grid.strength is not None and grid.strength >= 0
+    assert (grid.cut_left, grid.cut_top) == (cut_left, cut_top)
+    assert grid.found_by == "comb"
+
+
+def test_a_comb_settles_an_8_that_the_borders_refused_for_a_repeat_of_16_px():
+    luma = repeating_scene(16, 0, 3.0)
+    invalid = np.zeros(luma.shape, bool)
+    assert find_grid(luma, invalid, 255.0).refused
+    grid = find_grid(luma, invalid, 255.0, comb_at(3, 5))
+    assert (grid.period, grid.cut_left, grid.cut_top) == (JPEG_TILE, 3, 5)
+    assert grid.refused == () and grid.found_by == "comb"
+    assert "can do that" not in grid.note
+
+
+@pytest.mark.parametrize("period", [16, 24, 32])
+def test_a_scene_that_repeats_is_read_as_a_jpeg_only_when_it_was_one(period):
+    scene = repeating_8bit(period, period)
+    grid, _, block, _ = measured(scene)
+    assert block["jpeg_grid"] is None and not block["jpeg_tile_size"]
+    assert grid.found_by is None and grid.comb is not None and not grid.comb.found
+    grid, _, block, _ = measured(jpeg(scene, 90)[3:, 5:])
+    assert (grid.period, grid.cut_left, grid.cut_top) == (JPEG_TILE, 5, 3)
+    assert grid.found_by in ("comb", "both") and not grid.refused
+
+
+def test_a_picture_saved_twice_shows_the_grid_of_the_last_save():
+    first = jpeg(smooth_scene(15), 95)
+    second = jpeg(np.ascontiguousarray(first[2:, 3:]), 85)
+    grid, _, block, _ = measured(second[4:, 1:])
+    assert (grid.period, grid.cut_left, grid.cut_top) == (JPEG_TILE, 1, 4)
+    assert block["jpeg_grid"]["cut_from_the_left"] == 1
+
+
+def test_a_jpeg_enlarged_one_and_a_half_times_has_no_grid_of_8_and_the_comb_found_none():
+    packed = jpeg(smooth_scene(23), 90)
+    wide = Image.fromarray(packed).resize(
+        (packed.shape[1] * 3 // 2, packed.shape[0] * 3 // 2), Image.Resampling.BICUBIC
+    )
+    grid, _, block, _ = measured(np.asarray(wide))
+    assert grid.period != JPEG_TILE and block["jpeg_grid"] is None
+    assert block["dct_comb"]["found"] is False
+
+
+def test_the_block_names_the_combs_numbers_and_the_rate_it_was_set_for():
+    _, reading, block, _ = measured(jpeg(smooth_scene(24), 90)[1:, 7:])
+    comb = block["dct_comb"]
+    assert comb["found"] is True and comb["z"] > comb["bar"] == dctcomb.BAR
+    assert comb["false_grids_allowed_per_picture"] == dctcomb.FALSE_RATE
+    assert (comb["cut_from_the_left"], comb["cut_from_the_top"]) == (7, 1)
+    assert comb["tiles_read"] > 0 and comb["reason"] is None
+    assert reading.details["jpeg_comb_bar"] == dctcomb.BAR
+
+
+def test_the_version_of_the_reading_is_the_one_after_the_comb_was_joined():
+    assert READINGS["block_grid"].version == 3

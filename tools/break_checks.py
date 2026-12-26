@@ -1249,6 +1249,19 @@ BREAKS = [
     ('comb: the angle is half a turn per step', [(DC, '    angle = (2 * np.pi / STEPS).astype(np.float32)\n', '    angle = (np.pi / STEPS).astype(np.float32)\n')]),
     ('comb: the high frequencies are read', [(DC, 'FREQUENCIES = tuple((u, v) for u in range(8) for v in range(8) if 1 <= u + v <= 7)\n', 'FREQUENCIES = tuple((u, v) for u in range(8) for v in range(8) if 8 <= u + v <= 12)\n')]),
     ('comb: the draw leaves places out of the picture', [(DC, '    rows, cols = (height - 8) // 8, (width - 8) // 8\n', '    rows, cols = height // 8, width // 8\n')]),
+    # the comb joined with the borders
+    ('join: the comb is never used', [(BG, '    if comb is not None and comb.found:\n', '    if False:\n')]),
+    ('join: the comb is never read from the picture', [(BG, '    comb = find_comb(image.stored, image.invalid)\n', '    comb = None\n')]),
+    ('join: the columns take the comb\'s cut from the top', [(BG, '        columns = _comb_axis(columns, comb.cut_left, comb, floor)\n', '        columns = _comb_axis(columns, comb.cut_top, comb, floor)\n')]),
+    ('join: a grid that both find is not said to be found by both', [(BG, '            return replace(axis, found_by="both")\n', '            return axis\n')]),
+    ('join: a disagreement keeps the borders\' place without a word', [(BG, '        said = f"in the {axis.name} the borders put a cut of {axis.cut} and the comb one of {cut}"\n', '        return axis\n')]),
+    ('join: a disagreement is not named on the axis', [(BG, 'found_by="comb", disagreement=said,', 'found_by="comb", disagreement=None,')]),
+    ('join: a disagreement does not fail the check', [(BG, '        not grid.conflicts,\n', '        True,\n')]),
+    ('join: a grid only the comb found is said to be the borders\'', [(BG, 'eight=None, found_by="comb", disagreement=said,', 'eight=None, found_by="borders", disagreement=said,')]),
+    ('join: the block does not say who found the grid', [(BG, '        "found_by": grid.found_by,\n', '        "found_by": None,\n')]),
+    ('join: the strength at the comb\'s place can go below 0', [(BG, '        strength = max(float(stat.means[offset]) / reference - 1, 0.0)\n', '        strength = float(stat.means[offset]) / reference - 1\n')]),
+    ('join: a refused 8 is said though the comb settled it', [(BG, '        if f.period == JPEG_TILE and f.significant:\n            continue\n', '        if False:\n            continue\n')]),
+    ('join: version of block_grid left at 2', [(RD, '    "block_grid": Reading(\n        3,', '    "block_grid": Reading(\n        2,')]),
 ]  # fmt: skip
 
 

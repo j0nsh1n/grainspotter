@@ -229,6 +229,8 @@ def grid_line(grid: BlockGrid, result: Result) -> str:
                 f"the grid starts at {' and '.join(starts)}: a cut of {' and '.join(cuts)}, or "
                 f"that and a multiple of {JPEG_TILE}"
             )
+            if grid.found_by:
+                head += f"; found by the {grid.found_by.replace('both', 'borders and the comb')}"
         else:
             head += (
                 f" in {where} (an enlarged JPEG, another codec, a grid in the scene, or the "
