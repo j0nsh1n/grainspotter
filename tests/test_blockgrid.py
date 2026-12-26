@@ -21,6 +21,7 @@ from noise_analyzer.blockgrid import (
     grid_reading,
 )
 from noise_analyzer.cli import grid_line, main
+from noise_analyzer.dctcomb import BAR, CombGrid
 from noise_analyzer.pairs import analyze_pairs
 from noise_analyzer.readings import READINGS
 
@@ -484,6 +485,10 @@ def test_the_strength_scatter_is_that_of_the_readings_with_the_grid_itself_out_o
         values, printed = [], []
         for seed in range(60):
             g = found(tiles((384, 512), 8, 2.0, tau, 500 + seed))
+            if g.refused:
+                # a weak grid whose 8 one direction refused for a repeat (a false refusal) is
+                # lost without the comb, with the refusal said
+                continue
             assert g.period == 8
             values.append(g.strength)
             printed.append(g.spread)
@@ -974,13 +979,33 @@ def tiles_of_8_in_the_columns_over_rows_that_repeat(seed, amp, tau=4.0, shape=(3
     return 128 + rows[:, None] + by_tile[None, :] + 3 * rng.standard_normal(shape)
 
 
-def test_the_rows_that_repeat_every_16_are_not_asked_for_an_8_beside_a_grid_of_8_in_the_columns():
+def test_an_8_in_the_columns_beside_rows_that_repeat_every_16_needs_the_comb():
     grid = found(tiles_of_8_in_the_columns_over_rows_that_repeat(3, 3.0))
-    # the rows' period 8 stands at z 10.6 over the bar, as the 16 can make it
-    assert (grid.period, grid.direction) == (JPEG_TILE, "columns")
+    # the rows' period 8 stands at z 10.6 over the bar, as the 16 can make it; the columns' 8
+    # is then no more than the borders alone can say beside a repeat, so it is refused as well
+    assert grid.period is None
     assert not grid.rows.significant and grid.rows.period == JPEG_TILE
-    assert [(r.direction, r.repeat) for r in grid.refused] == [("rows", 16)]
+    assert not grid.columns.significant
+    assert [(r.direction, r.repeat, r.beside) for r in grid.refused] == [
+        ("rows", 16, None),
+        ("columns", 16, "rows"),
+    ]
     assert grid.refused[0].z > 10
+    assert "only the comb could tell" in grid.note
+
+
+def test_an_8_in_the_columns_beside_rows_that_repeat_every_16_stays_when_the_comb_has_it():
+    luma = tiles_of_8_in_the_columns_over_rows_that_repeat(3, 3.0)
+    # the columns' 8 as the borders read it, then a comb that knows the columns at that place
+    stat = next(s for s in found(luma).columns.per_period if s.period == JPEG_TILE)
+    cut = (JPEG_TILE - 1 - stat.offset) % JPEG_TILE
+    comb = CombGrid(
+        True, True, 20.0, BAR, 700, None, (JPEG_TILE - cut) % JPEG_TILE, None, 30, 0, 700
+    )
+    grid = find_grid(luma, np.zeros(luma.shape, bool), 255.0, comb)
+    assert (grid.period, grid.direction) == (JPEG_TILE, "columns")
+    assert grid.found_by == "both" and grid.cut_left == cut
+    assert [(r.direction, r.repeat) for r in grid.refused] == [("rows", 16)]
 
 
 def test_an_8_refused_with_no_other_grid_found_is_said_in_the_line_and_the_note():

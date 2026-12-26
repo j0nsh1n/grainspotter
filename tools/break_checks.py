@@ -1275,7 +1275,11 @@ BREAKS = [
     ('join: the reading does not give the reason for a missing strength', [(BG, '        "strength_reason": grid.strength_reason,\n', '        "strength_reason": None,\n')]),
     ('join: a refused 8 is said though the comb settled it', [(BG, '        if f.period == JPEG_TILE and f.significant:\n            continue\n', '        if False:\n            continue\n')]),
     ('join: a weak comb overturns the place of the borders', [(BG, '        if margin < MARGIN_CHECK:\n            return axis\n', '        if False:\n            return axis\n')]),
-        ('join: version of block_grid left at 3', [(RD, '    "block_grid": Reading(\n        4,', '    "block_grid": Reading(\n        3,')]),
+        ('join: an 8 beside a refused 8 is never refused', [(BG, '        refusing = next((r for r in refused if r.direction != final.name), None)\n', '        refusing = None\n')]),
+    ('join: an 8 the comb confirmed is refused beside a refused 8', [(BG, '        borders_alone = final.significant and final.period == JPEG_TILE and final.found_by is None\n', '        borders_alone = final.significant and final.period == JPEG_TILE\n')]),
+    ('join: the refused 8 beside a refusal is not said', [(BG, '        said.append(RefusedEight(final.name, refusing.repeat, final.z or 0.0, refusing.direction))\n', '        pass\n')]),
+    ('join: the refused 8 beside a refusal stays a grid', [(BG, '        out.append(original if shown else replace(final, significant=False))\n', '        out.append(final)\n')]),
+    ('join: version of block_grid left at 3', [(RD, '    "block_grid": Reading(\n        4,', '    "block_grid": Reading(\n        3,')]),
 ]  # fmt: skip
 
 

@@ -52,7 +52,10 @@ the one hidden under another, only when for each such Q the lowest group on its 
 the groups of the other places by more than the Q groups differ among themselves (see
 `_refusing_repeat` and REPEAT_BARS); when the other period is a multiple of 8 nothing is taken
 out and the 8 is read from the full scan. An 8 that stood over its bar and is refused is said
-(`BlockGrid.refused`), never dropped in silence.
+(`BlockGrid.refused`), never dropped in silence. A scene that repeats in one direction usually
+does in the other, so when one direction refuses its 8 an 8 that the borders alone found in the
+other direction is refused too (with the direction that refused named), unless the comb has it
+(see `_beside_a_refusal`).
 
 The borders are not the only way to a JPEG's grid. At quality 85 to 98 the steps across a tile
 border drown in text and detail, and the DCT comb that the rounding leaves in each tile (see
@@ -133,8 +136,9 @@ BLIND_SPOTS = (
     "fewer, so a weak one is missed",
     "a grid of 8 behind a repetition of 16, 24 or 32 px in the scene: such a repetition can make "
     "a grid of 8 by itself, so an 8 is refused unless its groups stand over the repetition's "
-    "scatter, and one behind a repetition of 16 px is often refused (the report says so); the "
-    "DCT comb settles it when the picture is an 8-bit JPEG that was not changed since",
+    "scatter, and one behind a repetition of 16 px is often refused (the report says so), and so "
+    "is a weak 8 in the other direction, which the same repetition can make; the DCT comb "
+    "settles it when the picture is an 8-bit JPEG that was not changed since",
     "a JPEG that was resized, blurred, sharpened or edited after it was saved: the comb of its "
     "rounding is filled in, so only the borders can find the grid, if any is left",
     "a picture saved as JPEG twice: the comb shows the grid of the save with the stronger comb, "
@@ -175,11 +179,14 @@ class Refusal(NamedTuple):
 
 
 class RefusedEight(NamedTuple):
-    """A refusal as it is reported: in which direction, by which repetition, with the 8's z."""
+    """A refusal as it is reported: in which direction, by which repetition, with the 8's z. An
+    8 that the borders found alone in one direction while the other (`beside`) refused its own
+    for the repetition is refused as well: the same repetition can make it."""
 
     direction: str
     repeat: int
     z: float
+    beside: str | None = None
 
 
 @dataclass(frozen=True)
@@ -811,10 +818,42 @@ def _refusals(
     return tuple(said)
 
 
+def _beside_a_refusal(
+    originals: tuple[AxisGrid, AxisGrid],
+    finals: tuple[AxisGrid, AxisGrid],
+    refused: tuple[RefusedEight, ...],
+) -> tuple[tuple[AxisGrid, AxisGrid], tuple[RefusedEight, ...]]:
+    """The directions as they stand once an 8 that the borders alone found beside a direction
+    that refused its 8 for a repetition is refused too.
+
+    A scene that repeats in one direction usually does in the other, and the repeat can make an
+    8 there as well; only the comb, which a repeat cannot fake, can tell. A direction that the
+    comb found (or confirmed) keeps its 8. A refused direction goes back to the period it showed
+    before the 8 was read under it, or to no grid."""
+    if not refused:
+        return finals, refused
+    out = []
+    said = list(refused)
+    for original, final in zip(originals, finals, strict=True):
+        refusing = next((r for r in refused if r.direction != final.name), None)
+        borders_alone = final.significant and final.period == JPEG_TILE and final.found_by is None
+        if refusing is None or not borders_alone:
+            out.append(final)
+            continue
+        shown = original.significant and original.period != JPEG_TILE
+        out.append(original if shown else replace(final, significant=False))
+        said.append(RefusedEight(final.name, refusing.repeat, final.z or 0.0, refusing.direction))
+    return (out[0], out[1]), tuple(said)
+
+
 def _refusal_note(refused: tuple[RefusedEight, ...]) -> str:
     return "; ".join(
         f"period 8 stands out too (z {r.z:.3g} in the {r.direction}), but the repetition of "
         f"{r.repeat} px can do that, so a JPEG grid cannot be told from it"
+        if r.beside is None
+        else f"period 8 stands out in the {r.direction} (z {r.z:.3g}) with the borders alone, but "
+        f"the {r.beside} refused its 8 for a repetition of {r.repeat} px, which can make this one "
+        "as well, so only the comb could tell it from a JPEG grid"
         for r in refused
     )
 
@@ -880,6 +919,11 @@ def _combine(
         )
         sig = [a for a in (columns, rows_axis) if a.significant and a.period is not None]
     refused = _refusals(originals, (columns, rows_axis), floor)
+    (columns, rows_axis), refused = _beside_a_refusal(originals, (columns, rows_axis), refused)
+    hidden = [
+        h and a is not o for h, a, o in zip(hidden, (columns, rows_axis), originals, strict=True)
+    ]
+    sig = [a for a in (columns, rows_axis) if a.significant and a.period is not None]
     if not sig:
         return BlockGrid(
             rows, cols, columns, rows_axis, None, None, 0.0, None, None, None,
@@ -1029,7 +1073,9 @@ def grid_reading(grid: BlockGrid, image: WorkingImage) -> Result:
         "jpeg_comb_distinct_tiles": None if grid.comb is None else grid.comb.distinct,
         "jpeg_grid_places_disagree": "; ".join(grid.conflicts) or None,
         "eight_refused_for_a_repetition": "; ".join(
-            f"{r.repeat} px in the {r.direction} (z {r.z:.3g})" for r in grid.refused
+            f"{r.repeat} px in the {r.direction} (z {r.z:.3g})"
+            + (f", beside the {r.beside}'s refusal" if r.beside else "")
+            for r in grid.refused
         )
         or None,
         "rule": (
@@ -1222,7 +1268,12 @@ def grid_block(grid: BlockGrid, image: WorkingImage) -> dict[str, Any]:
         "jpeg_grid": _jpeg_grid_block(grid),
         "dct_comb": _comb_block(grid),
         "eight_refused": [
-            {"direction": r.direction, "repetition_period": r.repeat, "z": r.z}
+            {
+                "direction": r.direction,
+                "repetition_period": r.repeat,
+                "z": r.z,
+                "refused_because_of_the": r.beside,
+            }
             for r in grid.refused
         ]
         or None,

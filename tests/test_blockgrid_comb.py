@@ -187,6 +187,44 @@ def test_a_grid_with_an_excess_at_the_borders_keeps_its_strength_and_no_reason()
     assert grid.strength is not None and grid.strength > 0 and grid.strength_reason is None
 
 
+# a scene that repeats both ways in which one direction refuses its 8 and the other shows an 8
+# the borders alone cannot tell from the same repeat (found by trying seeds; no JPEG in it)
+BESIDE = [(32, 4.5, 9, "columns", "rows"), (24, 4.5, 17, "rows", "columns")]
+
+
+@pytest.mark.parametrize("period,amp,seed,refusing,beside", BESIDE)
+def test_an_8_the_borders_alone_found_beside_a_refused_8_is_refused_too(
+    period, amp, seed, refusing, beside
+):
+    luma = repeating_scene(period, seed, amp, shape=(320, 384))
+    grid = find_grid(luma, np.zeros(luma.shape, bool), 255.0)
+    assert grid.period != JPEG_TILE and grid.found_by is None
+    said = {r.direction: r for r in grid.refused}
+    assert set(said) == {"columns", "rows"}
+    assert said[refusing].beside is None and said[refusing].repeat in (16, 24, 32)
+    assert said[beside].beside == refusing and said[beside].repeat == said[refusing].repeat
+    assert "only the comb could tell" in grid.note
+    assert not any(a.significant and a.period == JPEG_TILE for a in (grid.columns, grid.rows))
+
+
+@pytest.mark.parametrize("period,amp,seed,refusing,beside", BESIDE)
+def test_an_8_that_the_comb_confirms_is_not_refused_beside_a_refusal(
+    period, amp, seed, refusing, beside
+):
+    luma = repeating_scene(period, seed, amp, shape=(320, 384))
+    invalid = np.zeros(luma.shape, bool)
+    both = borders_alone(working(luma))
+    axis = both.columns if beside == "columns" else both.rows
+    # the place of the 8 that the borders read there, before it was refused
+    stat = next(s for s in axis.per_period if s.period == JPEG_TILE)
+    cut = (JPEG_TILE - 1 - stat.offset) % JPEG_TILE
+    cut_left = cut if beside == "columns" else 2
+    cut_top = cut if beside == "rows" else 2
+    grid = find_grid(luma, invalid, 255.0, comb_at(cut_left, cut_top))
+    assert grid.period == JPEG_TILE and grid.found_by in ("comb", "both")
+    assert grid.refused == ()
+
+
 def test_a_comb_settles_an_8_that_the_borders_refused_for_a_repeat_of_16_px():
     luma = repeating_scene(16, 0, 3.0)
     invalid = np.zeros(luma.shape, bool)
