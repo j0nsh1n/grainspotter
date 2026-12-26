@@ -10,7 +10,7 @@ from PIL import Image
 from noise_analyzer.blockgrid import JPEG_TILE, BlockGrid, grid_block, starts_at
 from noise_analyzer.brightness import TREND_SCATTERS, NoiseCurve, noise_curve_block, trend
 from noise_analyzer.checks import failed_words, kind_of, plain_of, verdict_words
-from noise_analyzer.compare import compare_all, comparison_block, map_block
+from noise_analyzer.compare import Alignment, compare_all, comparison_block, map_block
 from noise_analyzer.curveimage import render_noise_curve
 from noise_analyzer.diffmap import DifferenceMap
 from noise_analyzer.image import WorkingImage, load_image
@@ -359,6 +359,23 @@ def _write_picture(
     return 0
 
 
+def aligned_line(measured: Alignment) -> str:
+    """One line that says the pictures were taken as lying on each other, with the shift that
+    was measured where there is one."""
+    head = "the pictures are taken as lying on each other, as you said"
+    across = measured.details.get("shift_across")
+    if across is not None:
+        return f"{head}; the measured shift across the bands is {across:.2g} pixels"
+    known = [
+        f"{axis} {value:.2g}"
+        for axis, value in (("x", measured.x), ("y", measured.y))
+        if value is not None
+    ]
+    if not known:
+        return f"{head}; no shift could be measured, so your word could not be checked"
+    return f"{head}; the measured shift is {', '.join(known)} pixels"
+
+
 def where_line(found: DifferenceMap, factor: float | None) -> str:
     """One line that says where most of the difference is, and of what kind."""
     s = found.split
@@ -391,6 +408,15 @@ def main(argv: list[str] | None = None) -> int:
         "--reference",
         help="a clean picture of the same size to compare with; it is read the same way "
         "as the test picture, and --transfer and --white apply to both files",
+    )
+    parser.add_argument(
+        "--aligned",
+        action="store_true",
+        help="with --reference, say that the test picture and the reference already lie on each "
+        "other (renders at the same resolution and upscaler outputs do). The shift is still "
+        "measured and reported, but every reading after it uses a shift of exactly 0, so very "
+        "smooth pictures and parallel bands give their stray pixels and patterns against the "
+        "reference too. The check lined_up_as_said fails when the measured shift says otherwise",
     )
     parser.add_argument("--out", help="write the full report to this JSON file")
     parser.add_argument(
@@ -450,6 +476,8 @@ def main(argv: list[str] | None = None) -> int:
     spectrum_path = Path(args.spectrum) if args.spectrum else None
     if map_path is not None and args.reference is None:
         parser.error("--map needs --reference: the map is the difference between two pictures")
+    if args.aligned and args.reference is None:
+        parser.error("--aligned needs --reference: it says the test picture lies on the reference")
 
     try:
         image = load_image(args.image, transfer=args.transfer, white=args.white)
@@ -509,7 +537,7 @@ def main(argv: list[str] | None = None) -> int:
     comparison, curve, found = None, [], None
     if reference is not None:
         try:
-            compared = compare_all(image, reference)
+            compared = compare_all(image, reference, aligned=args.aligned)
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
         comparison, curve, found = compared.results, compared.curve, compared.difference_map
@@ -531,6 +559,8 @@ def main(argv: list[str] | None = None) -> int:
     print(grid_line(grid, next(r for r in results if r.name == "block_grid")))
     if reference is not None and comparison is not None:
         print(f"compared with {_describe(reference)}")
+        if compared.measured is not None:
+            print(aligned_line(compared.measured))
         _print_results(comparison)
         factor = compared.levels_factor
         if found is not None:
@@ -637,6 +667,7 @@ def main(argv: list[str] | None = None) -> int:
                 comparison,
                 curve,
                 None if found is None else map_block(found, compared.pair),
+                args.aligned,
             )
         )
         local_block = None if local is None else local_noise_block(local, image)

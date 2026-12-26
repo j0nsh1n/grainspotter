@@ -52,6 +52,7 @@ def _report(
     pair: tuple[Picture, Picture | None],
     transfer: Transfer | None,
     white: float | None,
+    aligned: bool,
 ) -> dict[str, Any]:
     test, reference = pair
     image = _working(test, f"pair {index} test", transfer, white)
@@ -72,13 +73,14 @@ def _report(
             image, results, None, local_block, curve_block, stray, repeating, block_grid, second
         )
     other = _working(reference, f"pair {index} reference", transfer, white)
-    compared = compare_all(image, other)
+    compared = compare_all(image, other, aligned=aligned)
     found = compared.difference_map
     block = comparison_block(
         other,
         compared.results,
         compared.curve,
         None if found is None else map_block(found, compared.pair),
+        aligned,
     )
     return build_report(
         image, results, block, local_block, curve_block, stray, repeating, block_grid, second
@@ -90,15 +92,18 @@ def analyze_pairs(
     *,
     transfer: Transfer | None = None,
     white: float | None = None,
+    aligned: bool = False,
 ) -> Iterator[PairReport]:
     """One `PairReport` for each (test, reference or None) pair, in order.
 
     `transfer` and `white` apply to the arrays, as `--transfer` and `--white` do to files; a
     `WorkingImage` keeps its own. A pair that is not two pictures, a picture that is not an
     array of pixels, or two pictures that differ in size or transfer give an error entry.
+    `aligned` says that the test pictures lie on their references, as `--aligned` does; it holds
+    for every pair of the call and means nothing for a pair with no reference.
     """
     for index, pair in enumerate(pairs):
         try:
-            yield PairReport(index, _report(index, pair, transfer, white))
+            yield PairReport(index, _report(index, pair, transfer, white, aligned))
         except (ValueError, TypeError) as exc:
             yield PairReport(index, None, f"{type(exc).__name__}: {exc}")

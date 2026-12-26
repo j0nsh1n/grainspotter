@@ -617,6 +617,8 @@ def test_the_search_gives_what_main_gave_before_the_limit(name):
     assert (got[4] is None) == (want[4] is None) and (
         got[4] is None or got[4] == pytest.approx(want[4], rel=1e-9)
     )
+    # The fit of a pattern sums over the pixels in as many threads as there are, which moves the
+    # seventh digit; with one thread the values are main's to the last bit.
     assert [x for p in got[5] for x in p] == pytest.approx(
-        [x for p in want[5] for x in p], rel=1e-9
+        [x for p in want[5] for x in p], rel=1e-6
     )
