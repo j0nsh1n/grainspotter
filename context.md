@@ -1,12 +1,14 @@
 # context.md: image-noise-analyzer
 
 ## Current State
-- `main` (`cd9e06d`) holds the first wave, the mended faults, `--aligned` and the stated weakest wave. Branch
-  `feat/enlarged` adds the two fixes for enlarged pictures and waits for the owner's word to go into `main`.
+- `main` (`122fcdd`) holds the first wave, the mended faults, `--aligned`, the stated weakest wave and the
+  fixes for enlarged pictures. Branch `feat/ringing-banding` adds ringing and banding and waits for the
+  owner's word to go into `main`.
 - One picture: noise level with a second reading beside it, clipping, whiteness, local noise map,
-  noise against brightness, stray pixels, repeating patterns, block grid.
+  noise against brightness, stray pixels, repeating patterns, block grid, banding, ringing.
 - Two pictures: shift, gain, offset, added noise, detail per scale, difference map, added stray pixels, stray
-  pixels the reference does not explain, added patterns and whether the reference has them too.
+  pixels the reference does not explain, added patterns and whether the reference has them too, added banding,
+  added ringing.
 - Nothing is pushed; there is no remote. No work is half done.
 
 ## Repo Landmarks
@@ -45,10 +47,11 @@
 - Nothing from a closed upscaler enters the code, the tests or the tuning.
 
 ## Session Handoff
-- Date: 2026-12-26
-- Branch: `feat/enlarged`.
+- Date: 2026-12-27
+- Branch: `feat/ringing-banding`.
 - Done: the known faults (JPEG comb, bands, stripes behind detail, hidden share at 40 levels, two kinds of
-  warnings), then `--aligned` and the stated weakest wave, then the two fixes for enlarged pictures, each with tests,
+  warnings), then `--aligned` and the stated weakest wave, then the two fixes for enlarged pictures, then ringing
+  and banding, each with tests,
   one review and its maths on the page; measured a fifth time.
-- Next: the owner decides on merging `feat/enlarged` into `main`. Then ringing and banding, the method gone through with the owner
-  before anything is built; after them the viewer app.
+- Next: the owner decides on merging `feat/ringing-banding` into `main`. Then one note to the RDNA 4 lead, then the
+  viewer app.

@@ -56,7 +56,8 @@ was run on real pictures.
 ## Phase 8: ringing and banding
 - Tasks: a check for each, the method gone through with the owner first (`docs/research/compression-artifacts.md`).
 - Complete when: each has tests, one review, its maths on the page and a measured miss rate.
-- Status: [ ] next, before the viewer app
+- Status: [x] 2026-12-27: ringing met all its marks; banding missed 4 of 11 marks for bands found and 2 others,
+  see the plan.
 
 ## Backlog (unscheduled)
 - The known limits listed in `docs/plan.md`.

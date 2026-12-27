@@ -106,7 +106,8 @@ per-region grids are both present. Measurement names, first wave:
 Built in step 2a: `difference_mean`, `difference_rms`, `shift_x`, `shift_y`, `gain`,
 `offset`, `added_noise` (they replace the planned `reference_residual`). Built in step 2b,
 first half: `detail_curve`, `detail_kept_half`, `unrelated_noise`. Open in 2b: the map. Second wave: `noise_spectrum`, `resampling_trace`,
-`jagged_edges`, `ringing`, `banding`, `quantization_step`.
+`jagged_edges`, `quantization_step`. Built 2026-12-27: `banding`, `banding_added`, `ringing`,
+`ringing_added`.
 
 A reading never stands alone. If a check fails, the report names the check.
 If none fails, the report says so and lists what the checks cannot see. No
@@ -330,6 +331,35 @@ The math for steps 1, 2a and 3 to 7 is in `docs/math-walkthrough.html`; step 2a
 is its section 9. The second wave is
 specified in `docs/research/` and starts with the noise spectrum, because it
 decides whether first-wave readings can be trusted on processed images.
+
+## Ringing and banding, measured on new pictures (2026-12-27)
+
+The owner chose: ringing beside strong, straight edges only, and banding that also works in light grain. The marks
+were written before the pictures were made. 20 made scenes for each cell, seeds from 52000.
+
+| Mark | Goal | Result |
+|---|---|---|
+| B1 borders found, no grain, steps of 1 / 2 / 4 levels | 85 / 95 / 90% | 94.5 / 96.8 / 91.1% |
+| B2 the same, grain 0.5 | 65 / 95 / 90% | 82.2 / 96.0 / 90.9% |
+| B3 the same, grain 1 | 40 / 95 / 90% | 57.8 / **91.8** / **89.9**%, two missed |
+| B4 grain 2, steps of 2 / 4 levels | 85 / 90% | **78.6** / **82.9**%, both missed |
+| B5 a reading above 0 without bands | at most 1 in 50 | **4 of 80**, missed; at most 0.8% of the picture, faint edges of the scene |
+| B6 `bands_would_show` fails at grain 2 or more | 95% | 99 of 100 |
+| B6 it passes at grain up to 0.5 | 95% | **105 of 140**, missed; the warning is given too often |
+| B7 smooth reference called the owner / same bands called own | at most 1% / 90% | 0.01% / 99.97% |
+| R1 clean, blurred, bilinear called ringing | at most 1 in 50 | 0 of 160 |
+| R2 halo read as one swing / as ringing | 90% / at most 5% | 120 of 120 / 0 |
+| R3 low-pass at 1/4 and 1/6 found | 90% | 80 of 80 |
+| R4 same ringing / clean reference / ringing reference only | at most 5% / 85% / at most 2% | 0 / 80 of 80 / 0 |
+| Speed at 3840 x 2160, each | 4 s, 1.5 GB | banding 1.4 s, ringing up to 0.9 s, 0.02 GB; one picture takes 5.3 to 6.2 s (2.9 to 3.8 before), a pair 12.2 s (10.1) |
+
+Photos had no mark. Of 20 photos never used before, 15 hold enough straight edges. With the fine waves removed, ripples
+were named in 22 of 59 readings of one picture and counted in 21 of 55 with the reference; 69 of the other 71 carry a
+warning, and in the last two (one photo) any ripple is under 1% of the edge. The first run of this measurement showed
+12 pairs without a warning. In 10 of them the difference had ripples of up to 9% of the edge, and neither picture's own mean edge
+showed whose they were. The check `ripples_have_an_owner` was added for that and measured on the same photos, so its
+share of warnings is not an independent number. Which picture has the ripples might be told from the detail
+each one kept per scale; that is not built.
 
 ## Cases the loader and detectors must handle
 
