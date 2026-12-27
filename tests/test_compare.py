@@ -19,6 +19,7 @@ from PIL import Image
 
 import noise_analyzer.compare as compare_module
 from noise_analyzer import analyze, build_report, from_array, load_image, write_report
+from noise_analyzer.banding import banding_block
 from noise_analyzer.blockgrid import grid_block
 from noise_analyzer.brightness import noise_curve_block
 from noise_analyzer.cli import main
@@ -646,6 +647,7 @@ def test_the_report_of_identical_pictures_is_valid_json(tmp_path):
         "stray_pixels_added",
         "stray_pixels_not_in_reference",
         "periodic_peaks_added",
+        "banding_added",
         "difference_brightness",
         "difference_detail",
         "difference_unrelated",
@@ -692,6 +694,7 @@ def test_the_command_prints_the_picture_report_and_then_the_comparison(tmp_path,
         "stray_pixels",
         "periodic_peaks",
         "block_grid",
+        "banding",
     ]
     block = report["comparison"]
     assert block["reference"]["width"] == 128 and block["reference"]["source"] == str(ref)
@@ -705,7 +708,7 @@ def test_without_a_reference_the_command_and_the_report_are_unchanged(tmp_path, 
     out = capsys.readouterr().out
     assert "compared with" not in out and "difference" not in out
     image = load_image(test)
-    results, local, curve, strays, waves, grid, eigen = analyze_all(image)
+    results, local, curve, strays, waves, grid, eigen, bands = analyze_all(image)
     assert json.loads((tmp_path / "r.json").read_text()) == json.loads(
         json.dumps(
             build_report(
@@ -718,6 +721,7 @@ def test_without_a_reference_the_command_and_the_report_are_unchanged(tmp_path, 
                 periodic_block(waves, image),
                 grid_block(grid, image),
                 patches_block(eigen, results[0], results[1], image),
+                banding_block(bands),
             )
         )
     )

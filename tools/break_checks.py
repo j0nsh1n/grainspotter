@@ -44,6 +44,8 @@ CK = "checks.py"
 WL = "wavelimit.py"
 SR = "stray_reference.py"
 PF = "periodic_reference.py"
+BD = "banding.py"
+BDR = "banding_reference.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -1598,6 +1600,42 @@ BREAKS = [
     ('enlarged: only the far side of the line is asked', [(PF, "ALONG = (-6, -5, -4, -3, 3, 4, 5, 6)", "ALONG = (3, 4, 5, 6)")]),
     ('enlarged: only the near side of the line is asked', [(PF, "ALONG = (-6, -5, -4, -3, 3, 4, 5, 6)", "ALONG = (-6, -5, -4, -3)")]),
     ('enlarged: only the places 3 bins away are asked', [(PF, "AROUND = (-6, -3, 0, 3, 6)", "AROUND = (-3, 0, 3)")]),
+    # banding: steps between flat bands (banding.py, banding_reference.py); run with BREAK_TESTS=tests/test_banding.py
+    ('banding: a place needs T over 2500', [(BD, 'LIMIT = 25.0\n', 'LIMIT = 2500.0\n')]),
+    ('banding: a place needs T over only 5', [(BD, 'LIMIT = 25.0\n', 'LIMIT = 5.0\n')]),
+    ('banding: steps up to 60 levels count', [(BD, 'MAX_STEP = 6.0\n', 'MAX_STEP = 60.0\n')]),
+    ('banding: any slope left inside the halves is let through', [(BD, 'INNER = 0.5\n', 'INNER = 5.0\n')]),
+    ('banding: a slight slope left inside the halves is refused', [(BD, 'INNER = 0.5\n', 'INNER = 0.05\n')]),
+    ('banding: the height of the step is half of it', [(BD, '        h = 2 * ak[go] * mean_abs[kg]\n', '        h = ak[go] * mean_abs[kg]\n')]),
+    ('banding: the plane is not taken off the gain', [(BD, '        gain = ak**2 - slope\n', '        gain = ak**2\n')]),
+    ('banding: the leftover is spread over one number less', [(BD, 'np.maximum(total - ak**2, 0.0) / (nn - 2)', 'np.maximum(total - ak**2, 0.0) / (nn - 1)')]),
+    ('banding: rounding leaves a sixth of the step squared, not a twelfth', [(BD, '    return step * step * weights / 12\n', '    return step * step * weights / 6\n')]),
+    ("banding: a colour picture's rounding ignores the weights", [(BD, '    weights = float(np.sum(np.square(LUMA_WEIGHTS))) if image.channels >= 3 else 1.0\n', '    weights = 1.0\n')]),
+    ('banding: a picture with no stored step is rounded at 8 bits', [(BD, 'FINEST_STEP = 1 / 65535\n', 'FINEST_STEP = 1 / 255\n')]),
+    ("banding: the rounding of a 2 x 2 cell is taken for one pixel's", [(BD, 'places = _scan(by_cell[q], bad_cell[q], q, n, variance / q / q, check)', 'places = _scan(by_cell[q], bad_cell[q], q, n, variance / q, check)')]),
+    ("banding: the step's levels are in file units", [(BD, '    factor = 255 / image.white\n    levels = image.luma', '    factor = 1.0\n    levels = image.luma')]),
+    ('banding: invalid pixels are not left out of the windows', [(BD, '    bad = image.invalid | image.at_low | image.at_high | image.piled\n    variance', '    bad = image.at_low | image.at_high | image.piled\n    variance')]),
+    ('banding: pinned pixels are not left out of the windows', [(BD, '    bad = image.invalid | image.at_low | image.at_high | image.piled\n    variance', '    bad = image.invalid | image.at_low | image.piled\n    variance')]),
+    ('banding: piled pixels are not left out of the windows', [(BD, '    bad = image.invalid | image.at_low | image.at_high | image.piled\n    variance', '    bad = image.invalid | image.at_low | image.at_high\n    variance')]),
+    ('banding: the sign of the step is not in its direction', [(BD, '        normal = np.stack([np.sin(angle), np.cos(angle)], axis=1) * np.sign(places.height)[:, None]\n', '        normal = np.stack([np.sin(angle), np.cos(angle)], axis=1)\n')]),
+    ('banding: a partner may be 4 pixels away', [(BD, 'NEAR = (8, 256)\n', 'NEAR = (4, 256)\n')]),
+    ('banding: a partner may be 400 pixels away', [(BD, 'NEAR = (8, 256)\n', 'NEAR = (8, 400)\n')]),
+    ('banding: a partner may be 60 pixels beside the line', [(BD, 'LATERAL = (6.0, 0.25)\n', 'LATERAL = (60.0, 0.25)\n')]),
+    ('banding: a partner may be 3 times as high', [(BD, 'LIKE_HEIGHT = (0.6, 1.67)\n', 'LIKE_HEIGHT = (0.6, 3.0)\n')]),
+    ('banding: a partner may turn by 60 degrees', [(BD, 'LIKE_DIRECTION = 0.8\n', 'LIKE_DIRECTION = 0.5\n')]),
+    ('banding: the share counts pixels within 8 pixels', [(BD, 'REACH = 16\n', 'REACH = 8\n')]),
+    ('banding: the share counts the invalid pixels beside a border', [(BD, '    return float(np.count_nonzero(near & valid)) / count\n', '    return float(np.count_nonzero(near)) / count\n')]),
+    ('banding: the check asks for a step of 2 levels', [(BD, 'SHOW_STEP = 1.0\n', 'SHOW_STEP = 2.0\n')]),
+    ('banding: the check is passed when a hundredth of the windows show', [(BD, 'SHOW_SHARE = 0.5\n', 'SHOW_SHARE = 0.01\n')]),
+    ('banding: the check asks one tenth of the windows to be valid', [(BD, 'VALID_SHARE = 0.5\n', 'VALID_SHARE = 0.1\n')]),
+    ('banding: the step that would show leaves out the unit gain', [(BD, 'shows.append(np.sqrt(LIMIT * own / unit))', 'shows.append(np.sqrt(LIMIT * own))')]),
+    ("banding: the step that would show is not over the plane's leftover", [(BD, 'own = np.maximum(np.maximum((total - slope) / (nn - 2), floor), long)', 'own = np.maximum(np.maximum(total / (nn - 2), floor), long)')]),
+    ('banding: a picture smaller than a window gets a value', [(BD, '    if not found.anywhere:\n', '    if False:\n')]),
+    ('banding: the line leaves out the typical step', [(C, '        if isinstance(typical, float):\n', '        if False:\n')]),
+    ('banding: the line of the reference is not printed', [(C, '            print(banding_added_line(next(r for r in comparison if r.name == BANDING_ADDED_NAME)))\n', '')]),
+    ("banding added: a reference step of 0.9 of the test picture's counts", [(BDR, 'HAS_SHARE = 0.5\n', 'HAS_SHARE = 0.9\n')]),
+    ('banding added: the gain is not applied to the reference', [(BDR, '    levels = _table(gain * 255.0 * x_s)\n', '    levels = _table(255.0 * x_s)\n')]),
+    ('banding added: a window with an unusable pixel is tested', [(BDR, '        clear[picked] = _boxes(bad, top[picked], left[picked], q * n) == 0\n', '        clear[picked] = True\n')]),
 ]  # fmt: skip
 
 

@@ -7,6 +7,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from noise_analyzer.banding import Banding, analyze_banding, banding_reading
 from noise_analyzer.blockgrid import BlockGrid, analyze_grid, grid_reading
 from noise_analyzer.brightness import NoiseCurve, brightness_readings, read_curve
 from noise_analyzer.checks import KINDS_EXPLAINED
@@ -95,6 +96,7 @@ class Analysis(NamedTuple):
     waves: Waves
     grid: BlockGrid
     patches: Patches
+    banding: Banding
 
 
 def analyze_all(image: WorkingImage) -> Analysis:
@@ -114,6 +116,7 @@ def analyze_all(image: WorkingImage) -> Analysis:
     waves = analyze_waves(image)
     grid = analyze_grid(image)
     found_patches = analyze_patches(image)
+    bands = analyze_banding(image)
     second = patches_reading(found_patches, image)
     step_one = [with_second_opinion(step_one[0], second), second, *step_one[1:]]
     results = [
@@ -124,8 +127,9 @@ def analyze_all(image: WorkingImage) -> Analysis:
         stray_reading(found, image),
         periodic_reading(waves, image),
         grid_reading(grid, image),
+        banding_reading(bands, ~image.invalid),
     ]
-    return Analysis(results, local, curve, found, waves, grid, found_patches)
+    return Analysis(results, local, curve, found, waves, grid, found_patches, bands)
 
 
 def build_report(
@@ -138,12 +142,14 @@ def build_report(
     repeating_patterns: dict[str, Any] | None = None,
     block_grid: dict[str, Any] | None = None,
     noise_second_opinion: dict[str, Any] | None = None,
+    banding: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The report. A `comparison` block is added only when a reference was given, a
     `local_noise_map` block only when the local noise map of the picture is passed, a
     `noise_vs_brightness` block only when its curve is, a `stray_pixels` block only when the
     flagged pixels are, a `repeating_patterns` block only when the patterns are and a
-    `block_grid` block only when the grid is and a `noise_second_opinion` block only when it is."""
+    `block_grid` block only when the grid is, a `noise_second_opinion` block only when it is and a
+    `banding` block only when it is."""
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "source": image.source,
@@ -180,6 +186,8 @@ def build_report(
         report["block_grid"] = block_grid
     if noise_second_opinion is not None:
         report["noise_second_opinion"] = noise_second_opinion
+    if banding is not None:
+        report["banding"] = banding
     return report
 
 

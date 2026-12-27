@@ -13,6 +13,14 @@
       "value": 0.038637222657946786,
       "version": 2
     },
+    "blurred_and_moved/banding": {
+      "value": 0.0,
+      "version": 1
+    },
+    "blurred_and_moved/banding_added": {
+      "value": 0.0,
+      "version": 1
+    },
     "blurred_and_moved/block_grid": {
       "value": 0.0,
       "version": 4
@@ -113,6 +121,14 @@
       "value": 0.01553250614234665,
       "version": 2
     },
+    "noisy_copy/banding": {
+      "value": 0.0,
+      "version": 1
+    },
+    "noisy_copy/banding_added": {
+      "value": 0.0,
+      "version": 1
+    },
     "noisy_copy/block_grid": {
       "value": 0.0,
       "version": 4
@@ -209,6 +225,10 @@
       "value": 0.567786391042205,
       "version": 1
     },
+    "poisson_linear/banding": {
+      "value": 0.0,
+      "version": 1
+    },
     "poisson_linear/block_grid": {
       "value": 0.0,
       "version": 4
@@ -252,6 +272,14 @@
     "unrelated/added_noise": {
       "value": 0.06473354309161418,
       "version": 2
+    },
+    "unrelated/banding": {
+      "value": 0.0,
+      "version": 1
+    },
+    "unrelated/banding_added": {
+      "value": null,
+      "version": 1
     },
     "unrelated/block_grid": {
       "value": 0.0,

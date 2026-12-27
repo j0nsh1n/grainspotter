@@ -131,6 +131,17 @@ CHECKS: dict[str, CheckInfo] = {
     "fine_detail_kept": _wrong(
         "the test picture lost or gained fine detail, which the difference holds as added pixels"
     ),
+    # --- steps between flat bands (banding.py) ---
+    "band_windows_valid": _wrong(
+        "too many windows of 32 pixels hold an invalid, pinned or piled pixel, so the bands in the "
+        "rest are all that was looked at"
+    ),
+    "bands_would_show": _hide(
+        "in half of the picture or more a step of 1 level would not show over the grain",
+        "the share found is right as far as the rule goes; the check says where a step of 1 level "
+        "would be hidden by the picture's own noise, so a share of none there does not mean that "
+        "no band is there",
+    ),
     # --- repeating patterns (periodic.py) ---
     "few_pixels_missing": _wrong(
         "too many pixels are invalid, so the floor of the spectrum is not trusted"

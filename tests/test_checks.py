@@ -38,6 +38,7 @@ HIDE = {
     "jumps_are_above_the_floor",
     "borders_enough_for_a_period",
     "quiet_bins_follow_the_noise_law",
+    "bands_would_show",
 }
 
 

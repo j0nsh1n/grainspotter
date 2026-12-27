@@ -134,6 +134,20 @@ READINGS: dict[str, Reading] = {
         "a ratio of mean jumps that is zero when no period stands out and jumps when one does, and "
         "a picture that was saved at high quality, or resized, scores best",
     ),
+    "banding": Reading(
+        1,
+        "judge",
+        "a share of pixels beside steps that pass a threshold and have a partner across the band, "
+        "which changes in whole windows and has no slope, and a picture that is dithered or "
+        "smoothed until its steps are gone scores best",
+    ),
+    "banding_added": Reading(
+        1,
+        "judge",
+        "a share of pixels beside steps of the test picture that the reference lacks, which "
+        "changes in whole windows and has no slope, and a test picture copied from the reference, "
+        "or one dithered until its steps are gone, scores best",
+    ),
     "difference_brightness": Reading(3, "steer", _PART),
     "difference_detail": Reading(3, "steer", _PART),
     "difference_unrelated": Reading(3, "steer", _PART),

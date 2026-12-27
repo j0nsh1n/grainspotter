@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 
+from noise_analyzer.banding import banding_block
 from noise_analyzer.blockgrid import grid_block
 from noise_analyzer.brightness import noise_curve_block
 from noise_analyzer.compare import compare_all, comparison_block, map_block
@@ -56,12 +57,13 @@ def _report(
 ) -> dict[str, Any]:
     test, reference = pair
     image = _working(test, f"pair {index} test", transfer, white)
-    results, local, curve, strays, waves, grid, eigen = analyze_all(image)
+    results, local, curve, strays, waves, grid, eigen, bands = analyze_all(image)
     local_block = None if local is None else local_noise_block(local, image)
     curve_block = noise_curve_block(curve, image)
     stray = stray_block(strays, image)
     repeating = periodic_block(waves, image)
     block_grid = grid_block(grid, image)
+    banding = banding_block(bands)
     second = patches_block(
         eigen,
         next(r for r in results if r.name == "noise_level"),
@@ -70,10 +72,19 @@ def _report(
     )
     if reference is None:
         return build_report(
-            image, results, None, local_block, curve_block, stray, repeating, block_grid, second
+            image,
+            results,
+            None,
+            local_block,
+            curve_block,
+            stray,
+            repeating,
+            block_grid,
+            second,
+            banding,
         )
     other = _working(reference, f"pair {index} reference", transfer, white)
-    compared = compare_all(image, other, aligned=aligned, strays=strays)
+    compared = compare_all(image, other, aligned=aligned, strays=strays, bands=bands)
     found = compared.difference_map
     block = comparison_block(
         other,
@@ -83,7 +94,16 @@ def _report(
         aligned,
     )
     return build_report(
-        image, results, block, local_block, curve_block, stray, repeating, block_grid, second
+        image,
+        results,
+        block,
+        local_block,
+        curve_block,
+        stray,
+        repeating,
+        block_grid,
+        second,
+        banding,
     )
 
 

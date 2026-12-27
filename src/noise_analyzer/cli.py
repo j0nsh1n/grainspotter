@@ -7,6 +7,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from noise_analyzer.banding import banding_block
+from noise_analyzer.banding_reference import BANDING_ADDED_NAME
 from noise_analyzer.blockgrid import JPEG_TILE, BlockGrid, grid_block, starts_at
 from noise_analyzer.brightness import TREND_SCATTERS, NoiseCurve, noise_curve_block, trend
 from noise_analyzer.checks import failed_words, kind_of, plain_of, verdict_words
@@ -275,6 +277,43 @@ def not_in_reference_line(result: Result) -> str:
         f"out there too, {d['left_out_the_difference_does_not_stand_out']} because the difference "
         "does not stand out of the places 7 to 9 pixels away, and "
         f"{d['not_tested']} could not be tested"
+    )
+    return _with_checks(head, result)
+
+
+def banding_line(result: Result) -> str:
+    """One line on the steps between flat bands: the share of the picture beside a band border and
+    the typical step."""
+    if result.value is None:
+        return f"banding: not measured ({not_measured_reason(result)})"
+    d = result.details
+    typical = d["median_step_in_8bit_levels"]
+    if not d["places_marked"]:
+        head = "banding: no step between flat bands found"
+    else:
+        step = ""
+        if isinstance(typical, float):
+            step = (
+                f" (typical step {typical:.1f} {'level' if round(typical, 1) == 1.0 else 'levels'})"
+            )
+        head = (
+            f"banding: {result.value:.0%} of the picture lies beside a step between flat "
+            f"bands{step}"
+        )
+    return _with_checks(head, result)
+
+
+def banding_added_line(result: Result) -> str:
+    """One line on the band borders of the test picture that the reference does not have, and how
+    many of the test picture's borders the reference has too."""
+    if result.value is None:
+        return f"banding the reference does not have: not measured ({not_measured_reason(result)})"
+    d = result.details
+    head = (
+        f"banding the reference does not have: {result.value:.0%} of the picture lies beside a "
+        f"step the reference lacks; of {d['borders_tested']} borders of the test picture tested, "
+        f"{d['borders_the_reference_has']} are in the reference too, "
+        f"{d['borders_the_reference_lacks']} are not, and {d['not_tested']} could not be tested"
     )
     return _with_checks(head, result)
 
@@ -621,10 +660,12 @@ def main(argv: list[str] | None = None) -> int:
             check_comparable(image, reference)
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
-    results, local, bright, strays, waves, grid, patch_eigen = analyze_all(image)
+    results, local, bright, strays, waves, grid, patch_eigen, bands = analyze_all(image)
     if reference is not None:
         try:
-            compared = compare_all(image, reference, aligned=args.aligned, strays=strays)
+            compared = compare_all(
+                image, reference, aligned=args.aligned, strays=strays, bands=bands
+            )
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
         comparison, curve, found = compared.results, compared.curve, compared.difference_map
@@ -643,6 +684,7 @@ def main(argv: list[str] | None = None) -> int:
     print(stray_line(strays, next(r for r in results if r.name == "stray_pixels")))
     print(periodic_line(waves, next(r for r in results if r.name == "periodic_peaks"), image))
     print(grid_line(grid, next(r for r in results if r.name == "block_grid")))
+    print(banding_line(next(r for r in results if r.name == "banding")))
     if reference is not None and comparison is not None:
         print(f"compared with {_describe(reference)}")
         if compared.measured is not None and compared.lined_up is not None:
@@ -655,6 +697,7 @@ def main(argv: list[str] | None = None) -> int:
             print(added_periodic_line(found.waves, added, factor))
             missing = next(r for r in comparison if r.name == NOT_IN_REFERENCE_NAME)
             print(not_in_reference_line(missing))
+            print(banding_added_line(next(r for r in comparison if r.name == BANDING_ADDED_NAME)))
         else:
             print("difference map: too few pixels shared to make one")
     status = 0
@@ -777,6 +820,7 @@ def main(argv: list[str] | None = None) -> int:
                         next(r for r in results if r.name == "noise_level_second_opinion"),
                         image,
                     ),
+                    banding_block(bands),
                 ),
             )
         except OSError as exc:

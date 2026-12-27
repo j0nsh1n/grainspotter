@@ -41,6 +41,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from noise_analyzer.banding_reference import BandingAdded
 from noise_analyzer.periodic import Waves
 from noise_analyzer.periodic_reference import PatternInReference
 from noise_analyzer.stray import StrayPixels
@@ -578,6 +579,8 @@ class DifferenceMap:
     in_reference: tuple[PatternInReference, ...] | None = None
     # The strays of the test picture alone that the reference does not explain.
     not_in_reference: NotInReference | None = None
+    # The band borders of the test picture alone that the reference lacks.
+    banding_added: BandingAdded | None = None
 
     def tiles_in_picture(self, tile: dict[str, float | int | str]) -> dict[str, float | int | str]:
         return {**tile, "x": int(tile["x"]) + self.column0, "y": int(tile["y"]) + self.row0}
