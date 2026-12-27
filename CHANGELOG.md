@@ -21,8 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lost detail, an enlarged one for example, no longer counts every softened edge as an added stray
   pixel. A stray pixel of the test picture alone is kept when, with what the reference stands out by in
   the 3 x 3 places round it taken off, its residual still passes the bar, and the aligned difference,
-  less the median of nine pixels of it 8 apart round the pixel (the local change of brightness), passes
-  the bar to the same side. The share is of the pixels tested here, those whose 5 x 5 places lie in the
+  less the median of nine pixels of it in the rows and columns -7, 0 and +9 from the pixel's (the local
+  change of brightness), passes the bar to the same side. The steps are unequal so that wrong pixels that
+  come at a fixed spacing do not hide each other. The share is of the pixels tested here, those whose 5 x 5 places lie in the
   compared area and hold a value. The check `strays_would_show` counts a (pixel, side) pair as blind
   also where one of the two rules would leave a stray of 40 levels out. The left-out ones, the places
   that could not be tested and the blind spots are listed, and the report lists the kept pixels beside
@@ -33,10 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `reference_has_it`. A wave stands out when it is over 4 times the median strength at 24 places 3 and
   6 bins round its frequency, and at 8 places 3 to 6 bins away on the line through zero, where a
   straight edge of the scene has all its strength. The value is true when the wave stands out in the
-  reference and is at least half as strong as in the test picture, false when it stands out in the
+  reference, is at least half as strong as in the test picture and at most half of the difference is out
+  of step with it, false when it stands out in the
   difference only and the reference and its surroundings have under half of what the difference has,
   and null in every other case, with `why_not_known`: the reference has a wave there under half as
-  strong (the test picture made it stronger or put another on top), the scene is as strong there as
+  strong (the test picture made it stronger or put another on top), the difference is out of step with
+  the reference's wave (the test picture moved it or put another on top), the scene is as strong there as
   the pattern, or it could not be measured. The details list
   `patterns_the_reference_has_too`, `patterns_only_in_the_test_picture` and
   `patterns_that_cannot_be_told`, and the printed line says how many the reference has too and, when

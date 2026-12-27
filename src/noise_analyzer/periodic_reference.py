@@ -17,8 +17,16 @@ in the other, and neither number shows that a stripe was added. So it is also as
 stands out of its surroundings, in the reference and in the difference: over STANDS_OUT times the
 median amplitude at the places round it (AROUND) and on the line through zero (ALONG).
 
-    stands out in the reference, at least half as strong as in the test picture: the reference has
-        it (HAS_IT_SHARE). The test picture lost it or made it up to two times stronger.
+A stripe can also be put on top of a wave the scene has (a fence, bricks, lines of text). A wave
+that was only weakened or strengthened stays in step with the reference's: the difference is the
+reference's wave times a number. Of a wave put on top, the part at right angles to the reference's
+wave (a quarter of a period away) is left in the difference, whatever the strengths.
+
+    stands out in the reference, at least half as strong as in the test picture (HAS_IT_SHARE), and
+        the difference is in step with it: the reference has it. The test picture lost it, made it
+        up to two times stronger, or put another on top that is nearly in step with it.
+    the same, but over OUT_OF_STEP_SHARE of the difference is out of step: not known. The test
+        picture moved the wave or put another on top, which may be an added stripe.
     stands out in the reference, but under half as strong: not known. The test picture made it more
         than two times stronger, or put another wave of the same period on top.
     stands out in the difference only, and the reference and its surroundings have under half of
@@ -39,6 +47,11 @@ from noise_analyzer.result import Check
 # The reference has a pattern that stands out in it when it is at least this share as strong as in
 # the test picture.
 HAS_IT_SHARE = 0.5
+# The difference is out of step with the reference's wave when over this share of it is at right
+# angles to that wave, which is 30 degrees off. A third of the waves put on top at a random step are
+# nearer than that. In 104 made scenes whose detail was only weakened or strengthened none of 1,422
+# patterns passed it; an enlarging by 1.5, which folds fine lines onto others, passed it often.
+OUT_OF_STEP_SHARE = 0.5
 # A wave stands out of a picture when its amplitude is over this many times the median amplitude of
 # the AROUND places round its frequency, and of the ALONG places on the line through zero. With
 # only noise or plain texture there the amplitudes follow the Rayleigh curve, of which a share of
@@ -57,16 +70,22 @@ STRONGER = (
     "the reference has a wave there too, but under half as strong: the test picture made it "
     "stronger or put another on top, and the two cannot be told apart"
 )
+OUT_OF_STEP = (
+    "the reference has a wave there too, but the difference is out of step with it: the test "
+    "picture moved that wave or put another on top"
+)
 HIDDEN = (
-    "the scene is about as strong there as the pattern, so the pattern may be added, or a wave of "
-    "the scene's own that the test picture lost or made stronger"
+    "the scene is about as strong there as the pattern, or the pattern hardly stands out of the "
+    "difference, so it may be added, or a wave of the scene's own that the test picture lost or "
+    "made stronger"
 )
 
 HAS_IT_RULE = (
     "the reference has a pattern when the wave at the pattern's frequency stands out there (over "
     f"{STANDS_OUT:g} times the median amplitude at the places 3 and 6 bins round it, and of those "
     "3 to 6 bins away on the line through zero, where straight edges have theirs) and is at "
-    f"least half ({HAS_IT_SHARE:g}) as strong as in the test picture; it does not have it when the "
+    f"least half ({HAS_IT_SHARE:g}) as strong as in the test picture, and at most "
+    f"{OUT_OF_STEP_SHARE:g} of the difference is out of step with it; it does not have it when the "
     "wave stands out in the difference only and the reference and its surroundings have under "
     "half of what the difference has; in every other case it cannot be told, and why_not_known "
     "says why. All are measured on the same usable pixels with the window of the search, the "
@@ -80,13 +99,14 @@ class PatternInReference:
     """The amplitude of one pattern in the test picture, in the reference at the test picture's gain
     and in their difference, in fractions of full scale (None where it could not be measured), and
     the amplitude of its surroundings in the last two: the larger of the medians of AROUND and
-    ALONG."""
+    ALONG. `out_of_step` is the part of `added` at right angles to the reference's wave."""
 
     test: float | None
     reference: float | None
     added: float = 0.0
     around_reference: float = 0.0
     around_added: float = 0.0
+    out_of_step: float = 0.0
 
     @property
     def in_reference(self) -> bool:
@@ -100,34 +120,36 @@ class PatternInReference:
 
     @property
     def has_it(self) -> bool | None:
-        if self.test is None or self.reference is None:
-            return None
-        if self.in_reference:
-            return True if self.reference >= HAS_IT_SHARE * self.test else None
-        # A wave of the reference that cancels the scene by chance leaves next to nothing there, so
-        # the scene is taken to be at least as strong as its surroundings.
-        scene = max(self.reference, self.around_reference)
-        weaker = scene < HAS_IT_SHARE * self.added
-        return False if self.in_difference and weaker else None
+        return self._answer()[0]
 
     @property
     def why_unknown(self) -> str | None:
         """Why `has_it` has no answer; None when it has one."""
-        if self.has_it is not None:
-            return None
+        return self._answer()[1]
+
+    def _answer(self) -> tuple[bool | None, str | None]:
         if self.test is None or self.reference is None:
-            return UNMEASURED
-        return STRONGER if self.in_reference else HIDDEN
+            return None, UNMEASURED
+        if self.in_reference:
+            if self.reference < HAS_IT_SHARE * self.test:
+                return None, STRONGER
+            if self.out_of_step > OUT_OF_STEP_SHARE * self.added:
+                return None, OUT_OF_STEP
+            return True, None
+        # A wave of the reference that cancels the scene by chance leaves next to nothing there, so
+        # the scene is taken to be at least as strong as its surroundings.
+        scene = max(self.reference, self.around_reference)
+        if self.in_difference and scene < HAS_IT_SHARE * self.added:
+            return False, None
+        return None, HIDDEN
 
 
 def _amplitudes(
     y: np.ndarray, reference: np.ndarray, valid: np.ndarray, fx: np.ndarray, fy: np.ndarray
-) -> list[tuple[np.ndarray, np.ndarray]] | None:
-    """The amplitude of the wave at each frequency (cycles per pixel) in the test picture, in the
-    reference and in their difference, from the Hann window over the whole of `valid` and the
-    weighted mean taken out, as the search does, each with the amplitude of its surroundings: the
-    larger of the medians of the places round it (AROUND) and on the line through zero (ALONG).
-    None when no valid pixel is left."""
+) -> tuple[np.ndarray, ...] | None:
+    """The fields of `PatternInReference`, in their order, for the wave at each frequency (cycles
+    per pixel), from the Hann window over the whole of `valid` and the weighted mean taken out, as
+    the search does. None when no valid pixel is left."""
     rows, columns = valid.shape
     weight = (_hann(rows)[:, None] * _hann(columns)[None, :]) * valid
     total = float(weight.sum())
@@ -155,12 +177,17 @@ def _amplitudes(
         grids.append(2 * np.einsum("yap,ybp->abp", ey[:, :n], along[:, :n]) / total)
         lines.append(2 * np.einsum("yap,yap->ap", ey[:, n:], along[:, n:]) / total)
     middle = AROUND.index(0)
-    out = []
-    for grid, line in (*zip(grids, lines, strict=True), (grids[0] - grids[1], lines[0] - lines[1])):
+    grids.append(grids[0] - grids[1])
+    lines.append(lines[0] - lines[1])
+    test, own, added = (grid[middle, middle] for grid in grids)
+    around = []
+    for grid, line in zip(grids[1:], lines[1:], strict=True):
         ring = np.delete(np.abs(grid).reshape(-1, fx.size), middle * n + middle, axis=0)
-        surroundings = np.maximum(np.median(ring, axis=0), np.median(np.abs(line), axis=0))
-        out.append((np.abs(grid[middle, middle]), surroundings))
-    return out
+        around.append(np.maximum(np.median(ring, axis=0), np.median(np.abs(line), axis=0)))
+    size = np.abs(own)
+    across = np.abs((added * np.conj(own)).imag)
+    out_of_step = np.divide(across, size, out=np.zeros_like(size), where=size > 0)
+    return np.abs(test), size, np.abs(added), *around, out_of_step
 
 
 def patterns_in_reference(
@@ -191,11 +218,8 @@ def patterns_in_reference(
         measured = _amplitudes(y[where], reference[where], valid, fx, fy)
         if measured is None:
             continue
-        (y_at, _), (x_at, x_around), (d_at, d_around) = measured
         for slot, k in enumerate(members):
-            out[k] = PatternInReference(
-                *(float(v[slot]) for v in (y_at, x_at, d_at, x_around, d_around))
-            )
+            out[k] = PatternInReference(*(float(v[slot]) for v in measured))
     return tuple(o if o is not None else PatternInReference(None, None) for o in out)
 
 

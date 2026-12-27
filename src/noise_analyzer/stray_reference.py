@@ -16,7 +16,7 @@ is kept when both hold:
        picture stands out by at the pixel, or next to it, is taken off, and what is left must still
        pass the bar.
     2. s r_d > bar, r_d the difference at the pixel less the median of nine pixels of it: this one
-       and those LIGHT_STEP away. The difference stands out there too, to the same side. The
+       and those LIGHT_STEPS away. The difference stands out there too, to the same side. The
        difference itself will not do: where an object or a shadow changed the brightness by 30
        levels, every difference there is off by 30, and a stray to the other side would be lost.
        The 3 x 3 round the pixel will not do either: beside a softened edge its median is off by
@@ -67,15 +67,21 @@ NOT_IN_REFERENCE_NAME = "stray_pixels_not_in_reference"
 
 # The residual of x_s at the places round a pixel needs x_s this many pixels out from it each way.
 REACH = 2
-# How far apart the nine pixels are whose median is the local change of brightness: wider than the
-# edges enlarging softens, narrower than most objects and shadows.
-LIGHT_STEP = 8
+# The rows and columns, from the pixel's own, of the nine pixels whose median is the local change of
+# brightness: wider than the edges enlarging softens, narrower than most objects and shadows. Wrong
+# pixels often come at a fixed spacing. No spacing over 1 divides both 7 and 9, so at most four of
+# the nine fall on such a grid and their median stays off it; with equal steps of 8 all nine did.
+LIGHT_STEPS = (-7, 0, 9)
 # Strays handled at a time; 25 planes of 8 bytes each stay near 20 MB.
 _CHUNK = 100_000
 
 NO_SHIFT = (
     "the shift could not be read along both axes, so the reference was not moved to the test "
     "picture's place and its own edges and strays stay in the difference"
+)
+
+HIDDEN_HERE = (
+    "the search of the test picture alone would miss it, or one of the two rules would leave it out"
 )
 
 NOT_IN_REFERENCE_BLIND_SPOTS = (
@@ -103,7 +109,8 @@ RULE = (
     "by there taken off (the largest of g x r_x on the pixel's own side over the 3 x 3 places "
     "round it, never under 0, r_x the same residual of the reference moved to the test picture's "
     "place), its residual still passes the bar, and the aligned difference y - g x_s - b, less "
-    f"the median of the nine pixels {LIGHT_STEP} apart round it (the local change of brightness), "
+    f"the median of the nine pixels in the rows and columns {LIGHT_STEPS[0]}, {LIGHT_STEPS[1]} and "
+    f"+{LIGHT_STEPS[2]} from it (the local change of brightness), "
     "passes the bar at the pixel, to the same side"
 )
 
@@ -161,11 +168,10 @@ def _clear(usable: np.ndarray) -> np.ndarray:
 def _light(
     i: np.ndarray, j: np.ndarray, shape: tuple[int, int]
 ) -> list[tuple[np.ndarray, np.ndarray]]:
-    """The nine places LIGHT_STEP apart round each pixel (`i`, `j`), the pixel's own in the middle
+    """The nine places LIGHT_STEPS away from each pixel (`i`, `j`), the pixel's own in the middle
     of the list; a place past the area's edge is taken at the edge."""
-    steps = (-LIGHT_STEP, 0, LIGHT_STEP)
-    rows = [np.clip(i + a, 0, shape[0] - 1) for a in steps]
-    columns = [np.clip(j + b, 0, shape[1] - 1) for b in steps]
+    rows = [np.clip(i + a, 0, shape[0] - 1) for a in LIGHT_STEPS]
+    columns = [np.clip(j + b, 0, shape[1] - 1) for b in LIGHT_STEPS]
     return [(a, b) for a in rows for b in columns]
 
 
@@ -364,7 +370,7 @@ def _not_in_reference_checks(found: NotInReference, alone: StrayPixels) -> tuple
     breakdown = next(c for c in _count_checks(alone, expected) if c.name == "share_under_breakdown")
     checks = [more, breakdown]
     if kept.blind_share is not None:
-        checks.append(_blind_check(kept))
+        checks.append(_blind_check(kept, "the part tested here", HIDDEN_HERE))
     checks.append(_bell_check(alone, alone.flagged / alone.tested))
     return tuple(checks)
 

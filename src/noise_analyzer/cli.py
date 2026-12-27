@@ -273,7 +273,8 @@ def not_in_reference_line(result: Result) -> str:
         f"{d['found_in_the_test_picture_alone']} found in the test picture alone, "
         f"{d['left_out_the_reference_stands_out_too']} are left out because the reference stands "
         f"out there too, {d['left_out_the_difference_does_not_stand_out']} because the difference "
-        f"does not, and {d['not_tested']} could not be tested"
+        "does not stand out of the places 7 to 9 pixels away, and "
+        f"{d['not_tested']} could not be tested"
     )
     return _with_checks(head, result)
 

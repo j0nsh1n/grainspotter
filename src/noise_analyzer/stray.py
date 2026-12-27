@@ -1058,9 +1058,17 @@ def _bell_check(found: StrayPixels, stray_share: float) -> Check:
     )
 
 
-def _blind_check(found: StrayPixels) -> Check:
+def _blind_check(
+    found: StrayPixels,
+    where: str = "this picture",
+    why: str = (
+        f"the pixel as it is, with {BLIND_LEVELS:g} levels added or taken away, would stand less "
+        "over (under) its window's median than the rule asks"
+    ),
+) -> Check:
     """Whether a stray pixel of BLIND_LEVELS levels would show: it fails when more than
-    BLIND_MAX of the (pixel, side) pairs need a stray to stand higher than that to be flagged."""
+    BLIND_MAX of the (pixel, side) pairs need a stray to stand higher than that to be flagged.
+    The note says that this is a share of `where`, and `why` a stray is hidden there."""
     share = found.blind_share
     assert share is not None
     near = found.blind_left_out
@@ -1076,9 +1084,8 @@ def _blind_check(found: StrayPixels) -> Check:
         "strays_would_show",
         share <= BLIND_MAX,
         f"a pixel {BLIND_LEVELS:g} levels too bright or too dark (levels of 255) would be hidden "
-        f"in {share:.2%} of this picture: at that share of (pixel, side) pairs the pixel as it is, "
-        f"with {BLIND_LEVELS:g} levels added or taken away, would stand less over (under) its "
-        f"window's median than the rule asks.{left} {BLIND_MAX:.0%} is allowed. It says "
+        f"in {share:.2%} of {where}: at that share of (pixel, side) pairs {why}."
+        f"{left} {BLIND_MAX:.0%} is allowed. It says "
         "where a stray cannot show, not that one is there",
         share,
     )

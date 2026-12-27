@@ -25,9 +25,10 @@ from noise_analyzer.pairs import analyze_pairs
 from noise_analyzer.periodic import Pattern, Waves
 from noise_analyzer.periodic_added import ADDED_WAVES_NAME
 from noise_analyzer.periodic_reference import (
-    AROUND,
     HAS_IT_SHARE,
     HIDDEN,
+    OUT_OF_STEP,
+    OUT_OF_STEP_SHARE,
     STANDS_OUT,
     STRONGER,
     UNMEASURED,
@@ -69,7 +70,6 @@ def hand(
     window_sigma=None,
     difference_less=(),
     ref_base=None,
-    ref_band=None,
 ):
     """The two rules on a flat test picture and a flat reference (both `base` levels of 255) with
     dots, no noise, a sigma of 1 level.
@@ -81,13 +81,10 @@ def hand(
     and `window_sigma` the sigma of the search's window, in levels, where it is not the picture's.
     `difference_less` maps a place to what is taken from the difference there by hand, in levels.
     `ref_base` is the level of the flat reference where it is not the test picture's (the whole
-    difference is then `gain x (base - ref_base)`), `ref_band` the rows (first, end, level) of it
-    that hold another level."""
+    difference is then `gain x (base - ref_base)`)."""
     scale = white / 255
     full = np.full((at[0] + size[0], at[1] + size[1]), float(base))
     x = np.full(size, float(base if ref_base is None else ref_base))
-    if ref_band is not None:
-        x[ref_band[0] : ref_band[1]] = ref_band[2]
     for place, height in dict(test_dots).items():
         full[place[0] + at[0], place[1] + at[1]] += height
     for place, height in dict(ref_dots).items():
@@ -320,9 +317,10 @@ def test_what_the_reference_stands_out_by_is_listed_in_file_units_and_in_8_bit_l
     assert pixel["reference_stands_out_in_8bit_levels"] == pytest.approx(40.0)
 
 
-# The second rule: the difference less the median of the nine pixels of it LIGHT_STEP (8) apart.
+# The second rule: the difference less the median of the nine pixels of it in the rows and columns
+# -7, 0 and +9 from the pixel's own (LIGHT_STEPS).
 P30 = (30, 30)
-HOLES = [(30, 22), (30, 38), (22, 30), (38, 30)]
+HOLES = [(30, 23), (30, 39), (23, 30), (39, 30)]
 
 
 def usable_without(places_):
@@ -333,16 +331,16 @@ def usable_without(places_):
 
 
 def test_a_dot_in_a_large_area_darker_than_the_reference_is_found():
-    # The whole area is 80 darker, d = -80, and -40 at the dot (140 - 180). The nine places (8
-    # apart, all inside) hold -80 eight times and the dot's -40: the median is -80 and the dot
-    # stands out by 40, to the bright side. The raw difference, -40, is on the wrong side.
+    # The whole area is 80 darker, d = -80, and -40 at the dot (140 - 180). The nine places
+    # (all inside) hold -80 eight times and the dot's -40: the median is -80 and the dot stands
+    # out by 40, to the bright side. The raw difference, -40, is on the wrong side.
     found, _ = hand({P30: 40}, ref_base=180.0, size=(60, 60))
     assert places(found) == {P30} and found.difference_does_not == 0
 
 
 def test_a_pixel_beside_a_band_of_the_difference_that_is_not_wider_than_a_3_by_3_is_left_out():
     # The difference is -36 in the 3 x 3 places round the dot and 40 - 36 = +4 at it, as beside an
-    # enlarged edge. It stands out of its own 3 x 3 by 40, but the nine places 8 apart hold 0
+    # enlarged edge. It stands out of its own 3 x 3 by 40, but the nine places hold 0
     # eight times: the median is 0 and the dot stands out by 4, between 0 and the bar of 4.8575.
     band = {(20 + a, 20 + b): 36 for a in (-1, 0, 1) for b in (-1, 0, 1)}
     found, alone = hand({P: 40}, difference_less=band)
@@ -367,13 +365,38 @@ def test_a_place_with_no_value_among_the_nine_counts_as_the_pixels_own():
     assert places(four) == set() and four.difference_does_not == 1
 
 
-def test_a_place_past_the_areas_edge_is_taken_at_the_edge():
+@pytest.mark.parametrize("turned", [False, True], ids=["top edge", "left edge"])
+def test_a_place_past_the_areas_edge_is_taken_at_the_edge(turned):
     # The reference is 80 brighter in rows 0 to 5, so d = -80 there and -40 at the dot (3, 20). The
-    # nine places: row -3 - 5 = -5 is taken as row 0 (-80 three times), row 3 holds -80, -40, -80,
-    # row 11 holds 0 three times: the median is -80. Round the other way the row would be 35, where
-    # d is 0: six zeros and the median 0, which would leave the dot out.
-    found, _ = hand({(3, 20): 40}, ref_band=(0, 6, 180.0))
-    assert places(found) == {(3, 20)}
+    # nine places: row 3 - 7 = -4 is taken as row 0 (-80 three times), row 3 holds -80, -40, -80,
+    # row 12 holds 0 three times: the median is -80. Round the other way the row would be 36, where
+    # d is 0: six zeros and the median 0, which would leave the dot out. Turned: columns 0 to 5.
+    band = {((k, n) if turned else (n, k)): 80 for n in range(6) for k in range(40)}
+    dot = (20, 3) if turned else (3, 20)
+    found, _ = hand({dot: 40}, band)
+    assert places(found) == {dot}
+
+
+@pytest.mark.parametrize("side", [1, -1], ids=["bright", "dark"])
+@pytest.mark.parametrize("spacing", [4, 7, 8, 9, 16])
+def test_dots_that_come_at_a_fixed_spacing_are_found(spacing, side):
+    # A dot every `spacing` rows and columns: at most two of -7, 0 and 9 are a multiple of it, so at
+    # most four of the nine places hold a dot and the median is 0. With places 8 apart all nine
+    # hold one for a spacing of 4 or 8: the median is 40 and no dot stands out.
+    lattice = range(10, 50, spacing)
+    dots = {(r, c): 40 * side for r in lattice for c in lattice}
+    found, alone = hand(dots, size=(60, 60))
+    assert alone.flagged == len(dots)
+    assert places(found) == set(dots) and found.difference_does_not == 0
+
+
+@pytest.mark.parametrize("place", [(2, 20), (20, 2), (37, 20), (20, 37)])
+def test_what_a_reference_dot_hides_is_counted_at_its_own_place(place):
+    # The dot hides a bright stray in the 9 places round it, but the pixels tested end at rows and
+    # columns 2 and 37: for a dot on that border 3 of the 9 are not tested, and 6 are left. Counted
+    # one row or column off it would be 9 or 3.
+    found, _ = hand(ref_dots={place: 40})
+    assert found.kept.blind == 6
 
 
 def test_a_stray_is_hidden_where_the_difference_is_off_at_one_pixel_to_its_side():
@@ -974,6 +997,16 @@ def test_the_reference_has_a_pattern_when_it_stands_out_there_and_is_at_least_ha
     assert OWN.has_it is True and OWN.why_unknown is None
     assert PatternInReference(2.0, 1.0, 1.0, ROUND, ROUND).has_it is True  # exactly half
     assert PatternInReference(0.0, 0.6, 0.6, ROUND, ROUND).has_it is True  # the test's is gone
+    # Exactly half of the difference is out of step.
+    assert PatternInReference(2.0, 1.2, 0.8, ROUND, ROUND, 0.4).has_it is True
+
+
+def test_a_wave_of_the_reference_that_the_difference_is_out_of_step_with_cannot_be_told():
+    assert OUT_OF_STEP_SHARE == 0.5
+    moved = PatternInReference(2.0, 1.2, 0.8, ROUND, ROUND, 0.41)
+    assert moved.has_it is None and moved.why_unknown == OUT_OF_STEP
+    # Under half as strong as the test picture's too: that is the reason given.
+    assert PatternInReference(2.0, 0.8, 1.2, ROUND, ROUND, 1.0).why_unknown == STRONGER
 
 
 def test_a_wave_of_the_reference_under_half_as_strong_as_the_test_pictures_cannot_be_told():
@@ -997,7 +1030,7 @@ def test_a_wave_the_scene_is_as_strong_at_cannot_be_told(measured):
 def test_a_wave_that_could_not_be_measured_cannot_be_told_and_says_so():
     for measured in (PatternInReference(None, 1.0), PatternInReference(1.0, None)):
         assert measured.has_it is None and measured.why_unknown == UNMEASURED
-    assert len({STRONGER, HIDDEN, UNMEASURED}) == 3
+    assert len({STRONGER, OUT_OF_STEP, HIDDEN, UNMEASURED}) == 4
 
 
 def failed_base():
@@ -1199,18 +1232,19 @@ def test_the_weighted_mean_is_taken_out_of_the_amplitudes():
 
 
 def test_the_surroundings_of_the_reference_are_measured_in_the_reference():
-    # The reference holds the pattern's wave (5 levels) and 24 waves of 2 levels at the places 3 and
-    # 6 bins round it; the test picture holds the same and 15 levels more of the pattern. The
-    # reference's wave is under 4 times its surroundings' median (2 levels) so it does not stand
-    # out, and is under half of the 15 of the difference: added. Taken with the difference's
-    # surroundings (0) the reference's wave would stand out: "cannot be told".
+    # The reference holds the pattern's wave (5 levels) and waves of 2 levels at the 16 places that
+    # are 6 bins away one way or both, which are most of the 24; the test picture holds the same
+    # and 15 levels more of the pattern. The reference's wave is under 4 times its surroundings'
+    # median (2 levels), so it does not stand out, and it is under half of the 15 of the difference:
+    # added. Taken with the difference's surroundings (0) the reference's wave would stand out:
+    # "cannot be told".
     rows, columns = STRIPE_SHAPE
     fx0, fy0 = 0.11, 0.07
     rng = np.random.default_rng(3)
     reference = wave(fx0, fy0, 5.0)
-    for a in AROUND:
-        for b in AROUND:
-            if (a, b) != (0, 0):
+    for a in (-6, -3, 0, 3, 6):
+        for b in (-6, -3, 0, 3, 6):
+            if max(abs(a), abs(b)) == 6:
                 reference += wave(fx0 + a / columns, fy0 + b / rows, 2.0, rng.uniform(0, 2 * np.pi))
     y = reference + wave(fx0, fy0, 15.0)
     measured = patterns_in_reference(one_pattern_of(fx0, fy0), y, reference, ALL_USABLE)[0]
@@ -1218,6 +1252,72 @@ def test_the_surroundings_of_the_reference_are_measured_in_the_reference():
     assert measured.around_added * 255 < 0.01
     assert measured.added * 255 == pytest.approx(15.0, rel=0.01)
     assert measured.has_it is False
+
+
+@pytest.mark.parametrize("held", [(-6, -5, -4, -3, 3), (-3, 3, 4, 5, 6)], ids=["near", "far"])
+@pytest.mark.parametrize(
+    ("shape", "cycles"),
+    [((120, 480), (10, 24)), ((120, 480), (60, 20)), ((480, 120), (24, 10))],
+    ids=["wide, counted down", "wide, counted across", "tall, counted across"],
+)
+def test_the_places_on_the_line_are_whole_bins_along_the_longer_part_of_the_frequency(
+    shape, cycles, held
+):
+    # A pattern with `cycles` periods across and down the picture. One bin along the line through
+    # zero is one period more in the direction that has more of them, and the same share more in the
+    # other. The reference holds waves of 2 levels at 5 of the 8 places, on both sides of the
+    # pattern's own of 5: the median of the 8 is 2, and the 5 do not stand out of it. The window
+    # spreads half of a wave to the places beside it; with the phases a quarter turn apart in the
+    # middle of the picture the halves from the two sides cancel.
+    rows, columns = shape
+    across, down = cycles
+    yy, xx = np.mgrid[:rows, :columns]
+    yy, xx = yy - (rows - 1) / 2, xx - (columns - 1) / 2
+
+    def cycling(times, levels, phase):
+        turn = across * times * xx / columns + down * times * yy / rows
+        return levels / 255 * np.cos(2 * np.pi * turn + phase)
+
+    reference = cycling(1.0, 5.0, 0.4)
+    for n, k in enumerate(held):
+        reference += cycling(1 + k / max(cycles), 2.0, n * math.pi / 2)
+    y = reference + cycling(1.0, 15.0, 0.4)
+    waves = one_pattern_of(across / columns, down / rows)
+    measured = patterns_in_reference(waves, y, reference, np.ones(shape, bool))[0]
+    assert measured.around_reference * 255 == pytest.approx(2.0, rel=0.05)
+    assert measured.has_it is False
+
+
+@pytest.mark.parametrize(
+    ("step", "out_of_step", "has_it"),
+    [(0, 0.0, True), (20, 4 * math.sin(math.radians(20)), True), (90, 4.0, None), (180, 0.0, True)],
+)
+def test_a_wave_put_on_top_of_the_references_own_is_told_by_its_step(step, out_of_step, has_it):
+    # The reference has a wave of 5 levels and the test picture one of 4 on top, `step` degrees
+    # further on: 4 sin(step) of the difference is at right angles to the reference's wave. Of 4
+    # levels over half is over 2, which is past 30 degrees.
+    fx, fy = 0.11, 0.07
+    reference = wave(fx, fy, 5.0)
+    y = reference + wave(fx, fy, 4.0, 0.4 + math.radians(step))
+    measured = patterns_in_reference(one_pattern_of(fx, fy), y, reference, ALL_USABLE)[0]
+    assert measured.added * 255 == pytest.approx(4.0, rel=0.01)
+    assert measured.out_of_step * 255 == pytest.approx(out_of_step, abs=0.02)
+    assert measured.has_it is has_it
+    assert measured.why_unknown == (None if has_it else OUT_OF_STEP)
+
+
+def test_a_stripe_put_on_top_of_a_weave_is_not_called_the_weaves():
+    # The weave of 5 levels and period 5 is in both pictures; the test picture has 3 levels more of
+    # that period, a quarter of it further on (90 degrees).
+    noise = 0.5 * np.random.default_rng(7).standard_normal(STRIPE_SHAPE)
+    weave = stripe(STRIPE_SHAPE, 5.0, 5.0, 0.0)
+    put_on_top = 255 * wave(1 / 5, 0.0, 3.0, 0.4 + math.pi / 2)
+    both = read(
+        eight_bit(FABRIC + weave + put_on_top + noise), eight_bit(FABRIC + weave), aligned=True
+    )
+    pattern = one_pattern(both)
+    assert pattern["reference_has_it"] is None and pattern["why_not_known"] == OUT_OF_STEP
+    assert by_name(both)[ADDED_WAVES_NAME].details["patterns_that_cannot_be_told"] == 1
 
 
 # ---------- stripes along a straight edge of the scene ----------
@@ -1322,6 +1422,8 @@ def test_the_blind_share_is_the_share_of_planted_strays_the_reading_misses():
     missed = 1 - len(kept_places(both) & set(spots)) / len(spots)
     spread = math.sqrt(stated * (1 - stated) / len(spots))
     assert abs(missed - stated) <= 4 * spread
+    note = next(c for c in result.checks if c.name == "strays_would_show").note
+    assert "of the part tested here" in note and "one of the two rules would leave it out" in note
     # The two rules add to what the search of the test picture alone hides, by more than that.
     alone = strays_of(both.pair.test)
     assert alone.blind_share is not None and stated - alone.blind_share > 4 * spread
