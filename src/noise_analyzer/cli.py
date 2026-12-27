@@ -67,7 +67,7 @@ def _print_results(results: list[Result]) -> None:
 
 
 def _reference_has_words(result: Result) -> str:
-    """For the patterns the test picture added: ", 2 of them the reference has too" (the count of
+    """For the patterns the test picture added: ", 2 of them also in the reference" (the count of
     the ones listed), in plain words; empty for any other reading or where it was not measured."""
     if result.name != ADDED_WAVES_NAME or result.value is None or result.value == 0:
         return ""
@@ -76,7 +76,7 @@ def _reference_has_words(result: Result) -> str:
         return ""
     listed = result.details.get("listed")
     which = "" if listed == result.value else f" (of the {listed} listed)"
-    return f", {'none' if has == 0 else has} of them the reference has too{which}"
+    return f", {'none' if has == 0 else has} of them also in the reference{which}"
 
 
 def _with_checks(head: str, result: Result) -> str:
@@ -243,7 +243,7 @@ def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
 
 def added_periodic_line(waves: Waves | None, result: Result, factor: float | None) -> str:
     """The same line for the patterns the test picture added to its reference, with how many of
-    them the reference has too."""
+    them are also in the reference."""
     if waves is None or result.value is None:
         why = result.details.get("reason")
         return f"repeating patterns added by the test picture: not measured ({why})"

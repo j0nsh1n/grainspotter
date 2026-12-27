@@ -625,7 +625,7 @@ def test_the_details_count_the_patterns_the_reference_has_and_the_ones_only_the_
     assert d["patterns_not_measured_against_the_reference"] == 0
     by_period = {round(p["period_pixels"]): p["reference_has_it"] for p in pattern_entries(both)}
     assert by_period == {9: True, 13: False}
-    assert _reference_has_words(result) == ", 1 of them the reference has too"
+    assert _reference_has_words(result) == ", 1 of them also in the reference"
 
 
 def test_the_words_on_the_printed_line_say_how_many_of_the_patterns_the_reference_has():
@@ -633,10 +633,10 @@ def test_the_words_on_the_printed_line_say_how_many_of_the_patterns_the_referenc
         details = {"patterns_the_reference_has_too": has, "listed": listed}
         return Result(ADDED_WAVES_NAME, value, "patterns", None, (), details)
 
-    assert _reference_has_words(reading(3.0, 2, 3)) == ", 2 of them the reference has too"
-    assert _reference_has_words(reading(3.0, 0, 3)) == ", none of them the reference has too"
+    assert _reference_has_words(reading(3.0, 2, 3)) == ", 2 of them also in the reference"
+    assert _reference_has_words(reading(3.0, 0, 3)) == ", none of them also in the reference"
     assert _reference_has_words(reading(60.0, 2, 50)) == (
-        ", 2 of them the reference has too (of the 50 listed)"
+        ", 2 of them also in the reference (of the 50 listed)"
     )
     assert _reference_has_words(reading(0.0, 0, 0)) == ""
     assert _reference_has_words(Result("stray_pixels", 3.0, "fraction")) == ""
@@ -654,9 +654,9 @@ def test_the_command_prints_the_patterns_with_how_many_the_reference_has_too(tmp
     assert main([str(t), "--reference", str(r), "--aligned"]) == 0
     lines = capsys.readouterr().out.splitlines()
     line = next(x for x in lines if x.startswith("repeating patterns added by the test picture"))
-    assert "2 found, 1 of them the reference has too;" in line
+    assert "2 found, 1 of them also in the reference;" in line
     result_line = next(x for x in lines if x.startswith(f"  {ADDED_WAVES_NAME}:"))
-    assert "2 patterns, 1 of them the reference has too" in result_line
+    assert "2 patterns, 1 of them also in the reference" in result_line
 
 
 def test_a_pattern_is_the_references_when_its_amplitude_is_at_least_half_the_test_pictures():
