@@ -20,16 +20,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only when a second one of the same sign, height and direction lies 8 to 256 pixels across the band.
   The check `band_windows_valid` says whether enough windows are usable, and `bands_would_show` whether
   a step of 1 level would show over the grain. With a reference, `banding_added` counts the borders
-  whose place in the moved reference lacks at least half the step. The report lists the borders (at most
-  1000, evenly spread) with `reference_has_it`.
+  whose place in the moved reference lacks at least half the step, by more than 1.5 standard errors of the
+  reference's own step. Borders in between are not decided: `borders_not_decided` counts them, and the check
+  `reference_shows_its_steps` fails when over 1% of the picture lies only beside them. A border is also not
+  decided when its step is under 3 standard errors of the reference's: the reference is then too grainy to tell.
+  The report lists the
+  borders (at most 1000, evenly spread) with `reference_has_it`.
 - Ringing beside straight edges (`ringing`): the strong, straight edges of the picture are averaged into
   one edge profile, and the brightness past the flat level of each side is read as swings. One swing is
-  a halo (unsharp masking, bicubic enlarging). Two or more are ringing, and its strength is a share of
-  the edge height. The check `enough_straight_edges` fails when too few blocks hold a usable edge, and
+  a halo (unsharp masking, bicubic enlarging). Two or more are ringing. So is the shape that a sharp cut of
+  the fine waves leaves, once all that blur and halos can copy is taken off it: it also shows in photos,
+  whose edges differ in sharpness. A shape that motion blur, defocus or a coarser cut explains better does not count. The details `sharp_cut_...` give the wavelength of the cut in pixels and
+  its share of a full cut. The strength is a share of the edge height. The check `enough_straight_edges` fails when too few blocks hold a usable edge, and
   `ripples_would_show` when the average edge is too noisy to show a ripple of 1% of the edge. With a
   reference, `ringing_added` reads the same edges in the reference moved to the test picture's place. It
-  counts what is left only when the test picture rings more than the reference does. When the reference
-  rings more, the value is 0 and `reference_rings_more` is true. When the two pictures differ by
+  counts what is left only when it is the test picture's: by the sign of the sharp cut's shape, or else
+  because the test picture rings more than the reference does. When the ripples are the reference's, the value is 0 and `reference_rings_more` is true. When the two pictures differ by
   ripples and neither alone shows them, the value is 0, the printed line names the ripples and the
   check `ripples_have_an_owner` fails. A halo that only the test picture has
   is named in the printed line.

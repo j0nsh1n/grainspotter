@@ -361,6 +361,33 @@ showed whose they were. The check `ripples_have_an_owner` was added for that and
 share of warnings is not an independent number. Which picture has the ripples might be told from the detail
 each one kept per scale; that is not built.
 
+## Better ringing on photos, and shared bands under grain (2026-12-27)
+
+The marks were written before the pictures were opened by the tool: 12 photographs and 14 drawn or rendered
+wallpapers, 3 cut-outs of each photo and 2 of each other picture, grain 0 and 2. Shares are of the cut-outs with
+a value (32 to 37 of 72 for photos, 49 to 52 of 56 for the others). "Before" is `7b5b45c` on the same pictures.
+
+The review found six faults after the first measurement, and all were fixed. The numbers are from a second run of
+the same pictures with the fixed code. No limit was changed to suit them. The look-alikes cost finds at 6 px: the
+first run had 22 of 33 photo cut-outs, the second 21, one short of the mark.
+
+| Mark | Goal | Photos | Drawn and rendered |
+|---|---|---|---|
+| U1 no cut, called ringing (untouched, blur, halos, soft enlarging, JPEG 75) | at most 2% | 0 of 362 | 2 of 555 |
+| U2 cut at 4 px found from one picture | 50% | 55% (before 21%) | 80% (42%) |
+| U2 cut at 6 px | 65% | **64%**, missed (33%) | 76% (63%) |
+| U2 cut at 3 px | 40% | **38%**, missed (6%) | 63% (13%) |
+| U3 cut at 4 px / 6 px, added against the untouched picture | 60 / 65% | 70 / 67% (21 / 33%) | 78 / 82% (40 / 63%) |
+| U3 cut at 4 px / 6 px in the reference only, named as its own | 60% | 73 / 73% | 74 / 80% |
+| U3 the wrong owner | at most 1% | 0 | 0 |
+| U4 the same cut in both, blur or halo against the untouched: added | at most 2% | 0 | 0 |
+| U5 same bands, own grain (0 to 2), steps of 1, 2, 4 levels: `banding_added` over 1% | at most 1 in 50 | 0 of 240 made scenes | |
+| U6 smooth grainy reference: `banding_added` of what `banding` finds, lowest cell | 95% | 95% | |
+
+All 142 cuts missed from one picture failed `ripples_would_show`. Lanczos 3 is missed in photos (0 of 35), with the
+warning each time: its cut fades out, and the shapes of fading cuts gave false alarms and wrong owners when tried on
+the development pictures.
+
 ## Cases the loader and detectors must handle
 
 - Bit depth: 8-bit, 16-bit, float. Float values above 1 in HDR files.

@@ -59,10 +59,18 @@ was run on real pictures.
 - Status: [x] 2026-12-27: ringing met all its marks; banding missed 4 of 11 marks for bands found and 2 others,
   see the plan.
 
+## Phase 9: better ringing on photos
+- Tasks: find the shape a sharp cut leaves, whatever the edges' own blur; tell by its sign whose the ripples are;
+  stop `banding_added` from counting bands that both pictures have when each has its own grain.
+- Complete when: tests, one review, the maths on the page and a measurement on photos never used before.
+- Status: [x] 2026-12-27: 8 of 10 marks met; cuts at 3 and 6 pixels were each found in one cut-out too few, see the plan.
+
+## Phase 10: a viewer app
+- The owner's choice for what comes next. Language, layout and scope are to be settled with the owner first.
+
 ## Backlog (unscheduled)
 - The known limits listed in `docs/plan.md`.
 - Second wave: noise spectrum, resampling traces, jagged edges.
-- A viewer app, once the functions are settled.
 - Rust for the slow parts. GPU at some point; nothing starts until the owner asks.
 - EXR files (needs a new dependency). Gain for colour raw data (needs the channels kept).
 - A black level given by the user for raw files.

@@ -1,9 +1,9 @@
 # context.md: image-noise-analyzer
 
 ## Current State
-- `main` (`122fcdd`) holds the first wave, the mended faults, `--aligned`, the stated weakest wave and the
-  fixes for enlarged pictures. Branch `feat/ringing-banding` adds ringing and banding and waits for the
-  owner's word to go into `main`.
+- `main` (`7b5b45c`) holds the first wave, the mended faults, `--aligned`, the stated weakest wave, the
+  fixes for enlarged pictures, ringing and banding. Branch `feat/ringing-photos` finds ringing in photos by its
+  shape and mends `banding_added` under separate grain; it waits for the owner's word to go into `main`.
 - One picture: noise level with a second reading beside it, clipping, whiteness, local noise map,
   noise against brightness, stray pixels, repeating patterns, block grid, banding, ringing.
 - Two pictures: shift, gain, offset, added noise, detail per scale, difference map, added stray pixels, stray
@@ -48,10 +48,9 @@
 
 ## Session Handoff
 - Date: 2026-12-27
-- Branch: `feat/ringing-banding`.
+- Branch: `feat/ringing-photos`.
 - Done: the known faults (JPEG comb, bands, stripes behind detail, hidden share at 40 levels, two kinds of
   warnings), then `--aligned` and the stated weakest wave, then the two fixes for enlarged pictures, then ringing
-  and banding, each with tests,
-  one review and its maths on the page; measured a fifth time.
-- Next: the owner decides on merging `feat/ringing-banding` into `main`. Then one note to the RDNA 4 lead, then the
-  viewer app.
+  and banding, then ringing in photos, each with tests, one review, its maths on the page and a measurement.
+- Next: the owner decides on merging `feat/ringing-photos` into `main`. Then one note to the RDNA 4 lead, then the
+  viewer app, whose plan starts with questions to the owner.
