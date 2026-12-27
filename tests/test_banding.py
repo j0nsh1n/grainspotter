@@ -42,6 +42,7 @@ from noise_analyzer.banding import (
 )
 from noise_analyzer.banding import _partners as partners
 from noise_analyzer.banding import _scan as scan
+from noise_analyzer.banding import _step_that_would_show as would_show
 from noise_analyzer.banding_reference import (
     BANDING_ADDED_NAME,
     banding_added,
@@ -170,6 +171,16 @@ def test_slope_left_inside_the_halves_over_half_the_step_is_no_band_border():
 def test_a_step_over_six_levels_is_an_edge_of_the_scene():
     assert len(places(step_window(6.0)).row) == 1
     assert len(places(step_window(6.1)).row) == 0
+
+
+def test_the_steps_of_16_bit_storage_are_not_bands():
+    # A 16-bit gradient of 1/20 stored step per pixel has flat bands 20 pixels wide, 1/257 = 0.004
+    # levels high. The same staircase 26 stored steps high is 0.101 levels, just over the limit
+    ramp = np.tile(np.arange(400) // 20, (96, 1))
+    for height, share in ((1, 0.0), (26, 1.0)):
+        image = from_array((25700 + height * ramp).astype(np.uint16), transfer="srgb")
+        reading = banding_reading(analyze_banding(image), ~image.invalid)
+        assert reading.value == pytest.approx(share, abs=0.35 * share)
 
 
 def test_a_window_with_a_flagged_cell_is_left_out():
@@ -612,6 +623,41 @@ def test_a_picture_half_flat_and_half_grain_passes_when_only_a_part_of_it_shows(
     result = banding_reading(analyze_banding(image), ~image.invalid)
     shows = {c.name: c for c in result.checks}["bands_would_show"]
     assert 5 / 33 <= shows.value < 0.5 and not shows.passed
+
+
+def test_bands_do_not_count_as_grain_that_hides_bands():
+    # Clean bands 40 pixels wide with steps of 5 levels: most windows of 32 pixels hold a step off
+    # their middle, which a plane does not explain, so the leftover alone would ask for a step over
+    # 1 level there. A band found shows that the rounding is all that hides a step. The picture
+    # holds multiples of 5 only, so its rounding is 25/12 a pixel, and in a window of 32 pixels
+    # T = 25 at 5 times the 0.1815 levels of whole-number rounding, 0.91
+    image = picture(stairs(spacing=40, step=5))
+    result = banding_reading(analyze_banding(image), ~image.invalid)
+    shows = {c.name: c for c in result.checks}["bands_would_show"]
+    assert shows.passed and shows.value > 0.9
+    most = 5 * math.sqrt(LIMIT * FLOOR_2 / unit_gain(16))
+    assert result.details["median_step_that_would_show_in_8bit_levels"] <= most * (1 + 1e-9)
+
+
+def test_a_band_found_says_what_would_show_within_16_pixels_of_it():
+    # Windows start every 4 pixels, so 16 pixels are 4 places. The band at the middle of place
+    # (7, 9) has a height of -2 and T = 100: a step of 2 sqrt(25 / 100) = 1 level would show there
+    own = np.full((20, 20), 3.0)
+    own[7, 8] = 0.5
+    own[0, 0] = np.nan
+    borders = replace(
+        empty_borders(),
+        top=np.array([7 * 4]),
+        left=np.array([9 * 4]),
+        size=np.array([32]),
+        height=np.array([-2.0]),
+        statistic=np.array([100.0]),
+    )
+    expected = np.full((20, 20), 3.0)
+    expected[3:12, 5:14] = 1.0
+    expected[7, 8] = 0.5
+    expected[0, 0] = np.nan
+    assert would_show(own, borders).tolist() == expected[~np.isnan(expected)].tolist()
 
 
 def test_without_a_known_scale_the_levels_are_not_given_and_the_check_says_so():

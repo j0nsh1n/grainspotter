@@ -31,12 +31,13 @@ For white noise T passes 25 only when an independent normal value passes 5 (sqrt
 upright step of 1 level over grain of 1 level (s^2 = 1/4 x (1 + 1/12)) in a window of 16 x 16 cells
 T = 256 x (1 - 3/4 x 256 / 255) / (1 + 1/12) = 58.4, which tests/test_banding.py works out.
 
-A place counts when T > 25, the step is at most 6 levels, and the slope left inside the two halves
-is under half of the step's (a staircase's flat halves are flat; a ramp's are not). A place is a
-BAND border only when a second place of the same size has the same sign, a like height (ratio 0.6
-to 1.67) and a like direction (cosine over 0.8) 8 to 256 pixels further across the band, within
-6 + a quarter of that distance of the line across the band. One faint edge of the scene has no
-such partner.
+A place counts when T > 25, the step is 0.1 to 6 levels, and the slope left inside the two halves is
+under half of the step's (a staircase's flat halves are flat; a ramp's are not). The lower end keeps
+out the steps of 16-bit storage (1/257 level), which every clean gradient has and nobody sees. A
+place is a BAND border only when a second place of the same size has the same sign, a like height
+(ratio 0.6 to 1.67) and a like direction (cosine over 0.8) 8 to 256 pixels further across the band,
+within 6 + a quarter of that distance of the line across the band. One faint edge of the scene has
+no such partner.
 
 The reading is the share of the picture's valid pixels that lie within 16 pixels (a square) of a
 band border; 0 when there is none. `reference_has_it` and `banding_added` are in
@@ -61,8 +62,10 @@ STRIDE = 2
 # The size the checks speak of: windows of 32 pixels.
 CHECK_SIZE = 1
 CHECK_PIXELS = 32
-# T a place must pass; the largest step (levels) and the largest slope left in the halves.
+# T a place must pass; the smallest and the largest step (levels) and the largest slope left in
+# the halves.
 LIMIT = 25.0
+MIN_STEP = 0.1
 MAX_STEP = 6.0
 INNER = 0.5
 # Cells in a block of the long-range value and the numbers left after the step is cut into blocks.
@@ -94,8 +97,8 @@ RULE = (
     "windows of 16, 32 and 64 pixels (cells of 2 x 2 or 4 x 4 pixels) hold a step through the "
     "middle in 12 directions against a plane; T = (the step's squared fit less the plane's) over "
     "the leftover per cell, which is at least the rounding of the stored values and at least the "
-    "long-range value of 4 x 4 blocks of the window; a place counts when T > 25, the step is at "
-    "most 6 levels of 255 and the slope left inside its halves is under half the step; it is a "
+    "long-range value of 4 x 4 blocks of the window; a place counts when T > 25, the step is "
+    "0.1 to 6 levels of 255 and the slope left inside its halves is under half the step; it is a "
     "band border only when a place of the same size 8 to 256 pixels across the band has the same "
     "sign, a height of 0.6 to 1.67 times as much and a direction with a cosine over 0.8; the "
     "reading is the share of valid pixels within 16 pixels of a band border"
@@ -111,7 +114,8 @@ BLIND_SPOTS = (
     "reading follows the weighted sum of the channels (0.2126, 0.7152, 0.0722)",
     "two flat fills a few levels apart, drawn on purpose, with a third beside them look like "
     "bands: the scene's own staircase is read as banding",
-    "steps over 6 levels are left out as edges of the scene, so a coarse staircase is missed",
+    "steps over 6 levels are left out as edges of the scene, so a coarse staircase is missed; "
+    "steps under 0.1 level are left out as the storage of a 12-bit or 16-bit picture",
     "strongly curved or wavy bands are missed: a place needs a straight step across 16 to 64 "
     "pixels, and a border that bends within its window leaves its halves sloped",
     "steps blurred by enlarging or by a video codec are found less: a window needs the step to "
@@ -175,7 +179,7 @@ class Banding:
     `borders` holds every place that passed the rule, `paired` marking the band borders.
     `windows` is the number of windows of 32 pixels that fit, `free_windows` those of them with no
     invalid, pinned or piled pixel, `show_height` the step in 8-bit levels at which each free window
-    would reach T = 25 with its own leftover. `anywhere` says a window of some size fits and
+    would reach T = 25 (`_step_that_would_show`). `anywhere` says a window of some size fits and
     `anywhere_free` that one of them is free of such pixels. `factor` turns file units to 8-bit
     levels and `levels_known` says whether levels mean anything for this picture.
     """
@@ -272,7 +276,8 @@ def _scan(cells: np.ndarray, bad: np.ndarray, q: int, n: int, floor: float, show
     """The places of one size whose step beats a slope, as the module text says.
 
     `row` and `column` are the window's first cell. With `show` the step at which T would reach
-    LIMIT is also worked out for every window free of flagged cells."""
+    LIMIT is also worked out for every window free of flagged cells, from what a plane leaves over
+    (NaN for the others; one row per row of windows)."""
     steps, planes, mean_abs, inner, inner_ss = templates(n)
     blocks = _blocks(n)
     plane_blocks = planes @ blocks
@@ -282,12 +287,12 @@ def _scan(cells: np.ndarray, bad: np.ndarray, q: int, n: int, floor: float, show
     rows = np.arange(0, height - n + 1, STRIDE)
     columns = np.arange(0, width - n + 1, STRIDE)
     if rows.size == 0 or columns.size == 0:
-        return _Places(*(np.zeros(0) for _ in range(6)), 0, 0)
+        return _Places(*(np.zeros(0) for _ in range(5)), np.zeros((0, 0)), 0, 0)
     free = window_counts(bad, n, rows, columns) == 0
     views = np.lib.stride_tricks.sliding_window_view(cells, (n, n))[::STRIDE, ::STRIDE]
     unit = unit_gain(n)
     found: list[tuple[np.ndarray, ...]] = []
-    shows: list[np.ndarray] = []
+    shows = np.full(free.shape if show else (0, 0), np.nan)
     for r in range(rows.size):
         if not free[r].any():
             continue
@@ -305,7 +310,7 @@ def _scan(cells: np.ndarray, bad: np.ndarray, q: int, n: int, floor: float, show
             z = w @ blocks - b @ plane_blocks
             long = side * (z * z).sum(axis=1) / BLOCK_NUMBERS
             own = np.maximum(np.maximum((total - slope) / (nn - 2), floor), long)
-            shows.append(np.sqrt(LIMIT * own / unit))
+            shows[r, free[r]] = np.sqrt(LIMIT * own / unit)
         go = np.flatnonzero(gain / s2 > LIMIT)
         if not go.size:
             continue
@@ -316,7 +321,8 @@ def _scan(cells: np.ndarray, bad: np.ndarray, q: int, n: int, floor: float, show
         t = gain[go] / np.maximum(s2[go], long)
         h = 2 * ak[go] * mean_abs[kg]
         left_in = (w[go] * inner[kg]).sum(axis=1) / inner_ss[kg] * n / 2 / h
-        ok = (t > LIMIT) & (np.abs(h) <= MAX_STEP) & (np.abs(left_in) < INNER)
+        size = np.abs(h)
+        ok = (t > LIMIT) & (size >= MIN_STEP) & (size <= MAX_STEP) & (np.abs(left_in) < INNER)
         if not ok.any():
             continue
         columns_at = np.flatnonzero(free[r])[go[ok]] * STRIDE
@@ -334,10 +340,31 @@ def _scan(cells: np.ndarray, bad: np.ndarray, q: int, n: int, floor: float, show
         height_of,
         k_of,
         t_of,
-        np.concatenate(shows) if shows else np.zeros(0),
+        shows,
         rows.size * columns.size,
         int(free.sum()),
     )
+
+
+def _step_that_would_show(own: np.ndarray, marked: Borders) -> np.ndarray:
+    """The step in 8-bit levels at which T would reach LIMIT in each window of 32 pixels that is
+    free of flagged pixels. `own` is that step from what a plane leaves over in the window. Bands
+    are part of that leftover, so a clean staircase would pass for grain. Where a band border of
+    height h and statistic T lies within REACH pixels of the window's middle, T grows with h^2, so
+    a step of |h| sqrt(LIMIT / T) would have shown there; the smaller of the two counts."""
+    seen = np.full(own.shape, np.inf)
+    apart = STRIDE * SIZES[CHECK_SIZE][0]
+    row, column = (
+        np.clip(np.rint((centre - CHECK_PIXELS / 2) / apart).astype(np.int64), 0, size - 1)
+        for centre, size in zip((marked.centre_row, marked.centre_column), own.shape, strict=True)
+    )
+    np.minimum.at(seen, (row, column), np.abs(marked.height) * np.sqrt(LIMIT / marked.statistic))
+    for axis in (0, 1):
+        reach = min(REACH // apart, own.shape[axis] - 1)
+        padding = [(reach, reach) if a == axis else (0, 0) for a in (0, 1)]
+        padded = np.pad(seen, padding, constant_values=np.inf)
+        seen = np.lib.stride_tricks.sliding_window_view(padded, 2 * reach + 1, axis=axis).min(-1)
+    return np.minimum(own, seen)[~np.isnan(own)]
 
 
 def _partners(
@@ -415,7 +442,7 @@ def analyze_banding(image: WorkingImage) -> Banding:
     bad_cell = {2: cells_with(bad, 2)}
     bad_cell[4] = cells_with(bad_cell[2], 2)
     parts: list[Borders] = []
-    shows = np.zeros(0)
+    shows = np.zeros((0, 0))
     total = free_total = 0
     anywhere = anywhere_free = False
     for which, (q, n) in enumerate(SIZES):
@@ -454,6 +481,8 @@ def analyze_banding(image: WorkingImage) -> Banding:
         if parts
         else empty_borders()
     )
+    if shows.size:
+        shows = _step_that_would_show(shows, borders.where(borders.paired))
     return Banding(
         borders,
         (image.height, image.width),
@@ -498,8 +527,8 @@ def share_beside(
 def band_checks(found: Banding) -> tuple[Check, ...]:
     """`band_windows_valid`: at least half of the windows of 32 pixels hold no invalid, pinned or
     piled pixel. `bands_would_show`: for each of those windows the step at which T would reach
-    25 with its own leftover (after the plane); the check fails when under half of the windows would
-    show a step of 1 level."""
+    25 (`_step_that_would_show`); the check fails when under half of the windows would show a step
+    of 1 level."""
     valid_share = found.free_windows / found.windows if found.windows else 0.0
     valid = Check(
         "band_windows_valid",
@@ -523,7 +552,8 @@ def band_checks(found: Banding) -> tuple[Check, ...]:
         seen >= SHOW_SHARE,
         f"a step of {SHOW_STEP:g} level would show in {seen:.0%} of the windows of {CHECK_PIXELS} "
         f"pixels (half are wanted); the median step that would reach T = {LIMIT:g} there is "
-        f"{median:.2g} levels, from each window's own leftover after a plane",
+        f"{median:.2g} levels, from what a plane leaves over in each window or from a band found "
+        "there",
         seen,
     )
 
