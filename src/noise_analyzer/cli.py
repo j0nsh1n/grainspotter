@@ -72,11 +72,13 @@ def _reference_has_words(result: Result) -> str:
     if result.name != ADDED_WAVES_NAME or result.value is None or result.value == 0:
         return ""
     has = result.details.get("patterns_the_reference_has_too")
+    unknown = result.details.get("patterns_that_cannot_be_told")
     if has is None:
         return ""
     listed = result.details.get("listed")
     which = "" if listed == result.value else f" (of the {listed} listed)"
-    return f", {'none' if has == 0 else has} of them also in the reference{which}"
+    told = f", {'none' if has == 0 else has} of them also in the reference{which}"
+    return f"{told}, {unknown} cannot be told" if unknown else told
 
 
 def _with_checks(head: str, result: Result) -> str:

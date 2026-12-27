@@ -117,7 +117,7 @@ def test_lost_fine_detail_passes_the_scene_gone_check_when_no_pattern_is_found()
         from_array(test, transfer="srgb"), from_array(eight_bit(scene), transfer="srgb")
     )
     # The check is milder than the one on stray_pixels_added: with no pattern found, the lost
-    # detail added none, and the check says so (its failing cases are in test_periodic_reference).
+    # detail added none, and the check says so (its failing cases are in test_enlarged).
     assert reading(both).value == 0
     detail = check(reading(both), "fine_detail_kept")
     assert detail.passed and "no pattern was found" in detail.note

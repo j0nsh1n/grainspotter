@@ -2493,7 +2493,7 @@ def difference_map(
                 in_reference = patterns_in_reference(patterns, y, g * x_s, usable)
                 alone = strays if strays is not None else strays_of(pair.test)
                 missing = not_in_reference(
-                    alone, x_s, difference, usable, g, pair.test.white, origin[0], origin[1]
+                    alone, x_s, difference, usable, g, pair.test, origin[0], origin[1]
                 )
     # The kernel's margin is a known crop, stated in the details; only the pixels inside the area
     # it can fill count as left out, together with the part the whole pixel step takes.

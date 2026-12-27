@@ -79,6 +79,7 @@ very thing looked for, and a window of pinned values has no residual to flag.
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from statistics import NormalDist
 from typing import Any
@@ -289,6 +290,7 @@ def blind_sides(
     reach: float,
     limits: tuple[float, float] | None = None,
     isolate: bool = True,
+    also_hidden: Callable[[np.ndarray, float, np.ndarray, np.ndarray], np.ndarray] | None = None,
 ) -> tuple[int, int]:
     """How many (pixel, side) pairs among the pixels tested would stay unflagged if `reach` were
     added to the pixel as it is (bright side) or taken from it (dark side), as the module text
@@ -308,7 +310,9 @@ def blind_sides(
     and `counted` the pixels to count (those of `ok` when None); a pixel not in `ok` is no one's
     partner. `limits` are the least and greatest value of the range: a side of a pixel that a
     stray of `reach` would carry past one is left out of the count, and the second number
-    returned is how many sides were.
+    returned is how many sides were. `also_hidden(rows, side, need, bar)` marks further pixels of
+    those rows that count as blind on that side whatever their neighbours are: `need` is how far
+    the changed pixel stands over its window's median there and `bar` the page's bar.
     """
     height, width = luma.shape
     if height < 3 or width < 3:
@@ -356,6 +360,12 @@ def blind_sides(
             if past is not None:
                 left_out += int(np.count_nonzero(valid & past))
                 single = single & ~past
+            if also_hidden is not None:
+                more = valid & also_hidden(here, side, need, page * sig)
+                if past is not None:
+                    more &= ~past
+                total += int(np.count_nonzero(more))
+                single = single & ~more
             rr, cc = np.nonzero(single)
             if rr.size == 0:
                 continue
@@ -480,6 +490,19 @@ def _window_chance(
 
 
 @dataclass(frozen=True)
+class SigmaMap:
+    """The sigma the search used at every pixel with a full window: one value for each window of the
+    local noise map (`grid`), and for each row and column of the residuals the window it is in."""
+
+    grid: np.ndarray
+    rows: np.ndarray
+    columns: np.ndarray
+
+    def full(self) -> np.ndarray:
+        return self.grid[self.rows[:, None], self.columns[None, :]]
+
+
+@dataclass(frozen=True)
 class StrayPixels:
     """The pixels flagged in one picture, with what the reading and its checks need.
 
@@ -518,6 +541,7 @@ class StrayPixels:
     blind_pixels: int | None = None
     blind_left_out: int = 0
     blind_reason: str | None = None
+    sigma_map: SigmaMap | None = None
 
     @property
     def flagged(self) -> int:
@@ -687,6 +711,7 @@ def find_strays(
         tested, border, int(np.count_nonzero(near_invalid)), touching, floor, picture_sigma,
         expected_at_bar, bell_tested, bell_beyond, page_only, isolate, page_expected, blind,
         blind_pixels, blind_left_out, blind_reason,
+        SigmaMap(np.atleast_2d(np.maximum(whole, window_sigma)), iy, ix),
     )  # fmt: skip
 
 

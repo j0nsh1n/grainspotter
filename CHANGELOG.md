@@ -19,18 +19,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the new reading `periodic_peaks_added` searches what the test picture has and the reference has not.
 - Stray pixels the reference does not explain (`stray_pixels_not_in_reference`): a test picture that
   lost detail, an enlarged one for example, no longer counts every softened edge as an added stray
-  pixel. A stray pixel of the test picture alone is kept when the reference does not stand out in the
-  3 x 3 places round it and the aligned difference passes the same bar. The left-out ones, the places
+  pixel. A stray pixel of the test picture alone is kept when, with what the reference stands out by in
+  the 3 x 3 places round it taken off, its residual still passes the bar, and the aligned difference,
+  less the median of nine pixels of it 8 apart round the pixel (the local change of brightness), passes
+  the bar to the same side. The share is of the pixels tested here, those whose 5 x 5 places lie in the
+  compared area and hold a value. The check `strays_would_show` counts a (pixel, side) pair as blind
+  also where one of the two rules would leave a stray of 40 levels out. The left-out ones, the places
   that could not be tested and the blind spots are listed, and the report lists the kept pixels beside
   `stray_pixels_added`. `compare_all` takes the test picture's stray pixels as the optional argument
   `strays`, so the command line and `analyze_pairs` do not search twice. No existing value changes.
 - Each pattern of `periodic_peaks_added` says whether the reference has it too: the wave strength at its
   frequency in the test picture and in the moved reference, in file units and 8-bit levels, and
-  `reference_has_it` (true when the reference has at least half of the test picture's strength). The
-  details list `patterns_the_reference_has_too` and `patterns_only_in_the_test_picture`, and the printed
-  line says how many the reference has too. When fine detail was lost, `fine_detail_kept` on
-  `periodic_peaks_added` now passes if no pattern was found or every pattern is listed and only in the
-  test picture. Values and counts do not change.
+  `reference_has_it`. A wave stands out when it is over 4 times the median strength at 24 places 3 and
+  6 bins round its frequency, and at 8 places 3 to 6 bins away on the line through zero, where a
+  straight edge of the scene has all its strength. The value is true when the wave stands out in the
+  reference and is at least half as strong as in the test picture, false when it stands out in the
+  difference only and the reference and its surroundings have under half of what the difference has,
+  and null in every other case, with `why_not_known`: the reference has a wave there under half as
+  strong (the test picture made it stronger or put another on top), the scene is as strong there as
+  the pattern, or it could not be measured. The details list
+  `patterns_the_reference_has_too`, `patterns_only_in_the_test_picture` and
+  `patterns_that_cannot_be_told`, and the printed line says how many the reference has too and, when
+  any, how many cannot be told. When fine detail was lost, `fine_detail_kept` on `periodic_peaks_added`
+  now passes if no pattern was found or every pattern is listed and false for all of them; a pattern
+  that cannot be told keeps it failed. Values and counts do not change.
 - A second noise reading from patch eigenvalues, with a check on the noise level when the two disagree and
   the second reading passed all of its own checks.
 - Comparison with a clean reference (`--reference`): shift, gain, offset, added noise, detail kept per

@@ -15,14 +15,20 @@ is kept when both hold:
     1. |r_y| - max(0, the largest s g r_x in the 3 x 3 places round it) > bar: what the true
        picture stands out by at the pixel, or next to it, is taken off, and what is left must still
        pass the bar.
-    2. s d > bar, d the difference at the pixel: the difference stands out there too, to the same
-       side.
+    2. s r_d > bar, r_d the difference at the pixel less the median of nine pixels of it: this one
+       and those LIGHT_STEP away. The difference stands out there too, to the same side. The
+       difference itself will not do: where an object or a shadow changed the brightness by 30
+       levels, every difference there is off by 30, and a stray to the other side would be lost.
+       The 3 x 3 round the pixel will not do either: beside a softened edge its median is off by
+       the edge, which let the edges of enlarged text back in.
 
 The places round the pixel are looked at because the enlarging softens a stray or an edge by up to
 a pixel; with g negative the sign of the taken-off part is that of g r_x, which is the part of y's
-own residual the reference accounts for. On 95 enlarged pictures (2, 1.5 and 3 times; nearest,
-bilinear, bicubic and lanczos) with 40 planted pixels each, this found 3438 of 3800 with 971 false
-ones, where leaving out only the places near a stray of the reference left 18,861 false.
+own residual the reference accounts for. docs/plan.md has the measurement.
+
+What this hides is counted, as the search of one picture does it (`stray.blind_sides`): a pixel and
+side are blind when a stray of BLIND_LEVELS levels there would be missed by that search, or would be
+left out by rule 1 or rule 2.
 
 The residual of x_s at the 9 places needs x_s at the 5 x 5 places round the pixel. A pixel whose
 5 x 5 is not all inside the compared area, or holds a pixel that is not usable (no value in either
@@ -50,13 +56,20 @@ from noise_analyzer.stray import (
     _blind_check,
     _count_checks,
     _listed,
+    _sorted_around,
     analyze_strays,
+    blind_rows,
+    blind_sides,
+    residuals,
 )
 
 NOT_IN_REFERENCE_NAME = "stray_pixels_not_in_reference"
 
 # The residual of x_s at the places round a pixel needs x_s this many pixels out from it each way.
 REACH = 2
+# How far apart the nine pixels are whose median is the local change of brightness: wider than the
+# edges enlarging softens, narrower than most objects and shadows.
+LIGHT_STEP = 8
 # Strays handled at a time; 25 planes of 8 bytes each stay near 20 MB.
 _CHUNK = 100_000
 
@@ -69,7 +82,7 @@ NOT_IN_REFERENCE_BLIND_SPOTS = (
     "what the test picture hides in its own texture is missed here, though the difference would "
     "show it: only the pixels that the search of the test picture alone flags are looked at, and "
     "that search needs a pixel to stand out of its own neighbours (stray_pixels_added has no such "
-    "need)",
+    "need); the check strays_would_show says how much of the picture that is",
     "overshoot tips that sharp enlarging really makes (the bright and dark rims of an edge) are "
     "not in the reference and are counted as strays when they are isolated",
     "a wrong pixel on a place where the true picture stands out to the same side by as much is "
@@ -89,8 +102,9 @@ RULE = (
     "its 32 x 32 window and half a stored step) is kept when, with what the reference stands out "
     "by there taken off (the largest of g x r_x on the pixel's own side over the 3 x 3 places "
     "round it, never under 0, r_x the same residual of the reference moved to the test picture's "
-    "place), its residual still passes the bar, and the aligned difference y - g x_s - b passes "
-    "the bar at the pixel, to the same side"
+    "place), its residual still passes the bar, and the aligned difference y - g x_s - b, less "
+    f"the median of the nine pixels {LIGHT_STEP} apart round it (the local change of brightness), "
+    "passes the bar at the pixel, to the same side"
 )
 
 
@@ -127,13 +141,131 @@ def strays_of(image: WorkingImage) -> StrayPixels:
     return analyze_strays(image, noise_level(compute_bands(image), image), analyze_local(image))
 
 
+def _clear(usable: np.ndarray) -> np.ndarray:
+    """The pixels whose 5 x 5 places are all inside the area and usable: the ones tested."""
+    out = np.zeros(usable.shape, dtype=bool)
+    rows, columns = usable.shape
+    if rows <= 2 * REACH or columns <= 2 * REACH:
+        return out
+    wide = 2 * REACH + 1
+    along = usable[:, : columns - wide + 1].copy()
+    for b in range(1, wide):
+        along &= usable[:, b : columns - wide + 1 + b]
+    both = along[: rows - wide + 1].copy()
+    for a in range(1, wide):
+        both &= along[a : rows - wide + 1 + a]
+    out[REACH : rows - REACH, REACH : columns - REACH] = both
+    return out
+
+
+def _light(
+    i: np.ndarray, j: np.ndarray, shape: tuple[int, int]
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The nine places LIGHT_STEP apart round each pixel (`i`, `j`), the pixel's own in the middle
+    of the list; a place past the area's edge is taken at the edge."""
+    steps = (-LIGHT_STEP, 0, LIGHT_STEP)
+    rows = [np.clip(i + a, 0, shape[0] - 1) for a in steps]
+    columns = [np.clip(j + b, 0, shape[1] - 1) for b in steps]
+    return [(a, b) for a in rows for b in columns]
+
+
+def _blind(
+    alone: StrayPixels,
+    picture: WorkingImage,
+    x_s: np.ndarray,
+    difference: np.ndarray,
+    usable: np.ndarray,
+    centre: np.ndarray,
+    gain: float,
+    row0: int,
+    column0: int,
+) -> tuple[int | None, int, int | None]:
+    """How many (pixel, side) pairs of the pixels tested here (`centre`) would hide a stray of
+    BLIND_LEVELS levels, how many are left out near a limit, and how many pixels were looked at.
+
+    A stray is hidden when the search of the test picture alone would miss it, or when one of the
+    two rules would leave it out: what the reference stands out by there is taken off its height
+    before the bar, and its difference has to stand over the local change of brightness."""
+    if alone.blind is None or alone.sigma_map is None or not centre.any():
+        return None, 0, None
+    height, width = picture.luma.shape
+    rows, columns = centre.shape
+    counted = np.zeros((height - 2, width - 2), dtype=bool)
+    inner = centre[REACH : rows - REACH, REACH : columns - REACH]
+    top, left = row0 + REACH - 1, column0 + REACH - 1
+    counted[top : top + inner.shape[0], left : left + inner.shape[1]] = inner
+    white = picture.white
+    reach = BLIND_LEVELS / 255
+    known: dict[str, Any] = {"rows": None}
+
+    def strips(chosen: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """For the rows `chosen`: the largest and least g r_x of the 3 x 3 places, and the
+        difference less the median of its nine places with a much brighter, and a much darker,
+        pixel in the middle."""
+        shape = (chosen.size, width - 2)
+        most, least = np.zeros(shape), np.zeros(shape)
+        bright, dark = np.full(shape, np.nan), np.full(shape, np.nan)
+        across = np.arange(REACH, columns - REACH)
+        for n, row in enumerate(chosen):
+            i = int(row) + 1 - row0
+            if i < REACH or i >= rows - REACH:
+                continue
+            r = gain * residuals(x_s[i - 2 : i + 3])
+            high, low = r.max(axis=0), r.min(axis=0)
+            high = np.maximum(np.maximum(high[:-2], high[1:-1]), high[2:])
+            low = np.minimum(np.minimum(low[:-2], low[1:-1]), low[2:])
+            nine = _light(np.full(across.size, i), across, usable.shape)
+            others = nine[:4] + nine[5:]
+            held = [usable[a, b] for a, b in others]
+            values = [difference[a, b] for a, b in others]
+            # The pixel is the top of the nine on its own side, and so is a place with no value,
+            # which counts as the pixel's own: the median is the fifth, or the fourth, of the rest.
+            upper = _sorted_around(
+                [np.where(h, v, np.inf) for h, v in zip(held, values, strict=True)]
+            )[4]
+            lower = _sorted_around(
+                [np.where(h, v, -np.inf) for h, v in zip(held, values, strict=True)]
+            )[3]
+            middle = difference[i, across]
+            here = slice(left, left + columns - 2 * REACH)
+            most[n, here], least[n, here] = high, low
+            bright[n, here] = middle - upper
+            dark[n, here] = lower - middle
+        return most, least, bright, dark
+
+    def also_hidden(
+        chosen: np.ndarray, side: float, need: np.ndarray, bar: np.ndarray
+    ) -> np.ndarray:
+        if known["rows"] is not chosen:
+            known["rows"], known["strips"] = chosen, strips(chosen)
+        most, least, bright, dark = known["strips"]
+        taken = np.maximum(0.0, most if side > 0 else -least) * white
+        stands = ((bright if side > 0 else dark) + reach) * white
+        with np.errstate(invalid="ignore"):
+            return (need - taken <= bar) | (stands <= bar)
+
+    chosen = blind_rows(counted)
+    blind, left_out = blind_sides(
+        picture.luma,
+        counted,
+        alone.sigma_map.full(),
+        alone.k,
+        chosen,
+        reach=reach * white,
+        limits=(0.0, white),
+        also_hidden=also_hidden,
+    )
+    looked = counted if chosen is None else counted[chosen]
+    return blind, left_out, int(np.count_nonzero(looked))
+
+
 def not_in_reference(
     alone: StrayPixels,
     x_s: np.ndarray,
     difference: np.ndarray,
     usable: np.ndarray,
     gain: float,
-    white: float,
+    picture: WorkingImage,
     row0: int,
     column0: int,
 ) -> NotInReference:
@@ -142,24 +274,25 @@ def not_in_reference(
     `x_s` is the reference moved to the test picture's place, `difference` is y - g x_s - b and
     `usable` marks the pixels that hold one, all of the compared area whose first pixel is the test
     picture's (`row0`, `column0`), on the scale where full scale is 1. `alone` and its residuals are
-    in file units, `white` of the test picture turns them to that scale.
+    in the file units of the test picture, `picture`, whose white turns them to that scale.
     """
     rows, columns = x_s.shape
     count = alone.flagged
+    white = picture.white
     i = alone.ys - row0
     j = alone.xs - column0
     inside = (i >= REACH) & (i < rows - REACH) & (j >= REACH) & (j < columns - REACH)
+    centre = _clear(usable)
+    tested = int(np.count_nonzero(centre))
     clear = np.zeros(count, dtype=bool)
+    stands = np.zeros(count, dtype=bool)
     stand = np.zeros(count)
     side = np.where(alone.residual > 0, 1.0, -1.0)
     places = np.nonzero(inside)[0]
     for start in range(0, places.size, _CHUNK):
         part = places[start : start + _CHUNK]
         pi, pj = i[part], j[part]
-        ok = np.ones(part.size, dtype=bool)
-        for a in range(-REACH, REACH + 1):
-            for b in range(-REACH, REACH + 1):
-                ok &= usable[pi + a, pj + b]
+        ok = centre[pi, pj]
         clear[part] = ok
         part, pi, pj = part[ok], pi[ok], pj[ok]
         if not part.size:
@@ -176,27 +309,39 @@ def not_in_reference(
                 residual = around[a, b] - np.median(window, axis=0)
                 best = np.maximum(best, side[part] * gain * residual)
         stand[part] = best
-    tested = inside & clear
+        own = difference[pi, pj]
+        # A place that holds no value counts as the pixel's own, which can only lower its height.
+        nine = np.stack(
+            [np.where(usable[a, b], difference[a, b], own) for a, b in _light(pi, pj, usable.shape)]
+        )
+        out = side[part] * (own - np.median(nine, axis=0))
+        stands[part] = out > alone.k * RESIDUAL_SPREAD * alone.sigma[part] / white
+    looked_at = inside & clear
     seen = np.abs(alone.residual) / white
     bar = alone.k * RESIDUAL_SPREAD * alone.sigma / white
     explained = seen - stand <= bar
-    excess = tested & ~explained
-    safe_i = np.where(inside, i, 0)
-    safe_j = np.where(inside, j, 0)
-    stands = side * difference[safe_i, safe_j] > bar
+    excess = looked_at & ~explained
     keep = excess & stands
+    share = tested / alone.tested if alone.tested else 0.0
+    blind = _blind(alone, picture, x_s, difference, usable, centre, gain, row0, column0)
     kept = replace(
         alone,
         ys=alone.ys[keep],
         xs=alone.xs[keep],
         residual=alone.residual[keep],
         sigma=alone.sigma[keep],
+        tested=tested,
+        expected_at_bar=alone.expected_at_bar * share,
+        page_expected_at_bar=alone.page_expected_at_bar * share,
+        blind=blind[0],
+        blind_left_out=blind[1],
+        blind_pixels=blind[2],
     )
     return NotInReference(
         kept,
         stand[keep] * white,
         count,
-        int(np.count_nonzero(tested & explained)),
+        int(np.count_nonzero(looked_at & explained)),
         int(np.count_nonzero(excess & ~stands)),
         int(np.count_nonzero(~inside)),
         int(np.count_nonzero(inside & ~clear)),
@@ -212,12 +357,14 @@ def _not_in_reference_checks(found: NotInReference, alone: StrayPixels) -> tuple
     against the breakdown share, whether a wrong pixel of 40 levels would show in the test picture,
     and whether its residuals follow a bell curve. `strays_outnumber_other_marks` is left out: the
     reference settles that question."""
+    kept = found.kept
+    here = max(kept.expected, kept.expected_at_bar)
     expected = max(alone.expected, alone.expected_at_bar)
-    more = next(c for c in _count_checks(found.kept, expected) if c.name == "more_than_noise_alone")
+    more = next(c for c in _count_checks(kept, here) if c.name == "more_than_noise_alone")
     breakdown = next(c for c in _count_checks(alone, expected) if c.name == "share_under_breakdown")
     checks = [more, breakdown]
-    if alone.blind_share is not None:
-        checks.append(_blind_check(alone))
+    if kept.blind_share is not None:
+        checks.append(_blind_check(kept))
     checks.append(_bell_check(alone, alone.flagged / alone.tested))
     return tuple(checks)
 
@@ -246,7 +393,8 @@ def not_in_reference_reading(
         )  # fmt: skip
     kept = found.kept
     details = {
-        "pixels_tested": alone.tested,
+        "pixels_tested": kept.tested,
+        "pixels_tested_in_the_test_picture_alone": alone.tested,
         "flagged": kept.flagged,
         "bright": kept.bright,
         "dark": kept.dark,
@@ -264,27 +412,27 @@ def not_in_reference_reading(
         "gain_used": found.gain,
         "k": alone.k,
         "threshold_in_sigmas": alone.k * RESIDUAL_SPREAD,
-        "expected_from_noise_alone": alone.expected,
-        "expected_at_the_bar_used": alone.expected_at_bar,
+        "expected_from_noise_alone": kept.expected,
+        "expected_at_the_bar_used": kept.expected_at_bar,
         "picture_noise_level": alone.picture_sigma,
         "sigma_floor": alone.floor,
         "sigma_floor_in_8bit_levels": None if factor is None else alone.floor * factor,
-        "blind_share_at_40_levels": alone.blind_share,
+        "blind_share_at_40_levels": kept.blind_share,
         "blind_stray_height_in_levels": BLIND_LEVELS,
         "blind_share_reason": alone.blind_reason,
         "rule": rule,
     }
-    if alone.tested == 0:
-        details["reason"] = "no pixel has a full 3 x 3 window of valid values"
+    if kept.tested == 0:
+        details["reason"] = "no pixel has its 5 x 5 places inside the compared area with a value"
         return Result(
             NOT_IN_REFERENCE_NAME, None, "fraction", None, checks, details,
             NOT_IN_REFERENCE_BLIND_SPOTS,
         )  # fmt: skip
-    expected = max(alone.expected, alone.expected_at_bar)
-    spread = math.sqrt(max(kept.flagged, expected)) / alone.tested
+    expected = max(kept.expected, kept.expected_at_bar)
+    spread = math.sqrt(max(kept.flagged, expected)) / kept.tested
     return Result(
         NOT_IN_REFERENCE_NAME,
-        kept.flagged / alone.tested,
+        kept.flagged / kept.tested,
         "fraction",
         spread,
         (*checks, *_not_in_reference_checks(found, alone)),
