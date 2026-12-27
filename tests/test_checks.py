@@ -39,6 +39,7 @@ HIDE = {
     "borders_enough_for_a_period",
     "quiet_bins_follow_the_noise_law",
     "bands_would_show",
+    "reference_shows_its_steps",
     "ripples_would_show",
     "ripples_have_an_owner",
 }
@@ -81,7 +82,7 @@ def test_every_check_the_source_makes_is_in_the_table_and_the_table_holds_no_oth
     assert set(CHECKS) - made == set()
 
 
-def test_the_table_says_the_three_second_kind_checks_and_the_rest_are_the_first_kind():
+def test_the_table_says_the_second_kind_checks_and_the_rest_are_the_first_kind():
     assert {n for n, c in CHECKS.items() if c.kind == "hide"} == HIDE
     assert {n for n, c in CHECKS.items() if c.kind == "wrong"} == set(CHECKS) - HIDE
 

@@ -7,13 +7,18 @@ the reference's gives u_d(t), the ripples that the test picture has and the refe
 block medians, the mean over blocks and the swings are worked out on it as for one picture. A line
 of the scene that runs beside an edge is in both pictures and cancels.
 
-When only the reference rings, the difference shows its ripples with the sign turned. Ripples
-count as added only when the test picture's own profile at the same places also has two or more
-swings and is stronger than the reference's (its strength R, 0 for a profile with fewer than two
-swings); otherwise the value is 0 and the details say `reference_rings_more`. When the difference
-has ripples and neither picture's own profile has two swings (their edges are too unlike each other
-for that, as in most photos), the sign cannot be told: the value is 0, the details say
-`whose_ripples_unknown` and the check `ripples_have_an_owner` fails.
+When only the reference rings, the difference shows its ripples with the sign turned. When the
+difference holds the shape of a sharp cut (`ringing`), the sign of its share says whose the ripples
+are: positive, the test picture's, and they count; negative, the reference's, and the value is 0
+with `reference_rings_more`. Gaussian blur in either picture adds nothing to that share, and a
+difference that motion blur, defocus or a coarser cut explains better does not hold the shape.
+
+Where the difference has two or more swings and not that shape, the pictures' own profiles decide.
+The ripples count when the test picture's own profile at the same places rings and is stronger than
+the reference's (0 for a profile that does not ring). When the reference's own rings and the test
+picture's does not or less, the details say `reference_rings_more`. When neither rings, the sign
+cannot be told: the value is 0, the details say `whose_ripples_unknown` and the check
+`ripples_have_an_owner` fails.
 
 A place whose box in the reference is not all inside the compared area, or holds a pixel that is
 not usable (no value, or within the resampling kernel's reach of a hole), is left out. So is a side
@@ -59,6 +64,8 @@ ADDED_RINGING_BLIND_SPOTS = (
     "shows them with the opposite sign and the reading is 0 (reference_rings_more)",
     "ripples that come from enlarging the test picture are listed as added too: the reading does "
     "not know where they come from",
+    "two different motion or lens blurs in the two pictures, one of them 18 pixels wide or more, "
+    "can differ by the shape of a ripple (9 of 465 pairs tried did)",
     "a shift or a resampling error that moves the reference by a fraction of a pixel leaves the "
     "edge in the difference and can look like a ripple",
 )
@@ -66,10 +73,10 @@ ADDED_RINGING_BLIND_SPOTS = (
 RULE = (
     "the same edge sides as `ringing`, with the reference (moved to the test picture's place, "
     "times the gain) read at the same lines; the mean edge of the test picture less that of the "
-    "reference is searched for swings as one picture's is; the ripples count as added only when "
-    "the test picture's own mean edge at those places has two or more swings and is stronger "
-    "than the reference's; when neither picture's own mean edge has two swings, the ripples of the "
-    "difference are named and not counted"
+    "reference is searched for ripples as one picture's is; the sign of a sharp cut's shape in it "
+    "says whose the ripples are; without that shape they count as added only when the test "
+    "picture's own mean edge at those places rings and is stronger than the reference's; when "
+    "neither picture's own mean edge rings, they are named and not counted"
 )
 
 ADDED_RINGING_NO_SHIFT = (
@@ -91,33 +98,45 @@ class AddedRinging:
     gain: float
 
     @property
+    def strength(self) -> float:
+        """The strength of the ripples of the difference, of either picture; 0 for none."""
+        return 0.0 if self.difference is None else self.difference.ripple_strength
+
+    @property
     def rings(self) -> bool:
-        return self.difference is not None and self.difference.swings >= 2
+        d = self.difference
+        return d is not None and (d.swings >= 2 or d.shape.found)
 
     @property
     def test_rings_more(self) -> bool:
-        """The test picture's own edge has two swings or more and beats the reference's."""
-        if self.test is None or self.test.swings < 2:
+        """The ripples of the difference are the test picture's: by the sign of a sharp cut's
+        shape, or else because its own edge rings and beats the reference's."""
+        if self.difference is not None and self.difference.shape.found:
+            return self.difference.shape.share > 0
+        if self.test is None or not self.test.rings:
             return False
         return self.reference is None or value_of(self.test) > value_of(self.reference)
 
     @property
     def reference_rings_more(self) -> bool:
-        """The difference shows ripples and they are the reference's: its own edge has them, and
-        the test picture's has none or weaker ones."""
-        ringing = self.reference is not None and value_of(self.reference) > 0
-        return self.rings and ringing and not self.test_rings_more
+        """The ripples of the difference are the reference's: by the sign of a sharp cut's shape,
+        or else because its own edge rings, and the test picture's does not or less."""
+        d = self.difference
+        if d is None or not self.rings or self.test_rings_more:
+            return False
+        return d.shape.found or (self.reference is not None and value_of(self.reference) > 0)
 
     @property
     def whose_ripples_unknown(self) -> bool:
-        """The difference shows ripples and neither picture's own edge does."""
+        """The difference shows ripples, and neither their sign nor a picture's own edge says
+        whose they are."""
         return self.rings and not self.test_rings_more and not self.reference_rings_more
 
     @property
     def value(self) -> float | None:
         if self.difference is None:
             return None
-        return value_of(self.difference) if self.rings and self.test_rings_more else 0.0
+        return self.strength if self.rings and self.test_rings_more else 0.0
 
 
 def ringing_added(
@@ -220,17 +239,17 @@ def ringing_added_reading(
         }
     )
     details.update(profile_details(found.difference))
-    checks = (*checks, *edge_checks(found.difference))
+    checks = (*checks, *edge_checks(found.difference, difference=True))
     if found.difference is None:
         details["reason"] = NOT_ENOUGH.format(need=NEED, block=BLOCK)
     else:
-        details["difference_strength"] = value_of(found.difference)
+        details["difference_strength"] = found.strength
         checks += (
             Check(
                 "ripples_have_an_owner",
                 not found.whose_ripples_unknown,
-                "the difference of the two mean edges has fewer than two swings, or one of the "
-                "two pictures shows two or more in its own mean edge",
+                "the difference of the two mean edges has no ripples, or their sign or one of "
+                "the two pictures' own mean edge says whose they are",
                 float(found.difference.swings),
             ),
         )

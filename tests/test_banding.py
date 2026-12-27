@@ -49,6 +49,7 @@ from noise_analyzer.banding_reference import (
     banding_added_block,
     banding_added_reading,
 )
+from noise_analyzer.banding_reference import _steps as steps_of
 from noise_analyzer.checks import CHECKS, kind_of
 from noise_analyzer.cli import banding_added_line, banding_line, main
 from noise_analyzer.compare import compare_all, map_block
@@ -678,8 +679,8 @@ def test_without_a_known_scale_the_levels_are_not_given_and_the_check_says_so():
 
 
 def test_both_readings_are_in_the_table_of_readings():
-    for name in ("banding", "banding_added"):
-        assert READINGS[name].version == 1 and READINGS[name].use == "judge"
+    for name, version in (("banding", 1), ("banding_added", 2)):
+        assert READINGS[name].version == version and READINGS[name].use == "judge"
         assert READINGS[name].reason.endswith("scores best")
     assert Result("banding", 0.0, "fraction").version == 1
 
@@ -787,7 +788,8 @@ def test_the_line_of_the_reference_says_how_much_the_true_picture_has_too():
     details = {
         "borders_tested": 40,
         "borders_the_reference_has": 30,
-        "borders_the_reference_lacks": 10,
+        "borders_the_reference_lacks": 7,
+        "borders_not_decided": 3,
         "not_tested": 2,
     }
     line = banding_added_line(Result("banding_added", 0.05, "fraction", None, (), details))
@@ -796,8 +798,8 @@ def test_the_line_of_the_reference_says_how_much_the_true_picture_has_too():
         "reference lacks"
     )
     assert (
-        "of 40 borders of the test picture tested, 30 are in the reference too, 10 are not, "
-        "and 2 could not be tested"
+        "of 40 borders of the test picture tested, 30 are in the reference too, 7 are not, "
+        "3 could be either and 2 could not be tested"
     ) in line
     missing = Result("banding_added", None, "fraction", None, (), {"reason": "no shift"})
     assert (
@@ -931,7 +933,125 @@ def test_the_reading_carries_the_line_up_checks_and_those_of_the_single_picture(
         "shift_measured",
         "band_windows_valid",
         "bands_would_show",
+        "reference_shows_its_steps",
     ]
+
+
+def grained(values, grain, seed):
+    return np.rint(values + grain * np.random.default_rng(seed).standard_normal(values.shape))
+
+
+def test_the_same_bands_under_separate_grain_are_not_added():
+    # Steps of 3 levels in both pictures, each with its own grain of 1 level.
+    bands = stairs(columns=1200, rows=384, spacing=100, step=3).astype(float)
+    found, added = arrays(grained(bands, 1.0, 1), grained(bands, 1.0, 2))
+    assert len(found.marked) > 100 and added.has_it.mean() > 0.9
+    result = banding_added_reading(added, found, (), np.ones(bands.shape, bool))
+    assert result.value <= 0.01
+
+
+def test_a_grainy_reference_without_the_bands_still_lacks_them():
+    bands = stairs(columns=1200, rows=384, spacing=100, step=3).astype(float)
+    ramp = np.tile(98.5 + 3 * np.arange(1200) / 100, (384, 1))
+    found, added = arrays(grained(bands, 1.0, 1), grained(ramp, 1.0, 2))
+    valid = np.ones(bands.shape, bool)
+    assert not added.has_it.any() and added.lacks_it.mean() > 0.9
+    result = banding_added_reading(added, found, (), valid)
+    assert result.value == pytest.approx(banding_reading(found, valid).value, abs=0.01)
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_a_reference_with_grain_far_above_the_steps_decides_nothing_and_fails_the_check(same):
+    # Steps of 1 level and grain of 20 in the reference: whether the bands are in it cannot be
+    # seen, so no share may be called added or shared, and the check has to say so.
+    bands = stairs(columns=1200, rows=384, spacing=100, step=1).astype(float)
+    ramp = np.tile(99.5 + np.arange(1200) / 100, (384, 1))
+    found, added = arrays(bands, grained(bands if same else ramp, 20.0, 2))
+    assert len(found.marked) > 100
+    result = banding_added_reading(added, found, (), np.ones(bands.shape, bool))
+    assert added.undecided.mean() > 0.95 and result.value <= 0.05
+    check = next(c for c in result.checks if c.name == "reference_shows_its_steps")
+    assert not check.passed and check.value > 0.1
+
+
+def test_a_step_under_3_errors_of_the_reference_is_not_decided():
+    bands = stairs(columns=1200, rows=384, spacing=100, step=1).astype(float)
+    found, added = arrays(bands, grained(bands, 4.0, 2))
+    again, error = np.abs(found.marked.height), np.zeros(len(found.marked))
+    cells = grained(bands, 4.0, 2)
+    for i in range(len(error)):
+        which = int(found.marked.which[i])
+        q, n = SIZES[which]
+        top, left = int(found.marked.top[i]), int(found.marked.left[i])
+        window = cells[top : top + q * n, left : left + q * n].reshape(n, q, n, q).mean(axis=(1, 3))
+        k = np.array([round(found.marked.angle[i] / (np.pi / 12))])
+        error[i] = steps_of(window.reshape(1, -1), which, k)[1][0]
+    open_ = again < 3 * error
+    assert 0.05 < open_.mean() < 0.95
+    assert not ((added.has_it | added.lacks_it) & open_).any()
+    assert (added.has_it | added.lacks_it)[~open_].mean() > 0.5
+
+
+def test_the_standard_error_of_the_step_is_the_scatter_the_fitted_steps_have():
+    # 3000 windows of a step of 1.5, a plane and grain of 0.4 a cell: the fitted steps are 1.5 on
+    # average and scatter by their standard error. The larger of two estimates of the variance is
+    # taken, so the error may be up to a fifth too high.
+    n = SIZES[0][1]
+    noise = 0.4 * np.random.default_rng(5).standard_normal((3000, n, n))
+    cells = (step_window(1.5, 0.05, n) + noise).reshape(3000, -1)
+    height, error = steps_of(cells, 0, np.zeros(3000, int))
+    assert height.mean() == pytest.approx(1.5, abs=0.02)
+    assert 1.0 <= np.sqrt((error**2).mean()) / height.std() <= 1.2
+
+
+def test_grain_that_hangs_together_makes_the_error_larger():
+    # The same scatter in blocks of a quarter window leaves far fewer free numbers.
+    n = SIZES[0][1]
+    g = np.random.default_rng(6)
+    loose = 0.4 * g.standard_normal((500, n, n))
+    blocks = np.kron(0.4 * g.standard_normal((500, 4, 4)), np.ones((n // 4, n // 4)))
+    k = np.zeros(500, int)
+    one = steps_of(loose.reshape(500, -1), 0, k)[1].mean()
+    other = steps_of(blocks.reshape(500, -1), 0, k)[1].mean()
+    assert other / one == pytest.approx(n // 4, rel=0.25)
+
+
+def test_a_border_between_the_two_limits_is_not_decided_and_is_left_out_of_the_value():
+    # The test picture's step is 2, so half is 1. A reference step of 0.9 without grain is lacking;
+    # with grain that puts 1.5 standard errors past 0.1 it is not decided.
+    base = 100 + 0.9 * (np.arange(400) // 60) * np.ones((96, 1))
+    assert arrays(stairs(), base)[1].lacks_it.all()
+    noisy = base + 0.8 * np.random.default_rng(3).standard_normal(base.shape)
+    found, added = arrays(stairs(), noisy)
+    open_ = added.undecided
+    assert open_.any() and not (open_ & (added.has_it | added.lacks_it)).any()
+    assert (added.has_it | added.lacks_it | open_).all()
+    result = banding_added_reading(added, found, (), np.ones((96, 400), bool))
+    assert result.details["borders_not_decided"] == int(open_.sum())
+    assert result.details["borders_the_reference_lacks"] == int(added.lacks_it.sum())
+    listed_ = banding_added_block(added)
+    assert listed_["borders_not_decided"] == int(open_.sum())
+    flags = [entry["reference_has_it"] for entry in listed_["borders"]]
+    assert flags.count(None) == int(open_.sum()) and flags.count(True) == int(added.has_it.sum())
+
+
+def test_the_check_fails_when_over_1_percent_lies_only_beside_borders_not_decided():
+    found, added = arrays(stairs(), stairs())
+    valid = np.ones((96, 400), bool)
+    near_60 = found.marked.left + found.marked.size / 2 < 90
+
+    def check_of(undecided):
+        half = replace(added, has_it=added.has_it & ~undecided)
+        result = banding_added_reading(half, found, (), valid)
+        return next(c for c in result.checks if c.name == "reference_shows_its_steps")
+
+    # The border at 60 has 32 of the 400 columns beside it.
+    all_of_them = check_of(near_60)
+    assert not all_of_them.passed and all_of_them.value == pytest.approx(32 / 400, abs=0.02)
+    # One of its windows alone lies beside others that are decided, so it hides nothing.
+    one = np.zeros(len(found.marked), bool)
+    one[np.flatnonzero(near_60)[1]] = True
+    assert check_of(one).value <= 0.01 and check_of(one).passed
 
 
 def test_no_shift_gives_no_value_and_the_reason():
@@ -994,11 +1114,13 @@ def test_a_quantised_copy_of_a_smooth_picture_has_borders_the_reference_lacks():
     assert found.in_reference == 0 and found.tested.all()
     reading = next(r for r in both.results if r.name == BANDING_ADDED_NAME)
     assert reading.value == pytest.approx(
-        next(r for r in analyze_all(test).results if r.name == "banding").value
+        next(r for r in analyze_all(test).results if r.name == "banding").value, abs=0.01
     )
     assert reading.value > 0.5
     block = map_block(both.difference_map, both.pair)[BANDING_ADDED_NAME]
-    assert block["borders_the_reference_lacks"] == len(found.marked)
+    lacking = block["borders_the_reference_lacks"]
+    assert lacking + block["borders_not_decided"] == len(found.marked)
+    assert lacking > 0.95 * len(found.marked)
 
 
 def test_a_test_picture_that_kept_the_references_bands_has_none_added():

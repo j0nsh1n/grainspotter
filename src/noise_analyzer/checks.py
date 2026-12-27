@@ -188,13 +188,19 @@ CHECKS: dict[str, CheckInfo] = {
         "result, none or a grid, is right for the grids strong enough to read; no number is "
         "made wrong by a grid that is too weak to see",
     ),
+    # --- band borders in the reference (banding_reference.py) ---
+    "reference_shows_its_steps": _hide(
+        "the reference is too noisy to say for some band borders whether it has them too",
+        "the borders counted are missing from the reference beyond its grain; those left open are "
+        "not counted, so bands the test picture added may be among them",
+    ),
     # --- ripples beside edges (ringing.py) ---
     "enough_straight_edges": _wrong(
         "too few blocks of the picture hold a straight, strong edge, so no average edge can be read"
     ),
     "ripples_would_show": _hide(
-        "the edges are too noisy or too unlike each other for a ripple of 1% of the edge height to "
-        "show in their average",
+        "the edges are too noisy or too unlike each other for every ripple of 1% of the edge "
+        "height to show in their average",
         "the swings found, or none, are right for ripples above the smallest one named in the "
         "details; a weaker ripple would not stand out of the scatter of the average edge, so a "
         "count of none does not mean that none is there",

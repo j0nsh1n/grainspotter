@@ -9,6 +9,7 @@ is (1 + A) Phi(t / s1) - A Phi(t / s2), one hump on each side; a blur is Phi(t /
 import json
 import math
 import warnings
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -560,6 +561,229 @@ def test_the_smallest_ripple_seen_is_4_scatters_or_3_tenths_of_a_percent():
     assert read_profile(noisy, np.arange(10)).smallest == pytest.approx(4 * hand)
 
 
+# --- the shape of a sharp cut --------------------------------------------------------------------
+
+
+TAILS = (0.5, 1.0, 2.0, 3.0, 5.0)
+
+
+def ideal(response):
+    """The bins 0 to 21 of a profile with pixels at every distance."""
+    return bins_of(response, points=None)
+
+
+def cut(period):
+    return ideal(lambda t: lowpass_step(t, 1 / period))
+
+
+def blocks_of(rows):
+    """One side for each block: the profile of each row of bins."""
+    u = np.array(rows, dtype=float)
+    return read_profile(u, np.arange(u.shape[0]))
+
+
+@pytest.mark.parametrize("period", [2.4, 2.5, 2.7, 2.9, 3.0, 3.1, 3.3, 4.0, 5.0, 6.0, 7.1, 8.0])
+def test_a_cut_step_has_a_share_of_1_at_the_period_of_its_cut(period):
+    # Cutting at f_c leaves ripples of period 1/f_c and is a full cut.
+    shape = blocks_of([cut(period)] * 10).shape
+    # The tried periods lie at most 1/240 apart in 1/period.
+    assert shape.found and 1 / shape.period == pytest.approx(1 / period, abs=1 / 480 + 1e-9)
+    assert shape.share == pytest.approx(1.0, abs=0.03)
+    assert shape.fit > 0.98
+    # The strength is that of the ripples past the foot of the edge.
+    full = cut(period)
+    first = int(np.flatnonzero(full[1:] > 0)[0]) + 1
+    assert shape.strength == pytest.approx(math.sqrt((full[first:12] ** 2).mean()), rel=0.04)
+
+
+def test_the_share_is_the_part_of_the_cut_mixed_with_any_blur():
+    # (1 - k) blur + k cut: the blur's tail is taken off whole, so the share left is k.
+    for k in (0.2, 0.5, 0.8):
+        for sigma in TAILS:
+            row = (1 - k) * ideal(lambda t, s=sigma: blur_step(t, s)) + k * cut(4.0)
+            shape = blocks_of([row] * 10).shape
+            assert shape.share == pytest.approx(k, abs=0.005) and shape.found
+            assert shape.period == pytest.approx(4.0, abs=0.01)
+
+
+def test_blurs_and_halos_of_any_width_have_no_ripple_shape():
+    for amount in (0.0, 0.5, 1.5, 4.0):
+        for s1, s2 in ((0.7, 1.5), (1.0, 3.0), (0.6, 4.0), (1.3, 2.4)):
+            row = ideal(lambda t, a=amount, p=s1, q=s2: unsharp_step(t, a, p, q))
+            found = blocks_of([row] * 10)
+            # What the five tails cannot copy grows with the amount; its shape is not a ripple's.
+            assert abs(found.shape.share) < 0.04 * (1 + amount) and not found.shape.found
+            assert found.swings < 2 and not found.rings
+
+
+def softened(edge, sigma):
+    """`edge` convolved with a Gaussian: its mean over the Gaussian's offsets."""
+    nodes, weights = np.polynomial.hermite_e.hermegauss(41)
+    return lambda t: sum(
+        w * edge(t + sigma * z) for w, z in zip(weights / weights.sum(), nodes, strict=True)
+    )
+
+
+def motion_step(width):
+    return lambda d: np.clip(d / width + 0.5, 0, 1)
+
+
+def defocus_step(radius):
+    # The share of a disc's area on one side of a line at distance d from its middle.
+    def share(d):
+        v = np.clip(d / radius, -1, 1)
+        return 0.5 + (v * np.sqrt(1 - v * v) + np.arcsin(v)) / math.pi
+
+    return share
+
+
+@pytest.mark.parametrize(
+    "edge, sigma",
+    [(motion_step(w), s) for w, s in ((6, 0.5), (19.5, 0.8), (20.5, 1.2), (23.5, 0.8), (25.2, 0.7))]
+    + [(defocus_step(r), 0.8) for r in (3, 11, 11.5, 12.7)],
+)
+def test_motion_blur_and_defocus_are_no_ripples_of_either_picture(edge, sigma):
+    # Neither blur ever takes the brightness past its level, so there is nothing to find, with
+    # either sign: the difference to a sharp picture turns the sign when the reference is blurred.
+    row = ideal(softened(edge, sigma))
+    blurred, turned = blocks_of([row] * 10), blocks_of([-row] * 10)
+    flat = blocks_of([np.zeros(22)] * 10)
+    assert not blurred.shape.found and not turned.shape.found
+    assert not blurred.rings and rg.value_of(blurred) == 0.0
+    added = AddedRinging(blurred, flat, blurred, 10, {}, 1.0)
+    assert added.value == 0.0 and not added.reference_rings_more
+
+
+def test_edges_that_only_one_kind_of_look_alike_explains_are_no_ripples():
+    def sharpened(d):
+        # Softening by 0.8 and then by 3 pixels is softening by the root of 0.8^2 + 3^2.
+        once, twice = softened(motion_step(23), 0.8), softened(motion_step(23), math.hypot(0.8, 3))
+        return 3 * once(d) - 2 * twice(d)
+
+    lens, camera = softened(defocus_step(12), 0.8), softened(motion_step(22.5), 0.8)
+    for row in (
+        ideal(sharpened),
+        ideal(lens) - ideal(camera),
+        ideal(softened(motion_step(20), 2.0)),
+        ideal(softened(lambda t: lowpass_step(t, 1 / 11.6), 3.0)),
+    ):
+        shape = blocks_of([row] * 10).shape
+        assert shape.fit > rg.MIN_FIT and not shape.found
+
+
+def test_ripples_of_a_cut_coarser_than_8_pixels_stay_with_the_picture_that_has_them():
+    # Softened by 2 pixels, such a cut has the shape of one near 6 pixels with its sign turned.
+    row = ideal(softened(lambda t: lowpass_step(t, 1 / 8.6), 2.0))
+    own, flat = blocks_of([row] * 10), blocks_of([np.zeros(22)] * 10)
+    assert own.swings >= 2 and own.shape.look_alike > own.shape.fit
+    added = AddedRinging(own, flat, own, 10, {}, 1.0)
+    assert added.value == pytest.approx(rg.value_of(own)) and added.value > 0.01
+    assert not added.reference_rings_more
+
+
+def test_edges_of_unlike_sharpness_hide_the_swings_and_not_the_shape():
+    # Photo-like: each block's edge has its own blur, which scatters the mean's bars, and 0.25 of
+    # a full cut. The scatter leaves under two swings; the shape is in every block alike.
+    k = 0.25
+    rows = [
+        (1 - k) * ideal(lambda t, s=sigma: blur_step(t, s)) + k * cut(5.0) for sigma in TAILS * 2
+    ]
+    found = blocks_of(rows)
+    assert found.swings < 2
+    assert found.shape.share == pytest.approx(k, abs=0.005) and found.shape.found
+    assert found.rings
+    full = cut(5.0)
+    first = int(np.flatnonzero(full[1:] > 0)[0]) + 1
+    wanted = k * math.sqrt(float((full[first:12] ** 2).mean()))
+    assert rg.value_of(found) == pytest.approx(wanted, rel=0.02)
+    # One swing beside a shape that rings is part of the ripples, not a halo.
+    assert rg.halo_of(replace(found, swings=1, strength=0.05)) == 0.0
+    assert all(c.passed for c in rg.edge_checks(found))
+    details = rg.profile_details(found)
+    assert details["sharp_cut_found"] is True
+    assert details["sharp_cut_period_in_pixels"] == pytest.approx(5.0)
+    assert details["sharp_cut_share"] == pytest.approx(k, abs=0.005)
+    # Without the cut the same edges have no ripples, by either way of looking.
+    plain = blocks_of([ideal(lambda t, s=sigma: blur_step(t, s)) for sigma in TAILS * 2])
+    assert not plain.rings and rg.value_of(plain) == 0.0
+
+
+def test_a_turned_shape_is_no_ringing_of_a_picture_and_keeps_its_sign():
+    rows = [ideal(lambda t, s=s: blur_step(t, s)) - 0.35 * cut(5.0) for s in TAILS * 4]
+    found = blocks_of(rows)
+    assert found.swings < 2 and found.shape.found
+    assert found.shape.share == pytest.approx(-0.35, abs=0.005)
+    assert not found.rings and rg.value_of(found) == 0.0
+    # The picture reads as without ripples, so the check has to say that one could hide. In a
+    # difference the turned ripple is found.
+    assert found.smallest > 0.01
+    assert [c.passed for c in rg.edge_checks(found)] == [True, False]
+    assert [c.passed for c in rg.edge_checks(found, difference=True)] == [True, True]
+
+
+def test_the_share_must_be_over_a_tenth():
+    assert not blocks_of([0.095 * cut(5.0)] * 10).shape.found
+    assert blocks_of([0.105 * cut(5.0)] * 10).shape.found
+
+
+def test_the_share_must_be_over_3_and_a_half_of_its_scatters():
+    # Ten blocks with shares 0.5 + d and 0.5 - d in turn: with a fifth left out at each end the
+    # mean stays 0.5 and its scatter is d sqrt(10 / 9) / 0.6 / sqrt(10).
+    for ratio, found in ((3.4, False), (3.6, True)):
+        d = 0.5 / ratio * 0.6 * math.sqrt(10) / math.sqrt(10 / 9)
+        shape = blocks_of([(0.5 + d * (-1) ** i) * cut(5.0) for i in range(10)]).shape
+        assert shape.share / shape.scatter == pytest.approx(ratio, rel=0.01)
+        assert shape.found is found
+
+
+def test_the_shape_must_explain_94_percent_of_what_no_tail_can_copy():
+    # Add q lengths of a profile that no tail and no cut of any period holds: the fit is
+    # 1 / sqrt(1 + q^2), which is 0.94 at q = 0.363.
+    tails = np.array([ideal(lambda t, s=s: blur_step(t, s))[:16] for s in TAILS]).T
+    cuts = np.array([cut(p)[:16] for p in np.arange(2.4, 8.1, 0.2)]).T
+    other = np.linalg.svd(np.hstack([tails, cuts]))[0][:, -1]
+    basis = np.linalg.qr(tails)[0]
+    length = np.linalg.norm(cut(5.0)[:16] - basis @ (basis.T @ cut(5.0)[:16]))
+    for q, found in ((0.33, True), (0.40, False)):
+        row = cut(5.0).copy()
+        row[:16] += q * length * other
+        shape = blocks_of([row] * 10).shape
+        assert shape.fit == pytest.approx(1 / math.sqrt(1 + q * q), abs=0.005)
+        assert shape.found is found
+
+
+def test_the_shape_is_read_from_bins_0_to_15():
+    row = cut(5.0)
+    changed = row.copy()
+    changed[16:] += 0.2
+    assert blocks_of([changed] * 10).shape == blocks_of([row] * 10).shape
+    changed = row.copy()
+    changed[15] += 0.2
+    assert blocks_of([changed] * 10).shape != blocks_of([row] * 10).shape
+
+
+def test_a_picture_with_edges_of_unlike_sharpness_and_a_weak_cut_rings():
+    # 6 strips of 64 rows, each with its own blur, all with 0.35 of a cut at 5 pixels.
+    def strips(k):
+        return np.vstack(
+            [
+                stripes(
+                    lambda d, s=s: (1 - k) * blur_step(d, s) + k * lowpass_step(d, 0.2),
+                    shape=(64, 1024),
+                    seed=i,
+                )
+                for i, s in enumerate((0.8, 1.6, 1.0, 1.4, 0.8, 1.8))
+            ]
+        )
+
+    found, result = read_of(strips(0.35))
+    assert found.profile.shape.found and result.value > 0
+    assert found.profile.shape.share == pytest.approx(0.35, abs=0.06)
+    assert found.profile.shape.period == pytest.approx(5.0, abs=0.4)
+    _, plain = read_of(strips(0.0))
+    assert plain.value == 0.0
+
+
 def test_a_block_is_64_by_64_pixels_and_a_side():
     found = analyze_ringing(as_image(edge_picture(shape=(384, 200))))
     # rows 24 to 359 are in 6 blocks of 64 rows, the edge in one column of blocks, two sides
@@ -579,8 +803,8 @@ def test_the_reading_has_its_checks_and_hide_check_fails_when_the_mean_edge_is_t
 
 def test_the_reading_in_the_table_and_its_details(lowpassed):
     found, result = lowpassed
-    assert result.name == "ringing" and result.version == 1 and result.use == "judge"
-    assert READINGS["ringing"].version == 1 and "ringing_added" in READINGS
+    assert result.name == "ringing" and result.version == 2 and result.use == "judge"
+    assert READINGS["ringing"].version == 2 and "ringing_added" in READINGS
     assert result.unit == "fraction of the edge height" and result.spread is None
     assert result.details["edge_height_median_in_8bit_levels"] == pytest.approx(HEIGHT, abs=1.5)
     assert result.details["edge_sides_used"] == found.sides.u.shape[0]
@@ -717,6 +941,12 @@ def test_the_printed_line_for_ripples_a_halo_none_and_no_value():
         "ringing: none; no ripple of 0.4% of the edge height or more beside 300 edge sides"
     )
     assert ringing_line(t["off"]) == "ringing: not measured (too few)"
+    shape = {"swings": 1, "sharp_cut_found": True, "sharp_cut_period_in_pixels": 4.2}
+    by_shape = Result("ringing", 0.02, "x", None, (), {**t["ripples"].details, **shape})
+    assert ringing_line(by_shape) == (
+        "ringing: ripples of 2.0% of the edge height beside straight edges (the shape left by "
+        "cutting off all waves finer than 4.2 pixels, 412 edge sides)"
+    )
     hidden = Result(
         "ringing",
         0.023,
@@ -740,6 +970,7 @@ def added_text(value, more=False, **extra):
         "whose_ripples_unknown": False,
         "difference_strength": 0.025,
         "smallest_ripple_seen": 0.004,
+        "sharp_cut_found": False,
         "test_halo_strength": 0.0,
         "reference_halo_strength": 0.0,
         **extra,
@@ -754,7 +985,13 @@ def test_the_printed_line_for_what_the_test_picture_added():
     )
     assert added_ringing_line(added_text(0.0, more=True)) == (
         "ringing the reference does not have: none; the reference rings more than the test "
-        "picture does (the reference's own 1.2%, the test picture's 4.0%)"
+        "picture does, by ripples of 2.5% of the edge height (the reference's own 1.2%, the test "
+        "picture's 4.0%)"
+    )
+    assert added_ringing_line(added_text(0.0, more=True, sharp_cut_found=True)) == (
+        "ringing the reference does not have: none; the two pictures differ by ripples of 2.5% of "
+        "the edge height, and their sign says that they are the reference's (read alone, the "
+        "reference shows 1.2% and the test picture 4.0%)"
     )
     none = (
         "ringing the reference does not have: none (beside 120 edge sides, ripples of 0.4% "
@@ -774,6 +1011,12 @@ def test_the_printed_line_for_what_the_test_picture_added():
         "ringing the reference does not have: none counted; the two pictures differ by ripples of "
         "2.5% of the edge height (3 swings, up to 6.0% past the level and 2.0% back, 120 edge "
         "sides), and neither alone shows whose they are"
+    )
+    shape = {"swings": 1, "sharp_cut_found": True, "sharp_cut_period_in_pixels": 4.0}
+    assert added_ringing_line(added_text(0.031, **shape)) == (
+        "ringing the reference does not have: ripples of 3.1% of the edge height (the shape left "
+        "by cutting off all waves finer than 4.0 pixels, 120 edge sides); the reference's own are "
+        "1.2%"
     )
     off = Result("ringing_added", None, "x", None, (), {"reason": "no shift"})
     assert added_ringing_line(off) == (
@@ -907,6 +1150,43 @@ def test_ripples_of_the_difference_that_neither_picture_shows_alone_are_named_wi
     )
     assert not clear.whose_ripples_unknown
     assert not ringing_added_reading(clear, (), None).could_hide
+
+
+def test_the_sign_of_the_shape_says_whose_ripples_they_are():
+    # Edges of unlike sharpness, each as sharp in one picture as its neighbour is in the other:
+    # the difference holds tails of both signs, and plus or minus 0.25 of a cut in every block.
+    blurs = np.array([ideal(lambda t, s=s: blur_step(t, s)) for s in TAILS * 2])
+    k = 0.25
+    ringing = (1 - k) * np.roll(blurs, 1, axis=0) + k * cut(4.0)
+    block = np.arange(blurs.shape[0])
+
+    def pair(test, reference):
+        profiles = (read_profile(u, block) for u in (test, reference, test - reference))
+        return AddedRinging(*profiles, test.shape[0], {}, 1.0)
+
+    mine = pair(ringing, blurs)
+    assert mine.difference.swings < 2 and mine.test_rings_more
+    assert mine.value == pytest.approx(mine.difference.shape.strength) and mine.value > 0.005
+    theirs = pair(blurs, ringing)
+    assert theirs.value == 0.0 and theirs.reference_rings_more
+    assert theirs.strength == pytest.approx(mine.value)
+    assert not mine.whose_ripples_unknown and not theirs.whose_ripples_unknown
+
+
+def test_the_sign_of_the_shape_goes_before_the_pictures_own_ripples():
+    # The difference holds the cut with its sign turned: the reference's, though the test
+    # picture's own mean edge rings and the reference's own does not.
+    own = blocks_of([0.5 * cut(4.0)] * 10)
+    flat = blocks_of([np.zeros(22)] * 10)
+    turned = blocks_of([-0.5 * cut(4.0)] * 10)
+    got = AddedRinging(own, flat, turned, 10, {}, 1.0)
+    assert got.value == 0.0 and got.reference_rings_more
+    # Between edges of unlike sharpness too the turned ripples count as found by the check.
+    rows = [ideal(lambda t, s=s: blur_step(t, s)) - 0.35 * cut(5.0) for s in TAILS * 4]
+    got = AddedRinging(flat, own, blocks_of(rows), 20, {}, 1.0)
+    assert got.reference_rings_more and got.difference.smallest > 0.01
+    checks = {c.name: c.passed for c in ringing_added_reading(got, ()).checks}
+    assert checks["ripples_would_show"] and checks["ripples_have_an_owner"]
 
 
 def test_ripples_both_have_alike_cancel_in_the_difference():

@@ -315,7 +315,8 @@ def banding_added_line(result: Result) -> str:
         f"banding the reference does not have: {result.value:.0%} of the picture lies beside a "
         f"step the reference lacks; of {d['borders_tested']} borders of the test picture tested, "
         f"{d['borders_the_reference_has']} are in the reference too, "
-        f"{d['borders_the_reference_lacks']} are not, and {d['not_tested']} could not be tested"
+        f"{d['borders_the_reference_lacks']} are not, {d['borders_not_decided']} could be either "
+        f"and {d['not_tested']} could not be tested"
     )
     return _with_checks(head, result)
 
@@ -336,7 +337,14 @@ def _share(result: Result, key: str) -> str:
 
 
 def _swings(result: Result) -> str:
-    """How many swings, how far the brightness goes past the level and back, and from how much."""
+    """How many swings, how far the brightness goes past the level and back, and from how much; or,
+    when two swings do not stand out, the cut whose shape was found."""
+    if _number(result, "swings") < 2:
+        return (
+            "the shape left by cutting off all waves finer than "
+            f"{_number(result, 'sharp_cut_period_in_pixels'):.1f} pixels, "
+            f"{result.details['edge_sides_used']} edge sides"
+        )
     return (
         f"{result.details['swings']} swings, up to "
         f"{_share(result, 'highest_point_past_the_level')} past the level and "
@@ -380,10 +388,18 @@ def added_ringing_line(result: Result) -> str:
             f"ringing the reference does not have: ripples of {_percent(result.value)} of the "
             f"edge height ({_swings(result)}); the reference's own are {own}"
         )
+    elif d["reference_rings_more"] and d["sharp_cut_found"]:
+        head = (
+            "ringing the reference does not have: none; the two pictures differ by ripples of "
+            f"{_share(result, 'difference_strength')} of the edge height, and their sign says that "
+            f"they are the reference's (read alone, the reference shows {own} and the test picture "
+            f"{_share(result, 'test_strength')})"
+        )
     elif d["reference_rings_more"]:
         head = (
             "ringing the reference does not have: none; the reference rings more than the test "
-            f"picture does (the reference's own {own}, the test picture's "
+            f"picture does, by ripples of {_share(result, 'difference_strength')} of the edge "
+            f"height (the reference's own {own}, the test picture's "
             f"{_share(result, 'test_strength')})"
         )
     elif d["whose_ripples_unknown"]:

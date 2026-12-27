@@ -117,17 +117,17 @@ READINGS: dict[str, Reading] = {
         "and has no slope, and a test picture copied from the reference scores best",
     ),
     "ringing": Reading(
-        1,
+        2,
         "judge",
-        "a count of swings that stand out of their scatter, with a strength read only when two or "
-        "more do, so it changes in jumps and has no slope, and a blurred picture scores best",
+        "a strength read only when two swings or the shape of a sharp cut stand out of their "
+        "scatter, so it changes in jumps and has no slope, and a blurred picture scores best",
     ),
     "ringing_added": Reading(
-        1,
+        2,
         "judge",
         "the strength of the ripples in the difference of two mean edges, read only when two "
-        "swings stand out, so it changes in jumps and has no slope, and a picture copied from the "
-        "reference scores best",
+        "swings or the shape of a sharp cut stand out, so it changes in jumps and has no slope, "
+        "and a picture copied from the reference scores best",
     ),
     "periodic_peaks": Reading(
         3,
@@ -155,7 +155,7 @@ READINGS: dict[str, Reading] = {
         "smoothed until its steps are gone scores best",
     ),
     "banding_added": Reading(
-        1,
+        2,
         "judge",
         "a share of pixels beside steps of the test picture that the reference lacks, which "
         "changes in whole windows and has no slope, and a test picture copied from the reference, "

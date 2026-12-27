@@ -21,7 +21,7 @@
     },
     "blurred_and_moved/banding_added": {
       "value": 0.0,
-      "version": 1
+      "version": 2
     },
     "blurred_and_moved/block_grid": {
       "value": 0.0,
@@ -93,11 +93,11 @@
     },
     "blurred_and_moved/ringing": {
       "value": null,
-      "version": 1
+      "version": 2
     },
     "blurred_and_moved/ringing_added": {
       "value": null,
-      "version": 1
+      "version": 2
     },
     "blurred_and_moved/shift_x": {
       "value": 1.2958568960680055,
@@ -137,7 +137,7 @@
     },
     "cut_edges/banding_added": {
       "value": 0.0,
-      "version": 1
+      "version": 2
     },
     "cut_edges/block_grid": {
       "value": 0.0,
@@ -209,11 +209,11 @@
     },
     "cut_edges/ringing": {
       "value": 0.03910150748250302,
-      "version": 1
+      "version": 2
     },
     "cut_edges/ringing_added": {
       "value": 0.046681971060535475,
-      "version": 1
+      "version": 2
     },
     "cut_edges/shift_x": {
       "value": 0.0030976792574336025,
@@ -253,7 +253,7 @@
     },
     "noisy_copy/banding_added": {
       "value": 0.0,
-      "version": 1
+      "version": 2
     },
     "noisy_copy/block_grid": {
       "value": 0.0,
@@ -325,11 +325,11 @@
     },
     "noisy_copy/ringing": {
       "value": null,
-      "version": 1
+      "version": 2
     },
     "noisy_copy/ringing_added": {
       "value": null,
-      "version": 1
+      "version": 2
     },
     "noisy_copy/shift_x": {
       "value": -0.0028186289283781297,
@@ -397,7 +397,7 @@
     },
     "poisson_linear/ringing": {
       "value": null,
-      "version": 1
+      "version": 2
     },
     "poisson_linear/stray_pixels": {
       "value": 0.0,
@@ -417,7 +417,7 @@
     },
     "unrelated/banding_added": {
       "value": null,
-      "version": 1
+      "version": 2
     },
     "unrelated/block_grid": {
       "value": 0.0,
@@ -489,11 +489,11 @@
     },
     "unrelated/ringing": {
       "value": null,
-      "version": 1
+      "version": 2
     },
     "unrelated/ringing_added": {
       "value": null,
-      "version": 1
+      "version": 2
     },
     "unrelated/shift_x": {
       "value": null,

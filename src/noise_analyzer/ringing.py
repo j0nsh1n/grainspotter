@@ -38,12 +38,36 @@ past the level and back, RINGING. Its strength R is the root mean square of the 
 the first swing to bin 11, less the scatter's square, a fraction of the edge height. The smallest
 ripple that would show is the largest bar of bins 1 to 11, the bins of the edge's foot left out.
 
-Physics the tests use: a step cut at f_c becomes 1/2 + Si(2 pi f_c t) / pi, with peaks of +8.9%,
--4.9%, +3.3% of a at t = 1/(2 f_c), 2/(2 f_c), ...; unsharp masking gives one swing, a blur none.
+The shape of a sharp cut. In a photo the edges differ in sharpness, so u(t) scatters most beside
+the edge and the bars there are higher than the ripples. The ripple's shape is known, and what blur
+and halos can do is known too, so the ripple is also looked for as a whole. A step whose waves
+finer than F are cut off becomes 1/2 + Si(2 pi F t) / pi, so its ripple is
+
+    r_F(t) = Si(2 pi F t) / pi - 1/2        peaks +8.9%, -4.9%, +3.3% at t = 1/(2F), 2/(2F), ...
+
+A blurred step, and any unsharp masking of one, is a sum of tails -erfc(t / (s sqrt(2))) / 2 of
+several widths s. Take r_F and the tails of SMOOTH as means over the bins 0 to 15 with the same
+straight line taken off as u, and take the part of r_F that the tails can copy (least squares) off
+it: what is left, e_F, is at right angles to every tail. For each block a = (u . e_F) / (e_F . e_F)
+is the share of a full cut in it: 1 for a perfectly sharp step cut at F, 0 for any sum of the
+tails. The period 1/F of PERIODS is the one whose e_F explains most of the mean profile, and `fit`
+is the length of the mean profile along e_F over the length of all of it that the tails cannot
+copy. The trimmed mean and the scatter of a over the blocks are taken as for a bin. Three kinds of
+edge that are no such cut leave something the tails cannot copy either: motion blur (a straight
+ramp, 2 to 32 pixels wide), defocus (the edge of a disc, radius 1 to 16) and cuts at periods over 8
+pixels, each also softened. The tails are taken off them too, and the best fit of any of them, with
+either sign, is `look_alike`. The ripple is there when |a| > max(MIN_SHARE, K_SHAPE x scatter) and
+fit > max(MIN_FIT, look_alike). In one picture only a > 0 is
+a ripple. In a difference of two pictures the sign says whose it is. Two swings or this shape make
+the reading RINGING; its strength is R when there are two swings, else |a| times the root mean
+square of r_F from its first swing to bin 11.
+
+Physics the tests use: the peaks above; unsharp masking gives one swing, a blur none.
 """
 
 import math
 from dataclasses import dataclass
+from functools import cache
 
 import numpy as np
 
@@ -75,6 +99,20 @@ LEAST = 0.003
 NEAR_BINS = 12
 MAX_PINNED = 0.1
 WOULD_SHOW = 0.01
+# The shape of a sharp cut: the bins it is read over, the periods 1/F tried, the widths of the
+# blur's tails, and what a share, its scatter and its fit must reach.
+SHAPE_BINS = 16
+PERIODS = 240 / np.arange(100, 29, -1)
+SMOOTH = (0.5, 1.0, 2.0, 3.0, 5.0)
+MIN_SHARE = 0.1
+K_SHAPE = 3.5
+MIN_FIT = 0.94
+# What else leaves a shape that the tails cannot copy, in pixels: the widths of motion blur, the
+# radii of defocus and the periods of cuts coarser than PERIODS, each softened by a Gaussian.
+MOTION = np.arange(2.0, 32.5, 0.5)
+DEFOCUS = np.arange(1.0, 16.5, 0.5)
+COARSE = 240 / np.arange(29, 9, -1)
+SOFTENED = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0)
 # Bin centres: the distance from the line to each bin of the profile, and of one side's bins.
 X = np.arange(BINS) - REACH + 0.5
 XS = np.arange(REACH) + 0.5
@@ -95,8 +133,12 @@ BLIND_SPOTS = (
     "text, thin lines, corners, curves and hair are not read: only straight, strong edges are",
     "lines of the scene that run beside many edges look like ripples",
     "edges that differ in sharpness, as in most photos, differ most beside the edge and hide the "
-    "ripples there: the check ripples_would_show then fails, and with a reference the difference "
-    "is taken edge by edge",
+    "ripples there; only the ripples of a sharp cut at a period of 2.4 to 8 pixels are then still "
+    "looked for by their shape, and the check ripples_would_show fails when none is found",
+    "a cut that fades out over a range of frequencies (most resizing filters) has weaker ripples "
+    "of another shape: they are found only where two swings stand out",
+    "a blur whose edge is neither a Gaussian's, a straight ramp nor a disc's, 20 pixels wide or "
+    "more, was not tried and may have the shape of a ripple",
     "a halo with a weak ripple behind it counts as ringing, and the strength then holds the halo "
     "too: deepest_swing_back says how weak the ripple is",
     "ripples in a small part of the picture are averaged away by the mean over all blocks",
@@ -109,7 +151,10 @@ RULE = (
     "ripples beside straight edges at least 20 levels high, read from the mean profile of the "
     "median of each 64 x 64 block: a bin stands out when its mean is over max(4 scatters, 0.3%) "
     "of the edge height; the runs of one sign past the edge's own foot are swings; two or more "
-    "swings are ringing, one is a halo"
+    "swings are ringing, one is a halo; ripples also count when the blocks hold the shape that a "
+    "sharp cut leaves, less all that Gaussian blurs and halos can copy: over 10% of a full cut, "
+    "over 3.5 scatters, over 94% of what those cannot copy, and more of it than any motion blur, "
+    "defocus or cut at a period over 8 pixels explains"
 )
 
 NOT_ENOUGH = (
@@ -141,8 +186,29 @@ class Sides:
 
 
 @dataclass(frozen=True)
+class Shape:
+    """The ripple of a sharp cut that fits the blocks best: its period 1/F in pixels, the share of
+    a full cut (negative when the signs are turned), the share's scatter, how much of what the
+    tails cannot copy it explains (0 to 1), how much the best of the look-alikes explains, and the
+    strength |share| gives it."""
+
+    period: float
+    share: float
+    scatter: float
+    fit: float
+    look_alike: float
+    strength: float
+
+    @property
+    def found(self) -> bool:
+        return abs(self.share) > max(MIN_SHARE, K_SHAPE * self.scatter) and self.fit > max(
+            MIN_FIT, self.look_alike
+        )
+
+
+@dataclass(frozen=True)
 class Profile:
-    """The mean edge of the picture (or of the difference) and its swings."""
+    """The mean edge of the picture (or of the difference), its swings and its ripple's shape."""
 
     swings: int
     strength: float
@@ -152,6 +218,19 @@ class Profile:
     mean: np.ndarray
     scatter: np.ndarray
     smallest: float
+    shape: Shape
+
+    @property
+    def rings(self) -> bool:
+        """Two swings or more, or the shape of a sharp cut with a positive share."""
+        return self.swings >= 2 or (self.shape.found and self.shape.share > 0)
+
+    @property
+    def ripple_strength(self) -> float:
+        """The strength of the ripples, whichever way they were found and whatever their sign."""
+        if self.swings >= 2:
+            return self.strength
+        return self.shape.strength if self.shape.found else 0.0
 
 
 @dataclass(frozen=True)
@@ -468,10 +547,101 @@ def read_places(y: np.ndarray, flags: np.ndarray, why: dict[str, int]) -> tuple[
     return places, Sides(place.ravel(), sign, u, block), found
 
 
+@cache
+def _shapes() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """For the periods of PERIODS (columns): the weights that turn a block's bins 0 to 15 into its
+    share a, the same at length 1, and the strength of a full cut; then the matrix that takes off
+    what the tails of SMOOTH can copy, and what it leaves of each look-alike at length 1."""
+    fine = 50
+    t = (np.arange(REACH * fine) + 0.5) / fine
+
+    def binned(values: np.ndarray) -> np.ndarray:
+        one = values.reshape(1, REACH, fine).mean(2)
+        return detrended(one, np.ones(1), 1)[0][0]
+
+    grid = np.linspace(0, 2 * math.pi * 2 * REACH / PERIODS[0], 40001)
+    sinc = np.sinc(grid / math.pi)
+    si = np.concatenate(([0.0], np.cumsum((sinc[1:] + sinc[:-1]) / 2) * grid[1]))
+
+    def cut_at(period: float, d: np.ndarray) -> np.ndarray:
+        return np.sign(d) * np.interp(2 * math.pi * np.abs(d) / period, grid, si) / math.pi
+
+    def motion(width: float, d: np.ndarray) -> np.ndarray:
+        return np.clip(d / width, -0.5, 0.5)
+
+    def defocus(radius: float, d: np.ndarray) -> np.ndarray:
+        v = np.clip(d / radius, -1, 1)
+        return (v * np.sqrt(1 - v * v) + np.arcsin(v)) / math.pi
+
+    ripples = np.stack([binned(cut_at(p, t) - 0.5) for p in PERIODS], axis=1)
+    nodes, weights = np.polynomial.hermite_e.hermegauss(21)
+    weights /= weights.sum()
+    others = np.stack(
+        [
+            binned(
+                sum(w * edge(size, t + s * z) for w, z in zip(weights, nodes, strict=True)) - 0.5
+            )
+            for edge, sizes in ((motion, MOTION), (defocus, DEFOCUS), (cut_at, COARSE))
+            for size in sizes
+            for s in SOFTENED
+        ],
+        axis=1,
+    )
+    tails = np.stack(
+        [binned(np.array([-math.erfc(v / (s * math.sqrt(2))) / 2 for v in t])) for s in SMOOTH],
+        axis=1,
+    )
+    basis = np.linalg.qr(tails[:SHAPE_BINS])[0]
+    rest = np.eye(SHAPE_BINS) - basis @ basis.T
+    left = rest @ ripples[:SHAPE_BINS]
+    size = (left * left).sum(0)
+    full = [
+        math.sqrt(float((r[int(np.argmax(r[1:] > 0)) + 1 : NEAR_BINS] ** 2).mean()))
+        for r in ripples.T
+    ]
+    alike = rest @ others[:SHAPE_BINS]
+    return (
+        left / size,
+        left / np.sqrt(size),
+        np.array(full),
+        rest,
+        alike / np.linalg.norm(alike, axis=0),
+    )
+
+
+def _trimmed(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The mean over the rows with the lowest and highest TRIM of each column left out, and its
+    scatter from the winsorised values."""
+    count = values.shape[0]
+    ranked = np.sort(values, axis=0)
+    cut = int(TRIM * count)
+    kept = ranked[cut : count - cut]
+    wins = np.clip(ranked, kept[0], kept[-1])
+    return kept.mean(0), wins.std(0, ddof=1) / (1 - 2 * cut / count) / math.sqrt(count)
+
+
+def _shape_of(medians: np.ndarray, mean: np.ndarray) -> Shape:
+    """The ripple of a sharp cut in the blocks' `medians`, at the period that explains most of
+    their `mean`."""
+    weights, unit, full, rest, alike = _shapes()
+    along = mean[:SHAPE_BINS] @ unit
+    best = int(np.argmax(np.abs(along)))
+    share, scatter = _trimmed(medians[:, :SHAPE_BINS] @ weights[:, best : best + 1])
+    all_of_it = float(np.linalg.norm(rest @ mean[:SHAPE_BINS]))
+    return Shape(
+        float(PERIODS[best]),
+        float(share[0]),
+        float(scatter[0]),
+        abs(float(along[best])) / all_of_it if all_of_it else 0.0,
+        float(np.abs(mean[:SHAPE_BINS] @ alike).max()) / all_of_it if all_of_it else 0.0,
+        abs(float(share[0])) * float(full[best]),
+    )
+
+
 def read_profile(u: np.ndarray, block: np.ndarray) -> Profile | None:
     """The mean edge of the picture from the sides' u: the median of each block and side, the mean
     over the blocks with the lowest and highest TRIM left out, its scatter from the winsorised
-    values, and the swings. None with fewer than NEED blocks."""
+    values, the swings and the shape of a sharp cut. None with fewer than NEED blocks."""
     if u.shape[0] == 0:
         return None
     order = np.argsort(block, kind="stable")
@@ -481,12 +651,7 @@ def read_profile(u: np.ndarray, block: np.ndarray) -> Profile | None:
     if count < NEED:
         return None
     medians = np.array([np.median(part, axis=0) for part in np.split(u[order], starts[1:])])
-    ranked = np.sort(medians, axis=0)
-    cut = int(TRIM * count)
-    kept = ranked[cut : count - cut]
-    mean = kept.mean(0)
-    wins = np.clip(ranked, kept[0], kept[-1])
-    scatter = wins.std(0, ddof=1) / (1 - 2 * cut / count) / math.sqrt(count)
+    mean, scatter = _trimmed(medians)
     limit = np.maximum(K * scatter, LEAST)
     big = np.where(np.abs(mean) > limit, np.sign(mean), 0)[1:NEAR_BINS]
     swings: list[list[int]] = []
@@ -516,17 +681,18 @@ def read_profile(u: np.ndarray, block: np.ndarray) -> Profile | None:
         mean,
         scatter,
         float(limit[past_foot:NEAR_BINS].max()),
+        _shape_of(medians, mean),
     )
 
 
 def value_of(profile: Profile) -> float:
-    """R when the mean edge has two swings or more (ripples), else 0."""
-    return profile.strength if profile.swings >= 2 else 0.0
+    """The strength of the ripples when the mean edge rings, else 0."""
+    return profile.ripple_strength if profile.rings else 0.0
 
 
 def halo_of(profile: Profile) -> float:
-    """R when the mean edge has exactly one swing (a halo), else 0."""
-    return profile.strength if profile.swings == 1 else 0.0
+    """R when the mean edge has exactly one swing and does not ring (a halo), else 0."""
+    return profile.strength if profile.swings == 1 and not profile.rings else 0.0
 
 
 def flags_of(image: WorkingImage) -> np.ndarray:
@@ -548,7 +714,8 @@ def analyze_ringing(image: WorkingImage) -> Ringing:
 
 def profile_details(profile: Profile | None) -> dict[str, float | int]:
     """What the readings say of a profile: swings, strength of a halo, the highest point past the
-    level, the deepest swing back, blocks and the smallest ripple that would be seen."""
+    level, the deepest swing back, blocks, the smallest ripple that would be seen, and the ripple
+    of a sharp cut that fits best with whether it counts."""
     if profile is None:
         return {}
     return {
@@ -558,6 +725,12 @@ def profile_details(profile: Profile | None) -> dict[str, float | int]:
         "deepest_swing_back": profile.back,
         "blocks": profile.blocks,
         "smallest_ripple_seen": profile.smallest,
+        "sharp_cut_found": profile.shape.found,
+        "sharp_cut_period_in_pixels": profile.shape.period,
+        "sharp_cut_share": profile.shape.share,
+        "sharp_cut_share_scatter": profile.shape.scatter,
+        "sharp_cut_fit": profile.shape.fit,
+        "sharp_cut_look_alike_fit": profile.shape.look_alike,
     }
 
 
@@ -578,8 +751,10 @@ def profile_list(profile: Profile) -> list[dict[str, float | int | str | None]]:
     ]
 
 
-def edge_checks(profile: Profile | None) -> tuple[Check, ...]:
-    """`enough_straight_edges`, and `ripples_would_show` when there is a mean edge."""
+def edge_checks(profile: Profile | None, difference: bool = False) -> tuple[Check, ...]:
+    """`enough_straight_edges`, and `ripples_would_show` when there is a mean edge. In a
+    `difference` of two pictures ripples with either sign were found; in one picture only those
+    that make it ring."""
     enough = Check(
         "enough_straight_edges",
         profile is not None,
@@ -588,11 +763,12 @@ def edge_checks(profile: Profile | None) -> tuple[Check, ...]:
     )
     if profile is None:
         return (enough,)
+    found = profile.rings or (difference and profile.shape.found)
     return (
         enough,
         Check(
             "ripples_would_show",
-            profile.swings >= 2 or profile.smallest <= WOULD_SHOW,
+            found or profile.smallest <= WOULD_SHOW,
             "ripples were found, or one of "
             f"{WOULD_SHOW:.0%} of the edge height would stand out of the scatter of the mean edge "
             "at every distance from the edge's foot to 11 pixels",
