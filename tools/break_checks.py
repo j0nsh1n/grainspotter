@@ -43,6 +43,7 @@ PD = "periodic_added.py"
 CK = "checks.py"
 WL = "wavelimit.py"
 SR = "stray_reference.py"
+PF = "periodic_reference.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -1542,6 +1543,10 @@ BREAKS = [
     ('enlarged: only the pixel itself is looked at in the reference, not its 3 x 3 places', [(SR, "        for a in (-1, 0, 1):\n            for b in (-1, 0, 1):\n", "        for a in (0,):\n            for b in (0,):\n")]),
     ('enlarged: the gain is left out of what the reference stands out by', [(SR, "side[part] * gain * residual", "side[part] * residual")]),
     ('enlarged: a pixel beside an unusable one is tested', [(SR, "                ok &= usable[pi + a, pj + b]\n", "                ok &= usable[pi, pj]\n")]),
+    ('enlarged: the reference has a pattern at any amplitude', [(PF, "HAS_IT_SHARE = 0.5\n", "HAS_IT_SHARE = 0.0\n")]),
+    ('enlarged: the reference is measured as the test picture', [(PF, "        measured = _amplitudes([y[where], reference[where]], valid, fx, fy)\n", "        measured = _amplitudes([y[where], y[where]], valid, fx, fy)\n")]),
+    ('enlarged: a pattern of part of the picture is measured over the whole picture', [(PF, "            groups.append(([k], (slice(y0, y1), slice(x0, x1))))\n", "            groups.append(([k], (slice(None), slice(None))))\n")]),
+    ('enlarged: the check on the patterns passes when the reference has one of them', [(PF, "    if listed == waves.count and only == listed:\n", "    if listed == waves.count:\n")]),
 ]  # fmt: skip
 
 

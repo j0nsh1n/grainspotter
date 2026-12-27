@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that could not be tested and the blind spots are listed, and the report lists the kept pixels beside
   `stray_pixels_added`. `compare_all` takes the test picture's stray pixels as the optional argument
   `strays`, so the command line and `analyze_pairs` do not search twice. No existing value changes.
+- Each pattern of `periodic_peaks_added` says whether the reference has it too: the wave strength at its
+  frequency in the test picture and in the moved reference, in file units and 8-bit levels, and
+  `reference_has_it` (true when the reference has at least half of the test picture's strength). The
+  details list `patterns_the_reference_has_too` and `patterns_only_in_the_test_picture`, and the printed
+  line says how many the reference has too. When fine detail was lost, `fine_detail_kept` on
+  `periodic_peaks_added` now passes if no pattern was found or every pattern is listed and only in the
+  test picture. Values and counts do not change.
 - A second noise reading from patch eigenvalues, with a check on the noise level when the two disagree and
   the second reading passed all of its own checks.
 - Comparison with a clean reference (`--reference`): shift, gain, offset, added noise, detail kept per

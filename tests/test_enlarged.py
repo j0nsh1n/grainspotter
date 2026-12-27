@@ -1,11 +1,14 @@
 """A test picture that lost detail (enlarged, say) against its true picture.
 
-The reading `stray_pixels_not_in_reference` keeps the strays of the test picture that the
-reference does not explain. Expected values come from the formulas of `stray_reference.py` worked
-by hand, or from what is planted.
+Two additions read such a pair: `stray_pixels_not_in_reference` (the strays of the test picture
+that the reference does not explain) and, for each pattern of `periodic_peaks_added`, whether the
+reference has it too (`reference_has_it`). Expected values come from the formulas of
+`stray_reference.py` and `periodic_reference.py` worked by hand, or from what is planted.
 """
 
+import functools
 import json
+import math
 from dataclasses import replace
 
 import numpy as np
@@ -16,11 +19,18 @@ from test_aligned import scenes
 from test_periodic_added import banded_pair, eight_bit
 
 from noise_analyzer import from_array
-from noise_analyzer.cli import main
+from noise_analyzer.cli import _reference_has_words, main
 from noise_analyzer.compare import ACROSS_ONLY, compare_all, map_block
 from noise_analyzer.pairs import analyze_pairs
+from noise_analyzer.periodic import Pattern, Waves
 from noise_analyzer.periodic_added import ADDED_WAVES_NAME
+from noise_analyzer.periodic_reference import (
+    HAS_IT_SHARE,
+    PatternInReference,
+    milder_fine_detail,
+)
 from noise_analyzer.readings import READINGS
+from noise_analyzer.result import Check, Result
 from noise_analyzer.stray import RESIDUAL_SPREAD, find_strays
 from noise_analyzer.stray_reference import (
     NO_SHIFT,
@@ -508,3 +518,220 @@ def test_compare_all_without_the_strays_searches_them_once_and_gives_the_same_re
     assert calls == [1]
     for left, right in zip(alone.results, given.results, strict=True):
         assert left.to_dict() == right.to_dict()
+
+
+# ---------- patterns: does the reference have them too ----------
+
+
+def stripe(shape, amplitude, period, angle, box=None):
+    """A stripe of an amplitude in levels, in all the picture or in `box` (rows, columns)."""
+    yy, xx = np.mgrid[: shape[0], : shape[1]]
+    f = 1.0 / period
+    phase = (
+        2
+        * np.pi
+        * (f * math.cos(math.radians(angle)) * xx + f * math.sin(math.radians(angle)) * yy)
+    )
+    wave = amplitude * np.cos(phase + 0.4)
+    if box is not None:
+        (r0, r1), (c0, c1) = box
+        mask = np.zeros(shape)
+        mask[r0:r1, c0:c1] = 1.0
+        wave *= mask
+    return wave
+
+
+STRIPE_SHAPE = (256, 320)
+STRIPE_SCENE = scene_discs(STRIPE_SHAPE, 3)
+NOTHING = np.zeros(STRIPE_SHAPE)
+PART = ((64, 128), (64, 128))
+
+
+def striped(in_test, in_reference):
+    """An enlarged picture and its reference, with a stripe added to each (levels, 0 for none)."""
+    reference = np.clip(np.rint(STRIPE_SCENE), 1, 254)
+    height, width = reference.shape
+    small = Image.fromarray(reference.astype(np.float32)).resize(
+        (width // 2, height // 2), Resampling.BOX
+    )
+    up = np.asarray(small.resize((width, height), Resampling.BICUBIC)).astype(float)
+    test = np.clip(np.rint(up + in_test), 0, 255).astype(np.uint8)
+    return read(
+        test, np.clip(np.rint(reference + in_reference), 0, 255).astype(np.uint8), aligned=True
+    )
+
+
+def pattern_entries(both):
+    return map_block(both.difference_map, both.pair)[ADDED_WAVES_NAME]["patterns"]
+
+
+def one_pattern(both):
+    entries = pattern_entries(both)
+    assert len(entries) == 1
+    return entries[0]
+
+
+@pytest.mark.parametrize("box", [None, PART], ids=["whole picture", "a part"])
+def test_a_stripe_planted_on_an_enlarged_picture_is_not_the_references(box):
+    both = striped(stripe(STRIPE_SHAPE, 6.0, 9.0, 30.0, box), NOTHING)
+    pattern = one_pattern(both)
+    assert pattern["period_pixels"] == pytest.approx(9.0, rel=0.03)
+    assert pattern["scope"] == ("whole picture" if box is None else "part of the picture")
+    assert pattern["reference_has_it"] is False
+    assert pattern["amplitude_in_the_test_picture"] * 255 == pytest.approx(
+        pattern["amplitude_in_the_test_picture_in_8bit_levels"]
+    )
+    # The stripe is 6 levels in the whole picture or in its part; the scene's own leakage at its
+    # frequency, in the reference too, is under a level.
+    assert pattern["amplitude_in_the_test_picture_in_8bit_levels"] == pytest.approx(6.0, abs=1.0)
+    assert pattern["amplitude_in_the_reference_in_8bit_levels"] < 1.5
+
+
+@pytest.mark.parametrize("box", [None, PART], ids=["whole picture", "a part"])
+def test_a_stripe_both_pictures_have_and_the_test_picture_halved_is_the_references(box):
+    both = striped(
+        stripe(STRIPE_SHAPE, 4.0, 9.0, 30.0, box), stripe(STRIPE_SHAPE, 8.0, 9.0, 30.0, box)
+    )
+    pattern = one_pattern(both)
+    assert pattern["reference_has_it"] is True
+    assert pattern["amplitude_in_the_test_picture_in_8bit_levels"] == pytest.approx(4.0, abs=1.0)
+    assert pattern["amplitude_in_the_reference_in_8bit_levels"] == pytest.approx(8.0, abs=1.0)
+    # The reference's amplitude over the test picture's is 2, at least HAS_IT_SHARE.
+    assert (
+        pattern["amplitude_in_the_reference"]
+        >= HAS_IT_SHARE * pattern["amplitude_in_the_test_picture"]
+    )
+
+
+@pytest.mark.parametrize("box", [None, PART], ids=["whole picture", "a part"])
+def test_a_stripe_the_reference_has_at_a_third_of_the_test_pictures_is_added(box):
+    both = striped(
+        stripe(STRIPE_SHAPE, 6.0, 9.0, 30.0, box), stripe(STRIPE_SHAPE, 2.0, 9.0, 30.0, box)
+    )
+    pattern = one_pattern(both)
+    assert pattern["reference_has_it"] is False
+    assert pattern["amplitude_in_the_reference_in_8bit_levels"] == pytest.approx(2.0, abs=1.0)
+
+
+def test_the_details_count_the_patterns_the_reference_has_and_the_ones_only_the_test_has():
+    both = striped(
+        stripe(STRIPE_SHAPE, 3.0, 9.0, 30.0) + stripe(STRIPE_SHAPE, 6.0, 13.0, 70.0),
+        stripe(STRIPE_SHAPE, 6.0, 9.0, 30.0),
+    )
+    result = by_name(both)[ADDED_WAVES_NAME]
+    d = result.details
+    assert result.value == 2 and d["patterns"] == 2
+    assert d["patterns_the_reference_has_too"] == 1 and d["patterns_only_in_the_test_picture"] == 1
+    assert d["patterns_not_measured_against_the_reference"] == 0
+    by_period = {round(p["period_pixels"]): p["reference_has_it"] for p in pattern_entries(both)}
+    assert by_period == {9: True, 13: False}
+    assert _reference_has_words(result) == ", 1 of them the reference has too"
+
+
+def test_the_words_on_the_printed_line_say_how_many_of_the_patterns_the_reference_has():
+    def reading(value, has, listed):
+        details = {"patterns_the_reference_has_too": has, "listed": listed}
+        return Result(ADDED_WAVES_NAME, value, "patterns", None, (), details)
+
+    assert _reference_has_words(reading(3.0, 2, 3)) == ", 2 of them the reference has too"
+    assert _reference_has_words(reading(3.0, 0, 3)) == ", none of them the reference has too"
+    assert _reference_has_words(reading(60.0, 2, 50)) == (
+        ", 2 of them the reference has too (of the 50 listed)"
+    )
+    assert _reference_has_words(reading(0.0, 0, 0)) == ""
+    assert _reference_has_words(Result("stray_pixels", 3.0, "fraction")) == ""
+    assert _reference_has_words(Result(ADDED_WAVES_NAME, None, "patterns")) == ""
+
+
+def test_the_command_prints_the_patterns_with_how_many_the_reference_has_too(tmp_path, capsys):
+    test = eight_bit(
+        STRIPE_SCENE + stripe(STRIPE_SHAPE, 3.0, 9.0, 30.0) + stripe(STRIPE_SHAPE, 6.0, 13.0, 70.0)
+    )
+    reference = eight_bit(STRIPE_SCENE + stripe(STRIPE_SHAPE, 6.0, 9.0, 30.0))
+    t, r = tmp_path / "t.npy", tmp_path / "r.npy"
+    np.save(t, test)
+    np.save(r, reference)
+    assert main([str(t), "--reference", str(r), "--aligned"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    line = next(x for x in lines if x.startswith("repeating patterns added by the test picture"))
+    assert "2 found, 1 of them the reference has too;" in line
+    result_line = next(x for x in lines if x.startswith(f"  {ADDED_WAVES_NAME}:"))
+    assert "2 patterns, 1 of them the reference has too" in result_line
+
+
+def test_a_pattern_is_the_references_when_its_amplitude_is_at_least_half_the_test_pictures():
+    assert PatternInReference(2.0, 1.0).has_it is True
+    assert PatternInReference(2.0, 0.99).has_it is False
+    assert PatternInReference(0.0, 0.0).has_it is True
+    assert PatternInReference(None, 1.0).has_it is None
+    assert PatternInReference(1.0, None).has_it is None
+
+
+def failed_base():
+    return Check(FINE, False, "2 of 9 rings read are off", 1.5)
+
+
+@functools.cache
+def real_waves():
+    """The patterns of an enlarged picture with one stripe added, for the unit tests."""
+    both = striped(stripe(STRIPE_SHAPE, 6.0, 9.0, 30.0), NOTHING)
+    return both.difference_map.waves
+
+
+def fake_waves(count, listed, reason=None):
+    waves = real_waves()
+    assert isinstance(waves, Waves) and isinstance(waves.patterns[0], Pattern)
+    return replace(waves, count=count, patterns=waves.patterns[:1] * listed, reason=reason)
+
+
+def test_fine_detail_kept_of_the_patterns_passes_and_fails_as_written():
+    base = failed_base()
+    has, only, unknown = (
+        PatternInReference(2.0, 1.2),
+        PatternInReference(2.0, 0.3),
+        PatternInReference(None, None),
+    )
+    # A check that passed stays as it is, and so does one with no search made.
+    good = Check(FINE, True, "all rings read", 0.0)
+    assert milder_fine_detail(good, fake_waves(1, 1), (has,)) is good
+    assert milder_fine_detail(base, None, ()) is base
+    assert milder_fine_detail(base, fake_waves(0, 0, reason="no floor"), ()) is base
+    # No pattern was found: passes and says so.
+    none = milder_fine_detail(base, fake_waves(0, 0), ())
+    assert none.passed and "no pattern was found" in none.note and none.value == 1.5
+    # Every pattern is listed and none has reference_has_it true or null: passes.
+    added = milder_fine_detail(base, fake_waves(2, 2), (only, only))
+    assert added.passed and "all 2 patterns are listed" in added.note
+    # One of them the reference's: fails, and says how many of how many.
+    own = milder_fine_detail(base, fake_waves(2, 2), (only, has))
+    assert not own.passed and "1 of 2 listed patterns are the reference's own" in own.note
+    # One that could not be measured counts against: fails, and says so.
+    blind = milder_fine_detail(base, fake_waves(2, 2), (only, unknown))
+    assert not blind.passed and "1 could not be measured" in blind.note
+    # A pattern that is not listed cannot be told: fails even when the listed ones are added.
+    capped = milder_fine_detail(base, fake_waves(60, 50), (only,) * 50)
+    assert not capped.passed and "only 50 of the 60 found are listed" in capped.note
+
+
+def test_the_check_on_the_patterns_follows_the_rule_on_real_pictures():
+    # Added only: passes. The reference's own, halved in the test picture: fails.
+    added = striped(stripe(STRIPE_SHAPE, 6.0, 9.0, 30.0), NOTHING)
+    own = striped(stripe(STRIPE_SHAPE, 3.0, 9.0, 30.0), stripe(STRIPE_SHAPE, 6.0, 9.0, 30.0))
+    for both, passes in ((added, True), (own, False)):
+        check = next(c for c in by_name(both)[ADDED_WAVES_NAME].checks if c.name == FINE)
+        assert check.passed is passes
+        # The added pixels' own check is not made milder.
+        pixels = next(c for c in by_name(both)[ADDED].checks if c.name == FINE)
+        assert not pixels.passed
+
+
+def test_the_report_carries_the_new_fields_beside_the_old_ones(tmp_path):
+    both = striped(stripe(STRIPE_SHAPE, 6.0, 9.0, 30.0), NOTHING)
+    block = map_block(both.difference_map, both.pair)[ADDED_WAVES_NAME]
+    assert block["patterns_found"] == 1 and "reference_has_it_rule" in block
+    entry = block["patterns"][0]
+    assert {"amplitude", "period_pixels", "quarters"} <= set(entry)
+    assert entry["amplitude_in_the_test_picture"] is not None
+    json.dumps(block, allow_nan=False)
+    d = by_name(both)[ADDED_WAVES_NAME].details
+    assert d["patterns"] == block["patterns_found"] and d["reference_has_it_share"] == HAS_IT_SHARE

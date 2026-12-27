@@ -22,6 +22,11 @@ from noise_analyzer.periodic import (
     waves_block,
     waves_reading,
 )
+from noise_analyzer.periodic_reference import (
+    PatternInReference,
+    add_to_block,
+    reference_details,
+)
 from noise_analyzer.result import Check, Result
 
 ADDED_WAVES_NAME = "periodic_peaks_added"
@@ -35,6 +40,8 @@ ADDED_WAVES_BLIND_SPOTS = (
     "with the opposite sign and is counted like an added one",
     "a pattern that both pictures share, which cancels in the difference and is not counted, as "
     "it was not added",
+    "an enlarged picture can hold mirrored copies of the scene's patterns, which the enlarging "
+    "really adds: they are listed as added, and the reference has their original and not the copy",
     "a shift or a resampling error that moves the reference by a fraction of a pixel, which "
     "leaves the scene's edges in the difference as streaks",
 )
@@ -89,11 +96,14 @@ def added_waves_reading(
     factor: float | None,
     reason: str | None = None,
     said: bool = False,
+    in_reference: tuple[PatternInReference, ...] | None = None,
 ) -> Result:
     """The reading `periodic_peaks_added`: how many patterns the aligned difference holds, with
     the checks that make the difference valid first. `waves` is None, and `reason` says why, when
     the difference was not searched: there is then no value. `said` is True when the user said the
-    pictures lie on each other, which the rule in the details then states."""
+    pictures lie on each other, which the rule in the details then states. `in_reference` says,
+    for each listed pattern, how strong it is in the reference too: the details then count the
+    ones the reference has."""
     rule = RULE_SAID if said else RULE
     if waves is None:
         details: dict[str, float | int | str | None] = {"reason": reason, "rule": rule}
@@ -106,10 +116,19 @@ def added_waves_reading(
             ADDED_WAVES_NAME, 0.0, "patterns", None, checks, details, ADDED_WAVES_BLIND_SPOTS
         )
     result = waves_reading(ADDED_WAVES_NAME, waves, factor, checks, ADDED_WAVES_BLIND_SPOTS)
-    return replace(result, details={**result.details, "rule": rule})
+    more = {} if in_reference is None else reference_details(waves, in_reference)
+    return replace(result, details={**result.details, **more, "rule": rule})
 
 
-def added_waves_block(waves: Waves, factor: float | None) -> dict[str, Any]:
-    """The `periodic_peaks_added` entry of the difference map."""
+def added_waves_block(
+    waves: Waves,
+    factor: float | None,
+    in_reference: tuple[PatternInReference, ...] | None = None,
+) -> dict[str, Any]:
+    """The `periodic_peaks_added` entry of the difference map; with `in_reference` each pattern
+    also says how strong it is in the test picture and in the reference, and whether the reference
+    has it."""
     block = waves_block(waves, factor, "fraction of full scale")
+    if in_reference is not None:
+        block = add_to_block(block, in_reference, factor)
     return {**block, "note": NOTE + str(block["note"])}

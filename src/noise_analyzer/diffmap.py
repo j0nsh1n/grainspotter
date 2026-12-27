@@ -42,6 +42,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from noise_analyzer.periodic import Waves
+from noise_analyzer.periodic_reference import PatternInReference
 from noise_analyzer.stray import StrayPixels
 from noise_analyzer.stray_reference import NotInReference
 
@@ -573,6 +574,8 @@ class DifferenceMap:
     gain_known: bool
     strays: StrayPixels | None = None
     waves: Waves | None = None
+    # How strong each listed pattern of `waves` is in the test picture and in the reference.
+    in_reference: tuple[PatternInReference, ...] | None = None
     # The strays of the test picture alone that the reference does not explain.
     not_in_reference: NotInReference | None = None
 

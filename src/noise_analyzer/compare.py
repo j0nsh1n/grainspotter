@@ -40,6 +40,11 @@ from noise_analyzer.periodic_added import (
     added_waves_block,
     added_waves_reading,
 )
+from noise_analyzer.periodic_reference import (
+    PatternInReference,
+    milder_fine_detail,
+    patterns_in_reference,
+)
 from noise_analyzer.report import cross_checks
 from noise_analyzer.result import Check, Result
 from noise_analyzer.stray import (
@@ -2466,6 +2471,7 @@ def difference_map(
     split = None
     added = None
     patterns = None
+    in_reference: tuple[PatternInReference, ...] | None = None
     missing: NotInReference | None = None
     alone: StrayPixels | None = None
     origin = (0, 0)
@@ -2484,6 +2490,7 @@ def difference_map(
                 added = added_strays(difference, usable, step, not _scale_unknown(pair))
             if shift_read:
                 patterns = added_waves(difference, usable, step)
+                in_reference = patterns_in_reference(patterns, y, g * x_s, usable)
                 alone = strays if strays is not None else strays_of(pair.test)
                 missing = not_in_reference(
                     alone, x_s, difference, usable, g, pair.test.white, origin[0], origin[1]
@@ -2596,7 +2603,7 @@ def difference_map(
         )
     fine = fine_detail_check(curve)
     scene_gone = (*checks, fine_detail_check(curve, NOT_IN_REFERENCE_NAME))
-    waves_gone = (*checks, fine)
+    waves_gone = (*checks, milder_fine_detail(fine, patterns, in_reference or ()))
     factor = None if _scale_unknown(pair) else 255.0
     files_factor = None if _scale_unknown(pair) else 255.0 / pair.test.white
     results.insert(
@@ -2636,17 +2643,11 @@ def difference_map(
             else "the shift could not be read along both axes, so the reference was not moved "
             "to the test picture's place and its scene stays in the difference",
             alignment.said,
+            in_reference,
         ),
     )
     return results, diffmap.DifferenceMap(
-        split,
-        origin[0],
-        origin[1],
-        resampled,
-        gain_known,
-        added,
-        patterns,
-        not_in_reference=missing,
+        split, origin[0], origin[1], resampled, gain_known, added, patterns, in_reference, missing
     )
 
 
@@ -2692,7 +2693,9 @@ def map_block(found: diffmap.DifferenceMap, pair: Pair) -> dict[str, Any]:
         ),
         ADDED_WAVES_NAME: None
         if found.waves is None
-        else added_waves_block(found.waves, None if _scale_unknown(pair) else 255.0),
+        else added_waves_block(
+            found.waves, None if _scale_unknown(pair) else 255.0, found.in_reference
+        ),
     }
 
 

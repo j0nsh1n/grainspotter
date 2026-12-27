@@ -57,12 +57,26 @@ def _print_results(results: list[Result]) -> None:
     for r in results:
         if r.value is not None:
             spread = "" if r.spread is None else f" (scatter {r.spread:.2g})"
-            print(f"  {r.name}: {r.value:.4g} {r.unit}{spread} [{verdict_words(r.checks)}]")
+            has = _reference_has_words(r)
+            print(f"  {r.name}: {r.value:.4g} {r.unit}{has}{spread} [{verdict_words(r.checks)}]")
             continue
         # A number that is not there cannot be wrong; only what could hide is still worth saying.
         hide = failed_words(c for c in r.checks if kind_of(c.name) == "hide")
         more = f"; {hide}" if hide else ""
         print(f"  {r.name}: no reading [not measured: {not_measured_reason(r)}{more}]")
+
+
+def _reference_has_words(result: Result) -> str:
+    """For the patterns the test picture added: ", 2 of them the reference has too" (the count of
+    the ones listed), in plain words; empty for any other reading or where it was not measured."""
+    if result.name != ADDED_WAVES_NAME or result.value is None or result.value == 0:
+        return ""
+    has = result.details.get("patterns_the_reference_has_too")
+    if has is None:
+        return ""
+    listed = result.details.get("listed")
+    which = "" if listed == result.value else f" (of the {listed} listed)"
+    return f", {'none' if has == 0 else has} of them the reference has too{which}"
 
 
 def _with_checks(head: str, result: Result) -> str:
@@ -228,11 +242,18 @@ def periodic_line(waves: Waves, result: Result, image: WorkingImage) -> str:
 
 
 def added_periodic_line(waves: Waves | None, result: Result, factor: float | None) -> str:
-    """The same line for the patterns the test picture added to its reference."""
+    """The same line for the patterns the test picture added to its reference, with how many of
+    them the reference has too."""
     if waves is None or result.value is None:
         why = result.details.get("reason")
         return f"repeating patterns added by the test picture: not measured ({why})"
-    return waves_line("repeating patterns added by the test picture", waves, result, factor)
+    return waves_line(
+        "repeating patterns added by the test picture",
+        waves,
+        result,
+        factor,
+        _reference_has_words(result),
+    )
 
 
 def not_in_reference_line(result: Result) -> str:
@@ -255,7 +276,9 @@ def not_in_reference_line(result: Result) -> str:
     return _with_checks(head, result)
 
 
-def waves_line(label: str, waves: Waves, result: Result, scale: float | None) -> str:
+def waves_line(
+    label: str, waves: Waves, result: Result, scale: float | None, found_words: str = ""
+) -> str:
     if result.value is None:
         return f"{label}: no floor to measure them against ({waves.reason})"
     unit = "" if scale is None else " levels"
@@ -287,7 +310,7 @@ def waves_line(label: str, waves: Waves, result: Result, scale: float | None) ->
                 f"; {waves.quiet_only} found by the second pass only "
                 "(the scene's loud places held down)"
             )
-        head = f"{label}: {waves.count} found; " + "; ".join(shown) + tail
+        head = f"{label}: {waves.count} found{found_words}; " + "; ".join(shown) + tail
     if words := limit_words(waves.limits, scale):
         head += f"; {words}"
     return _with_checks(head, result)
@@ -461,7 +484,8 @@ def main(argv: list[str] | None = None) -> int:
         help="a clean picture of the same size to compare with; it is read the same way "
         "as the test picture, and --transfer and --white apply to both files. A test picture "
         "that lost detail (an enlarged one) is read on stray_pixels_not_in_reference, the "
-        "strays of its own that the reference does not explain",
+        "strays of its own that the reference does not explain, and each added pattern says "
+        "whether the reference has it too (reference_has_it)",
     )
     parser.add_argument(
         "--aligned",
