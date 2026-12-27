@@ -28,6 +28,7 @@ from noise_analyzer.measure import compute_bands, noise_level
 from noise_analyzer.patches import patches_block
 from noise_analyzer.periodic import periodic_block
 from noise_analyzer.report import analyze_all
+from noise_analyzer.ringing import ringing_block
 from noise_analyzer.stray import stray_block
 
 LUMA_GAIN = math.sqrt(0.2126**2 + 0.7152**2 + 0.0722**2)  # 0.7496
@@ -110,9 +111,11 @@ def test_identical_pictures_differ_by_nothing_and_every_check_passes():
     assert r["detail_kept_half"].value is None
     assert "stays at or above one half" in r["detail_kept_half"].details["reason"]
     assert r["unrelated_noise"].value == pytest.approx(0, abs=1e-9)
+    # The scene has no straight strong edge, so the ripples have nothing to be read from.
     for name, result in r.items():
-        if name != "detail_kept_half":
+        if name not in ("detail_kept_half", "ringing_added"):
             assert result.checks_passed, (name, failed(result))
+    assert failed(r["ringing_added"]) == {"enough_straight_edges"}
 
 
 def test_a_planted_offset_gain_and_both_come_back():
@@ -646,6 +649,7 @@ def test_the_report_of_identical_pictures_is_valid_json(tmp_path):
         "stray_pixels_added",
         "stray_pixels_not_in_reference",
         "periodic_peaks_added",
+        "ringing_added",
         "difference_brightness",
         "difference_detail",
         "difference_unrelated",
@@ -692,6 +696,7 @@ def test_the_command_prints_the_picture_report_and_then_the_comparison(tmp_path,
         "stray_pixels",
         "periodic_peaks",
         "block_grid",
+        "ringing",
     ]
     block = report["comparison"]
     assert block["reference"]["width"] == 128 and block["reference"]["source"] == str(ref)
@@ -705,7 +710,7 @@ def test_without_a_reference_the_command_and_the_report_are_unchanged(tmp_path, 
     out = capsys.readouterr().out
     assert "compared with" not in out and "difference" not in out
     image = load_image(test)
-    results, local, curve, strays, waves, grid, eigen = analyze_all(image)
+    results, local, curve, strays, waves, grid, eigen, edges = analyze_all(image)
     assert json.loads((tmp_path / "r.json").read_text()) == json.loads(
         json.dumps(
             build_report(
@@ -718,6 +723,7 @@ def test_without_a_reference_the_command_and_the_report_are_unchanged(tmp_path, 
                 periodic_block(waves, image),
                 grid_block(grid, image),
                 patches_block(eigen, results[0], results[1], image),
+                ringing_block(edges),
             )
         )
     )

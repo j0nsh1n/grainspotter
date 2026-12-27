@@ -48,12 +48,25 @@ def _fourier_shift(a: np.ndarray, rows: float, columns: float) -> np.ndarray:
     return np.fft.ifft2(np.fft.fft2(a) * np.exp(-2j * np.pi * (fx * columns + fy * rows))).real
 
 
+def _rectangles(seed: int, shape=(384, 512)) -> np.ndarray:
+    """Straight-edged rectangles on grey, in both directions: edges for the ringing reading."""
+    g = np.random.default_rng(seed)
+    scene = np.full(shape, 0.4)
+    for _ in range(14):
+        top, left = g.integers(0, shape[0] - 40), g.integers(0, shape[1] - 40)
+        scene[top : top + g.integers(60, 160), left : left + g.integers(60, 220)] += g.choice(
+            [-1, 1]
+        ) * g.uniform(0.15, 0.25)
+    return scene
+
+
 def _eight_bit(values: np.ndarray) -> np.ndarray:
     return np.clip(np.rint(values * 255), 1, 254).astype(np.uint8)
 
 
 def pictures() -> dict[str, dict[str, np.ndarray]]:
-    """Three (test, reference) pairs: a noisy copy, a blurred and moved copy, unrelated scenes.
+    """Four (test, reference) pairs: a noisy copy, a blurred and moved copy, unrelated scenes, and
+    rectangles cut at 0.2 cycles a pixel against the same blurred.
 
     A fourth picture has no reference: linear counts (gain 0.5, read noise 3) on a ramp, the one
     picture that gives a gain. Against a ramp the comparison's detail part is a difference of
@@ -63,6 +76,10 @@ def pictures() -> dict[str, dict[str, np.ndarray]]:
     blurred = _fourier_shift(x, -0.6, 1.3)
     f = np.hypot(np.fft.fftfreq(128)[:, None], np.fft.fftfreq(128)[None])
     blurred = np.fft.ifft2(np.fft.fft2(blurred) * np.exp(-2 * (np.pi * 0.8 * f) ** 2)).real
+    f2 = np.hypot(np.fft.fftfreq(384)[:, None], np.fft.fftfreq(512)[None])
+    boxes = _rectangles(15)
+    cut = np.fft.ifft2(np.fft.fft2(boxes) * (f2 < 0.2)).real
+    soft = np.fft.ifft2(np.fft.fft2(boxes) * np.exp(-2 * (np.pi * 1.2 * f2) ** 2)).real
     ramp = np.broadcast_to(np.linspace(20, 220, 256)[None, :], (256, 256))
     counts = np.random.default_rng(14)
     return {
@@ -75,6 +92,10 @@ def pictures() -> dict[str, dict[str, np.ndarray]]:
             "reference": _eight_bit(x),
         },
         "unrelated": {"test": _eight_bit(_scene(13)), "reference": _eight_bit(x)},
+        "cut_edges": {
+            "test": _eight_bit(cut + 0.8 / 255 * rg.standard_normal(cut.shape)),
+            "reference": _eight_bit(soft + 0.8 / 255 * rg.standard_normal(soft.shape)),
+        },
         "poisson_linear": {
             "test": 0.5 * counts.poisson(ramp / 0.5) + counts.normal(0, 3.0, ramp.shape),
         },

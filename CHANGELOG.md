@@ -85,6 +85,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It is in the report (`weakest_wave_found_19_of_20`, also for `periodic_peaks_added`) and at the end of the
   printed line. It is a stated limit, not a check; a wave in a part of the picture and lines on every n-th
   row are not covered.
+- Ripples beside straight edges (`ringing`): the strong, straight edges of the picture are averaged
+  into one edge profile, and the brightness past each side's flat level is read as swings. One swing is
+  a halo (unsharp masking, bicubic enlarging); two or more are ringing, and its strength is a share of
+  the edge height. The check `enough_straight_edges` fails when too few blocks hold a usable edge, and
+  `ripples_would_show` when the average edge is too noisy to show a ripple of 1% of the edge. With a
+  reference the reading `ringing_added` reads the same edge sides in the reference moved to the test
+  picture's place, and counts the ripples that are left only when the test picture rings more than the
+  reference does; when only the reference rings, the value is 0 and `reference_rings_more` is true.
+  `analyze_all` gives the edges as a new last field, `compare_all` takes them as the optional argument
+  `ringing`, and the report has a `ringing` block with the average edge profile.
 
 ### Changed
 - A failed check now means one of two things, and the report and the printed lines say which. "May be

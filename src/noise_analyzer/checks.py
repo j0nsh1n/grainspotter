@@ -176,6 +176,16 @@ CHECKS: dict[str, CheckInfo] = {
         "result, none or a grid, is right for the grids strong enough to read; no number is "
         "made wrong by a grid that is too weak to see",
     ),
+    # --- ripples beside edges (ringing.py) ---
+    "enough_straight_edges": _wrong(
+        "too few blocks of the picture hold a straight, strong edge, so no average edge can be read"
+    ),
+    "ripples_would_show": _hide(
+        "the average edge is too noisy for a ripple of 1% of the edge height to show",
+        "the swings found, or none, are right for ripples above the smallest one named in the "
+        "details; a weaker ripple would not stand out of the scatter of the average edge, so a "
+        "count of none does not mean that none is there",
+    ),
     # --- the comparison with a reference (compare.py) ---
     "few_pixels_left_out": _wrong("too many pixels are left out of the comparison"),
     "enough_pixels": _wrong("too few pixels are shared to compare"),

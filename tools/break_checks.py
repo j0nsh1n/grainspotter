@@ -44,6 +44,8 @@ CK = "checks.py"
 WL = "wavelimit.py"
 SR = "stray_reference.py"
 PF = "periodic_reference.py"
+RG = "ringing.py"
+RA = "ringing_added.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -1598,6 +1600,42 @@ BREAKS = [
     ('enlarged: only the far side of the line is asked', [(PF, "ALONG = (-6, -5, -4, -3, 3, 4, 5, 6)", "ALONG = (3, 4, 5, 6)")]),
     ('enlarged: only the near side of the line is asked', [(PF, "ALONG = (-6, -5, -4, -3, 3, 4, 5, 6)", "ALONG = (-6, -5, -4, -3)")]),
     ('enlarged: only the places 3 bins away are asked', [(PF, "AROUND = (-6, -3, 0, 3, 6)", "AROUND = (-3, 0, 3)")]),
+    # ringing (ringing.py, ringing_added.py)
+    ('ringing: the gradient bar is far lower than 2.5 levels a pixel', [(RG, "MIN_GRADIENT = 2.5\n", "MIN_GRADIENT = 1.0\n")]),
+    ('ringing: a place for every 4 x 4 cell, not 8 x 8', [(RG, "CELL = 8\n", "CELL = 4\n")]),
+    ('ringing: edges of 10 levels are high enough', [(RG, "MIN_HEIGHT = 20.0\n", "MIN_HEIGHT = 10.0\n")]),
+    ('ringing: a ridge may scatter 3.5 pixels from its line', [(RG, "MAX_WOBBLE = 0.35\n", "MAX_WOBBLE = 3.5\n")]),
+    ('ringing: a fading edge is read', [(RG, "MIN_STEADY = 0.4\n", "MIN_STEADY = 0.0\n")]),
+    ('ringing: a line 2 pixels off the middle of the step is read', [(RG, "MAX_CENTRE = 1.5\n", "MAX_CENTRE = 2.5\n")]),
+    ('ringing: the two halves of an edge may cross 1.5 pixels apart', [(RG, "MAX_HALVES_APART = 0.5\n", "MAX_HALVES_APART = 1.5\n")]),
+    ('ringing: the ridge angle is turned by the slope the wrong way', [(RG, "    return unusable, theta - np.arctan(slope), centre, wobble, steady\n", "    return unusable, theta + np.arctan(slope), centre, wobble, steady\n")]),
+    ('ringing: the dark side keeps its sign', [(RG, "    return sign * (p - line) / height[:, None], slope\n", "    return (p - line) / height[:, None], slope\n")]),
+    ('ringing: a far part may slope 5% of the edge a pixel', [(RG, "MAX_SLOPE = 0.01\n", "MAX_SLOPE = 0.05\n")]),
+    ('ringing: a far part may wiggle 20%', [(RG, "MAX_FAR = 0.02\n", "MAX_FAR = 0.2\n")]),
+    ('ringing: near bins may vary along the edge', [(RG, "            np.median(se[:, 3:NEAR_BINS], axis=1) > 2 * quiet + 0.004,\n", "            np.median(se[:, 3:NEAR_BINS], axis=1) > 2 * quiet + 4.0,\n")]),
+    ('ringing: a side may be pinned or piled all the way', [(RG, "MAX_PINNED = 0.1\n", "MAX_PINNED = 1.1\n")]),
+    ('ringing: a place with an invalid pixel is read', [(RG, '        s.drop("invalid pixel", s.bins.invalid > 0)\n', '        s.drop("invalid pixel", s.bins.invalid < 0)\n')]),
+    ('ringing: levels are taken as they are, not as 8-bit', [(RG, "    y = image.luma.astype(np.float64) * (255.0 / image.white)\n", "    y = image.luma.astype(np.float64)\n")]),
+    ('ringing: levels are given where the scale is unknown', [(RG, "        places, sides, why, profile, found, not (image.white_assumed and image.above_white)\n", "        places, sides, why, profile, found, True\n")]),
+    ('ringing: a block is 32 pixels', [(RG, "BLOCK = 64\n", "BLOCK = 32\n")]),
+    ('ringing: 9 blocks are needed', [(RG, "NEED = 8\n", "NEED = 9\n")]),
+    ('ringing: a block is the mean of its sides, not the median', [(RG, "np.median(part, axis=0) for part in np.split", "np.mean(part, axis=0) for part in np.split")]),
+    ('ringing: 10% of the blocks are left out at each end', [(RG, "TRIM = 0.2\n", "TRIM = 0.1\n")]),
+    ('ringing: the scatter is of the blocks, not of the clipped blocks', [(RG, "    wins = np.clip(ranked, kept[0], kept[-1])\n", "    wins = ranked\n")]),
+    ('ringing: a bin stands out at 2 scatters', [(RG, "K = 4.0\n", "K = 2.0\n")]),
+    ('ringing: a bin stands out at 0.2%', [(RG, "LEAST = 0.003\n", "LEAST = 0.002\n")]),
+    ('ringing: the foot of the edge counts as a swing', [(RG, "    while swings and swings[0][1] < 0:\n", "    while False:\n")]),
+    ('ringing: bins that do not stand out end a swing', [(RG, "        if sign and (not swings or swings[-1][1] != sign):\n", "        if sign:\n")]),
+    ('ringing: one swing is ripples', [(RG, "    return profile.strength if profile.swings >= 2 else 0.0\n", "    return profile.strength if profile.swings >= 1 else 0.0\n")]),
+    ('ringing: enough_straight_edges always passes', [(RG, "        profile is not None,\n        f\"at least", "        True,\n        f\"at least")]),
+    ('ringing: ripples_would_show always passes', [(RG, "            profile.smallest <= WOULD_SHOW,\n", "            True,\n")]),
+    ('ringing: the command prints no ringing line', [(C, "    print(ringing_line(next(r for r in results if r.name == \"ringing\")))\n", "")]),
+    ('ringing: a halo prints as none', [(C, "    elif swings == 1:\n", "    elif swings == 2:\n")]),
+    ('ringing: what the reference rings more is not said', [(C, "    elif d[\"reference_rings_more\"]:\n", "    elif False:\n")]),
+    ('ringing: unusable pixels of the reference are read', [(RA, "    flags = (~usable | ~np.isfinite(x_s)).astype(np.uint8) * INVALID\n", "    flags = (~np.isfinite(x_s)).astype(np.uint8) * INVALID\n")]),
+    ('ringing: the reference is read a row off', [(RA, "                places.rows[part] - row0,\n", "                places.rows[part] + row0,\n")]),
+    ('ringing: the reference is not taken at the gain', [(RA, "            gain * detrended(", "            1.0 * detrended(")]),
+    ('ringing: ripples count as added whoever has them', [(RA, "        return value_of(self.difference) if self.rings and self.test_rings_more else 0.0\n", "        return value_of(self.difference) if self.rings else 0.0\n")]),
 ]  # fmt: skip
 
 

@@ -29,6 +29,8 @@ from noise_analyzer.periodic import QUIET, Waves, periodic_block
 from noise_analyzer.periodic_added import ADDED_WAVES_NAME
 from noise_analyzer.report import analyze_all, build_report, write_report
 from noise_analyzer.result import Check, Result
+from noise_analyzer.ringing import ringing_block
+from noise_analyzer.ringing_added import ADDED_RINGING_NAME
 from noise_analyzer.spectrumimage import render_spectrum
 from noise_analyzer.stray import StrayPixels, stray_block
 from noise_analyzer.stray_reference import NOT_IN_REFERENCE_NAME
@@ -276,6 +278,66 @@ def not_in_reference_line(result: Result) -> str:
         "does not stand out of the places 7 to 9 pixels away, and "
         f"{d['not_tested']} could not be tested"
     )
+    return _with_checks(head, result)
+
+
+def _percent(value: float) -> str:
+    return f"{100 * value:.1f}%"
+
+
+def _share(result: Result, key: str) -> str:
+    """A detail that is a share of the edge height, as a percentage; 0.0% when it is no number."""
+    value = result.details.get(key)
+    return _percent(float(value) if isinstance(value, int | float) else 0.0)
+
+
+def ringing_line(result: Result) -> str:
+    """One line on the ripples beside straight edges: their strength as a share of the edge
+    height, or a halo, or none, and how much it was read from; or why it was not measured."""
+    if result.value is None:
+        return f"ringing: not measured ({not_measured_reason(result)})"
+    d = result.details
+    swings, sides = d["swings"], d["edge_sides_used"]
+    if result.value > 0:
+        head = (
+            f"ringing: ripples of {_percent(result.value)} of the edge height beside straight "
+            f"edges ({swings} swings, {sides} edge sides)"
+        )
+    elif swings == 1:
+        head = f"ringing: none; a sharpening halo of {_share(result, 'halo_strength')} (1 swing)"
+    else:
+        head = (
+            "ringing: none; no ripple of "
+            f"{_share(result, 'smallest_ripple_seen')} of the edge height or more beside "
+            f"{sides} edge sides"
+        )
+    return _with_checks(head, result)
+
+
+def added_ringing_line(result: Result) -> str:
+    """One line on the ripples that the test picture has and its reference lacks."""
+    if result.value is None:
+        return f"ringing the reference does not have: not measured ({not_measured_reason(result)})"
+    d = result.details
+    own = _share(result, "reference_strength")
+    if result.value > 0:
+        head = (
+            f"ringing the reference does not have: ripples of {_percent(result.value)} of the "
+            f"edge height ({d['swings']} swings, {d['edge_sides_used']} edge sides); the "
+            f"reference's own are {own}"
+        )
+    elif d["reference_rings_more"]:
+        head = (
+            "ringing the reference does not have: none; the reference rings more than the test "
+            f"picture does (the reference's own {own}, the test picture's "
+            f"{_share(result, 'test_strength')})"
+        )
+    else:
+        head = (
+            "ringing the reference does not have: none "
+            f"(beside {d['edge_sides_used']} edge sides, ripples of "
+            f"{_share(result, 'smallest_ripple_seen')} would show)"
+        )
     return _with_checks(head, result)
 
 
@@ -621,10 +683,12 @@ def main(argv: list[str] | None = None) -> int:
             check_comparable(image, reference)
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
-    results, local, bright, strays, waves, grid, patch_eigen = analyze_all(image)
+    results, local, bright, strays, waves, grid, patch_eigen, edges = analyze_all(image)
     if reference is not None:
         try:
-            compared = compare_all(image, reference, aligned=args.aligned, strays=strays)
+            compared = compare_all(
+                image, reference, aligned=args.aligned, strays=strays, ringing=edges
+            )
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
         comparison, curve, found = compared.results, compared.curve, compared.difference_map
@@ -643,6 +707,7 @@ def main(argv: list[str] | None = None) -> int:
     print(stray_line(strays, next(r for r in results if r.name == "stray_pixels")))
     print(periodic_line(waves, next(r for r in results if r.name == "periodic_peaks"), image))
     print(grid_line(grid, next(r for r in results if r.name == "block_grid")))
+    print(ringing_line(next(r for r in results if r.name == "ringing")))
     if reference is not None and comparison is not None:
         print(f"compared with {_describe(reference)}")
         if compared.measured is not None and compared.lined_up is not None:
@@ -655,6 +720,7 @@ def main(argv: list[str] | None = None) -> int:
             print(added_periodic_line(found.waves, added, factor))
             missing = next(r for r in comparison if r.name == NOT_IN_REFERENCE_NAME)
             print(not_in_reference_line(missing))
+            print(added_ringing_line(next(r for r in comparison if r.name == ADDED_RINGING_NAME)))
         else:
             print("difference map: too few pixels shared to make one")
     status = 0
@@ -777,6 +843,7 @@ def main(argv: list[str] | None = None) -> int:
                         next(r for r in results if r.name == "noise_level_second_opinion"),
                         image,
                     ),
+                    ringing_block(edges),
                 ),
             )
         except OSError as exc:
