@@ -137,7 +137,8 @@ CHECKS: dict[str, CheckInfo] = {
         "rest are all that was looked at"
     ),
     "bands_would_show": _hide(
-        "in half of the picture or more a step of 1 level would not show over the grain",
+        "in half of the picture or more a step of 1 level would not show over the grain, or the "
+        "full scale is not known",
         "the share found is right as far as the rule goes; the check says where a step of 1 level "
         "would be hidden by the picture's own noise, so a share of none there does not mean that "
         "no band is there",
@@ -186,6 +187,24 @@ CHECKS: dict[str, CheckInfo] = {
         "a grid weaker than the jumps of the picture itself cannot be told from them, and the "
         "result, none or a grid, is right for the grids strong enough to read; no number is "
         "made wrong by a grid that is too weak to see",
+    ),
+    # --- ripples beside edges (ringing.py) ---
+    "enough_straight_edges": _wrong(
+        "too few blocks of the picture hold a straight, strong edge, so no average edge can be read"
+    ),
+    "ripples_would_show": _hide(
+        "the edges are too noisy or too unlike each other for a ripple of 1% of the edge height to "
+        "show in their average",
+        "the swings found, or none, are right for ripples above the smallest one named in the "
+        "details; a weaker ripple would not stand out of the scatter of the average edge, so a "
+        "count of none does not mean that none is there",
+    ),
+    "ripples_have_an_owner": _hide(
+        "the two pictures differ by ripples beside their edges, and neither one alone shows whose "
+        "they are",
+        "the value counts only ripples that are known to be the test picture's; the ripples of the "
+        "difference are in the details with their strength, and they are either added by the test "
+        "picture or lost from the reference",
     ),
     # --- the comparison with a reference (compare.py) ---
     "few_pixels_left_out": _wrong("too many pixels are left out of the comparison"),

@@ -116,6 +116,19 @@ READINGS: dict[str, Reading] = {
         "neighbours and are not explained by the reference. The count changes in whole pixels "
         "and has no slope, and a test picture copied from the reference scores best",
     ),
+    "ringing": Reading(
+        1,
+        "judge",
+        "a count of swings that stand out of their scatter, with a strength read only when two or "
+        "more do, so it changes in jumps and has no slope, and a blurred picture scores best",
+    ),
+    "ringing_added": Reading(
+        1,
+        "judge",
+        "the strength of the ripples in the difference of two mean edges, read only when two "
+        "swings stand out, so it changes in jumps and has no slope, and a picture copied from the "
+        "reference scores best",
+    ),
     "periodic_peaks": Reading(
         3,
         "judge",

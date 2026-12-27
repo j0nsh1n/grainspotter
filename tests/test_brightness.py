@@ -725,14 +725,16 @@ def test_the_command_prints_the_line_writes_the_block_and_the_curve(tmp_path, ca
     report = json.loads(out.read_text())
     assert len(report["noise_vs_brightness"]["bins"]) == len(bins) >= 60
     names = [r["name"] for r in report["results"]]
-    assert names[-5:] == [
+    assert names[-7:] == [
         "noise_gain",
         "read_noise",
         "stray_pixels",
         "periodic_peaks",
         "block_grid",
+        "banding",
+        "ringing",
     ]
-    gain = report["results"][-5]
+    gain = next(r for r in report["results"] if r["name"] == "noise_gain")
     assert gain["value"] == pytest.approx(GAIN, abs=4 * gain["spread"])
     picture_ = Image.open(curve)
     assert picture_.size == (960, 640)
@@ -827,12 +829,14 @@ def test_the_pairs_report_carries_the_curve_too():
     test = poisson(x, GAIN, READ, rng)
     (report,) = list(analyze_pairs([(test, x)], transfer="linear", white=255.0))
     assert "noise_vs_brightness" in report.report
-    assert [r["name"] for r in report.report["results"]][-5:] == [
+    assert [r["name"] for r in report.report["results"]][-7:] == [
         "noise_gain",
         "read_noise",
         "stray_pixels",
         "periodic_peaks",
         "block_grid",
+        "banding",
+        "ringing",
     ]
 
 

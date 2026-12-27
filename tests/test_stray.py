@@ -792,8 +792,8 @@ def test_the_command_prints_one_line_and_the_report_carries_the_block_and_the_re
         (60, 50),
         (100, 80),
     }
-    assert report["results"][-3]["name"] == "stray_pixels"
-    assert report["results"][-3]["value"] == 3 / 18644
+    reading = next(r for r in report["results"] if r["name"] == "stray_pixels")
+    assert reading["value"] == 3 / 18644
 
 
 def test_the_line_names_the_checks_that_failed_and_a_picture_without_a_window():

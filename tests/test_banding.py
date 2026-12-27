@@ -693,7 +693,7 @@ def test_the_reading_names_its_blind_spots():
         "under the grain",
         "one colour channel",
         "two flat fills",
-        "over 6 levels",
+        "over about 7 levels",
         "wavy",
         "enlarging",
     ):
@@ -708,10 +708,8 @@ def test_analyze_all_carries_the_reading_and_the_report_the_block():
     analysis = analyze_all(image)
     reading = next(r for r in analysis.results if r.name == "banding")
     assert reading.value == pytest.approx(6 * 33 / 400)
-    assert (
-        analysis.banding.marked.centre_column.tolist()
-        == analysis.banding.marked.centre_column.tolist()
-    )
+    marked = analyze_banding(image).marked
+    assert analysis.banding.marked.centre_column.tolist() == marked.centre_column.tolist()
     report = build_report(image, analysis.results, banding=banding_block(analysis.banding))
     assert report["banding"]["borders_marked"] == len(analysis.banding.marked)
     assert "banding" not in build_report(image, analysis.results)

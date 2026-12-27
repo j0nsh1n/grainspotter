@@ -57,6 +57,16 @@ from noise_analyzer.periodic_reference import (
 )
 from noise_analyzer.report import cross_checks
 from noise_analyzer.result import Check, Result
+from noise_analyzer.ringing import Ringing, analyze_ringing
+from noise_analyzer.ringing_added import (
+    ADDED_RINGING_BLIND_SPOTS,
+    ADDED_RINGING_NAME,
+    ADDED_RINGING_NO_SHIFT,
+    AddedRinging,
+    ringing_added,
+    ringing_added_block,
+    ringing_added_reading,
+)
 from noise_analyzer.stray import (
     ADDED_BLIND_SPOTS,
     StrayPixels,
@@ -2467,6 +2477,7 @@ def difference_map(
     curve: list[dict[str, Any]] | None = None,
     strays: StrayPixels | None = None,
     bands: Banding | None = None,
+    ringing: Ringing | None = None,
 ) -> tuple[list[Result], diffmap.DifferenceMap | None]:
     """Splits the aligned difference y - g x_s - b into brightness, detail and unrelated parts.
 
@@ -2475,7 +2486,8 @@ def difference_map(
     readings are the roots of the parts' mean squares, whose squares add up to the mean square
     of the aligned difference (diffmap.py has the identity). `strays` are the stray pixels of the
     test picture read alone, which the reading `stray_pixels_not_in_reference` starts from; they
-    are searched here only when not given, and so are the band borders `bands`.
+    are searched here only when not given, and so are the band borders `bands` and the edges
+    `ringing`, which `banding_added` and `ringing_added` start from.
     """
     names = tuple(f"difference_{part}" for part in diffmap.PARTS)
     unit = "fraction of full scale"
@@ -2498,6 +2510,7 @@ def difference_map(
     alone: StrayPixels | None = None
     banded: BandingAdded | None = None
     alone_bands: Banding | None = None
+    edges: AddedRinging | None = None
     origin = (0, 0)
     resampled = (False, False)
     margin = 0
@@ -2519,12 +2532,22 @@ def difference_map(
                 missing = not_in_reference(
                     alone, x_s, difference, usable, g, pair.test, origin[0], origin[1]
                 )
+                limited = _reference_limited(pair, alignment, x_s.shape, origin)
                 alone_bands = bands if bands is not None else analyze_banding(pair.test)
                 banded = banding_added(
                     alone_bands,
                     x_s,
                     usable,
-                    _reference_limited(pair, alignment, x_s.shape, origin),
+                    limited,
+                    g,
+                    origin[0],
+                    origin[1],
+                )
+                edges = ringing_added(
+                    ringing if ringing is not None else analyze_ringing(pair.test),
+                    x_s,
+                    usable,
+                    limited,
                     g,
                     origin[0],
                     origin[1],
@@ -2584,6 +2607,15 @@ def difference_map(
                 checks,
                 empty,
                 BANDING_ADDED_BLIND_SPOTS,
+            ),
+            Result(
+                ADDED_RINGING_NAME,
+                None,
+                "fraction of the edge height",
+                None,
+                checks,
+                empty,
+                ADDED_RINGING_BLIND_SPOTS,
             ),
             *(Result(name, None, unit, None, checks, empty, MAP_BLIND_SPOTS) for name in names),
         ], None
@@ -2699,6 +2731,12 @@ def difference_map(
             ACROSS_ONLY if across_only else BANDING_NO_SHIFT,
         ),
     )
+    results.insert(
+        4,
+        ringing_added_reading(
+            edges, checks, ACROSS_ONLY if across_only else ADDED_RINGING_NO_SHIFT
+        ),
+    )
     return results, diffmap.DifferenceMap(
         split,
         origin[0],
@@ -2710,6 +2748,7 @@ def difference_map(
         in_reference,
         missing,
         banded,
+        edges,
     )
 
 
@@ -2761,6 +2800,7 @@ def map_block(found: diffmap.DifferenceMap, pair: Pair) -> dict[str, Any]:
         else added_waves_block(
             found.waves, None if _scale_unknown(pair) else 255.0, found.in_reference
         ),
+        ADDED_RINGING_NAME: None if found.ringing is None else ringing_added_block(found.ringing),
     }
 
 
@@ -2790,13 +2830,14 @@ def compare_all(
     aligned: bool = False,
     strays: StrayPixels | None = None,
     bands: Banding | None = None,
+    ringing: Ringing | None = None,
 ) -> Comparison:
     """All readings of `test` against `reference`, the detail curve and the difference map.
 
     `aligned` says the pictures lie on each other (see `align`). `strays` are the stray pixels of
     `test` read alone (`report.analyze_all` gives them): pass them to spare a second search, which
-    is made only when they are not given. `bands` are the band borders of `test` read alone
-    (`report.analyze_all` gives them), searched here only when not given.
+    is made only when they are not given. `bands` are its band borders and `ringing` its edges, on
+    the same terms.
     Raises ValueError when the pictures differ in size or in transfer.
     """
     pair = pair_images(test, reference)
@@ -2807,7 +2848,7 @@ def compare_all(
     noise = added_noise(pair, gain, alignment)
     kept, unrelated, curve = detail_readings(pair, alignment, gain)
     noise = _with_agreement(noise, unrelated)
-    parts, found = difference_map(pair, alignment, gain, offset, curve, strays, bands)
+    parts, found = difference_map(pair, alignment, gain, offset, curve, strays, bands, ringing)
     results = [mean, rms, shift_x, shift_y, gain, offset, noise, kept, unrelated, *parts]
     return Comparison(
         results,

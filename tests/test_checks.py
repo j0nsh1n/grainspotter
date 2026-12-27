@@ -39,6 +39,8 @@ HIDE = {
     "borders_enough_for_a_period",
     "quiet_bins_follow_the_noise_law",
     "bands_would_show",
+    "ripples_would_show",
+    "ripples_have_an_owner",
 }
 
 

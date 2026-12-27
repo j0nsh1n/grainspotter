@@ -22,6 +22,7 @@ from noise_analyzer.patches import (
 )
 from noise_analyzer.periodic import Waves, analyze_waves, periodic_reading
 from noise_analyzer.result import Check, Result
+from noise_analyzer.ringing import Ringing, analyze_ringing, ringing_reading
 from noise_analyzer.stray import StrayPixels, analyze_strays, stray_reading
 
 SCHEMA = "noise-analyzer.report/1"
@@ -86,8 +87,8 @@ def analyze(image: WorkingImage) -> list[Result]:
 
 
 class Analysis(NamedTuple):
-    """Every reading of one picture, with the local noise map, the curve, the stray pixels and
-    the repeating waves behind some."""
+    """Every reading of one picture, with the local noise map, the curve, the stray pixels, the
+    repeating waves, the band borders and the edges behind some."""
 
     results: list[Result]
     local: LocalNoise | None
@@ -97,16 +98,17 @@ class Analysis(NamedTuple):
     grid: BlockGrid
     patches: Patches
     banding: Banding
+    ringing: Ringing
 
 
 def analyze_all(image: WorkingImage) -> Analysis:
     """The step-1 readings, the noise unevenness, the noise gain, the read noise, the stray
-    pixels, the repeating patterns and the block grid.
+    pixels, the repeating patterns, the block grid, the banding and the ripples beside edges.
 
     The local noise map and the noise curve behind three of them, the pixels flagged, the
-    patterns found and the block grid come with them. The command and `analyze_pairs` use this
-    one, so their reports agree. The map and the curve are None only for a picture that is not
-    even one 2 x 2 block.
+    patterns found, the block grid, the band borders and the edges come with them. The command and
+    `analyze_pairs` use this one, so their reports agree. The map and the curve are None only for
+    a picture that is not even one 2 x 2 block.
     """
     local = analyze_local(image)
     curve = read_curve(image, local)
@@ -117,6 +119,7 @@ def analyze_all(image: WorkingImage) -> Analysis:
     grid = analyze_grid(image)
     found_patches = analyze_patches(image)
     bands = analyze_banding(image)
+    edges = analyze_ringing(image)
     second = patches_reading(found_patches, image)
     step_one = [with_second_opinion(step_one[0], second), second, *step_one[1:]]
     results = [
@@ -128,8 +131,9 @@ def analyze_all(image: WorkingImage) -> Analysis:
         periodic_reading(waves, image),
         grid_reading(grid, image),
         banding_reading(bands, ~image.invalid),
+        ringing_reading(edges, image),
     ]
-    return Analysis(results, local, curve, found, waves, grid, found_patches, bands)
+    return Analysis(results, local, curve, found, waves, grid, found_patches, bands, edges)
 
 
 def build_report(
@@ -143,13 +147,14 @@ def build_report(
     block_grid: dict[str, Any] | None = None,
     noise_second_opinion: dict[str, Any] | None = None,
     banding: dict[str, Any] | None = None,
+    ringing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The report. A `comparison` block is added only when a reference was given, a
     `local_noise_map` block only when the local noise map of the picture is passed, a
     `noise_vs_brightness` block only when its curve is, a `stray_pixels` block only when the
     flagged pixels are, a `repeating_patterns` block only when the patterns are and a
-    `block_grid` block only when the grid is, a `noise_second_opinion` block only when it is and a
-    `banding` block only when it is."""
+    `block_grid` block only when the grid is, a `noise_second_opinion` block only when it is, a
+    `banding` block only when it is and a `ringing` block only when the edges are."""
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "source": image.source,
@@ -188,6 +193,8 @@ def build_report(
         report["noise_second_opinion"] = noise_second_opinion
     if banding is not None:
         report["banding"] = banding
+    if ringing is not None:
+        report["ringing"] = ringing
     return report
 
 

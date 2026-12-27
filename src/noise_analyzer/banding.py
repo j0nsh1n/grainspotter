@@ -31,13 +31,13 @@ For white noise T passes 25 only when an independent normal value passes 5 (sqrt
 upright step of 1 level over grain of 1 level (s^2 = 1/4 x (1 + 1/12)) in a window of 16 x 16 cells
 T = 256 x (1 - 3/4 x 256 / 255) / (1 + 1/12) = 58.4, which tests/test_banding.py works out.
 
-A place counts when T > 25, the step is 0.1 to 6 levels, and the slope left inside the two halves is
-under half of the step's (a staircase's flat halves are flat; a ramp's are not). The lower end keeps
-out the steps of 16-bit storage (1/257 level), which every clean gradient has and nobody sees. A
-place is a BAND border only when a second place of the same size has the same sign, a like height
-(ratio 0.6 to 1.67) and a like direction (cosine over 0.8) 8 to 256 pixels further across the band,
-within 6 + a quarter of that distance of the line across the band. One faint edge of the scene has
-no such partner.
+A place counts when T > 25, the fitted step is 0.1 to 6 levels, and the slope left inside the two
+halves is under half of the step's (a staircase's flat halves are flat; a ramp's are not). The lower
+end keeps out the steps of 16-bit storage (1/257 level), which every clean gradient has and nobody
+sees. A place is a BAND border only when a second place of the same size has the same sign, a like
+height (ratio 0.6 to 1.67) and a like direction (cosine over 0.8) 8 to 256 pixels further across the
+band, within 6 + a quarter of that distance of the line across the band and in a 16 x 16 square that
+the line runs through. One faint edge of the scene has no such partner.
 
 The reading is the share of the picture's valid pixels that lie within 16 pixels (a square) of a
 band border; 0 when there is none. `reference_has_it` and `banding_added` are in
@@ -72,7 +72,7 @@ INNER = 0.5
 BLOCKS = 4
 BLOCK_NUMBERS = BLOCKS * BLOCKS - 2
 # A partner lies this far across the band (pixels), and within 6 + a quarter of that distance of
-# the line across the band.
+# the line across the band, in a BIN x BIN square that the line runs through.
 NEAR = (8, 256)
 PROBE = 4
 BIN = 16
@@ -97,24 +97,27 @@ RULE = (
     "windows of 16, 32 and 64 pixels (cells of 2 x 2 or 4 x 4 pixels) hold a step through the "
     "middle in 12 directions against a plane; T = (the step's squared fit less the plane's) over "
     "the leftover per cell, which is at least the rounding of the stored values and at least the "
-    "long-range value of 4 x 4 blocks of the window; a place counts when T > 25, the step is "
-    "0.1 to 6 levels of 255 and the slope left inside its halves is under half the step; it is a "
-    "band border only when a place of the same size 8 to 256 pixels across the band has the same "
+    "long-range value of 4 x 4 blocks of the window; a place counts when T > 25, the fitted step "
+    "is 0.1 to 6 levels of 255 and the slope left inside its halves is under half the step; it is "
+    "a band border only when a place of the same size 8 to 256 pixels across the band has the same "
     "sign, a height of 0.6 to 1.67 times as much and a direction with a cosine over 0.8; the "
     "reading is the share of valid pixels within 16 pixels of a band border"
 )
 
 BLIND_SPOTS = (
     "bands narrower than 8 pixels are not seen: a border needs a partner 8 pixels or more away",
-    "steps under the grain are not found: a step of 1 level over grain of 0.5 levels was found "
-    "at 75% of the places a drawn step of 1 level had in a flat picture, over grain of 1 level at "
-    "47%, of 2 levels at 13% and of 4 levels at 0.3%; over a busy scene (shapes) they were found "
-    "at 3% (grain 0.5) and not at all above that. A reading of 0 over grain is not a clean picture",
+    "steps under the grain are not found: on 20 new made pictures 94% of the borders of 1 level "
+    "were found without grain, 82% over grain of 0.5 levels, 58% over 1 level and 8% over 2 levels "
+    "(steps of 2 levels: 79% over grain of 2 levels). Where 1-level steps cross busy detail, only "
+    "3% were found. A reading of 0 over grain is not a clean picture",
     "bands in one colour channel only, that hardly move the brightness, are not seen: the "
     "reading follows the weighted sum of the channels (0.2126, 0.7152, 0.0722)",
     "two flat fills a few levels apart, drawn on purpose, with a third beside them look like "
-    "bands: the scene's own staircase is read as banding",
-    "steps over 6 levels are left out as edges of the scene, so a coarse staircase is missed; "
+    "bands: the scene's own staircase is read as banding. So are faint edges of the scene that "
+    "happen to follow each other: 4 of 80 new made pictures without bands had a reading above 0, "
+    "of at most 0.8% of the picture",
+    "steps over about 7 levels are left out as edges of the scene, so a coarse staircase is "
+    "missed, and a step of 6 to 7 levels reads up to a level too low; "
     "steps under 0.1 level are left out as the storage of a 12-bit or 16-bit picture",
     "strongly curved or wavy bands are missed: a place needs a straight step across 16 to 64 "
     "pixels, and a border that bends within its window leaves its halves sloped",

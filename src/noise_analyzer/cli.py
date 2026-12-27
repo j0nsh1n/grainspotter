@@ -31,6 +31,8 @@ from noise_analyzer.periodic import QUIET, Waves, periodic_block
 from noise_analyzer.periodic_added import ADDED_WAVES_NAME
 from noise_analyzer.report import analyze_all, build_report, write_report
 from noise_analyzer.result import Check, Result
+from noise_analyzer.ringing import ringing_block
+from noise_analyzer.ringing_added import ADDED_RINGING_NAME
 from noise_analyzer.spectrumimage import render_spectrum
 from noise_analyzer.stray import StrayPixels, stray_block
 from noise_analyzer.stray_reference import NOT_IN_REFERENCE_NAME
@@ -315,6 +317,93 @@ def banding_added_line(result: Result) -> str:
         f"{d['borders_the_reference_has']} are in the reference too, "
         f"{d['borders_the_reference_lacks']} are not, and {d['not_tested']} could not be tested"
     )
+    return _with_checks(head, result)
+
+
+def _percent(value: float) -> str:
+    return f"{100 * value:.1f}%"
+
+
+def _number(result: Result, key: str) -> float:
+    """A detail as a number; 0 when it is none."""
+    value = result.details.get(key)
+    return float(value) if isinstance(value, int | float) else 0.0
+
+
+def _share(result: Result, key: str) -> str:
+    """A detail that is a share of the edge height, as a percentage."""
+    return _percent(_number(result, key))
+
+
+def _swings(result: Result) -> str:
+    """How many swings, how far the brightness goes past the level and back, and from how much."""
+    return (
+        f"{result.details['swings']} swings, up to "
+        f"{_share(result, 'highest_point_past_the_level')} past the level and "
+        f"{_share(result, 'deepest_swing_back')} back, {result.details['edge_sides_used']} edge "
+        "sides"
+    )
+
+
+def ringing_line(result: Result) -> str:
+    """One line on the ripples beside straight edges: their strength as a share of the edge
+    height, or a halo, or none, and how much it was read from; or why it was not measured."""
+    if result.value is None:
+        return f"ringing: not measured ({not_measured_reason(result)})"
+    d = result.details
+    swings, sides = d["swings"], d["edge_sides_used"]
+    if result.value > 0:
+        head = (
+            f"ringing: ripples of {_percent(result.value)} of the edge height beside straight "
+            f"edges ({_swings(result)})"
+        )
+    elif swings == 1:
+        head = f"ringing: none; a sharpening halo of {_share(result, 'halo_strength')} (1 swing)"
+    else:
+        head = (
+            "ringing: none; no ripple of "
+            f"{_share(result, 'smallest_ripple_seen')} of the edge height or more beside "
+            f"{sides} edge sides"
+        )
+    return _with_checks(head, result)
+
+
+def added_ringing_line(result: Result) -> str:
+    """One line on the ripples that the test picture has and its reference lacks."""
+    if result.value is None:
+        return f"ringing the reference does not have: not measured ({not_measured_reason(result)})"
+    d = result.details
+    own = _share(result, "reference_strength")
+    halo = _number(result, "test_halo_strength")
+    if result.value > 0:
+        head = (
+            f"ringing the reference does not have: ripples of {_percent(result.value)} of the "
+            f"edge height ({_swings(result)}); the reference's own are {own}"
+        )
+    elif d["reference_rings_more"]:
+        head = (
+            "ringing the reference does not have: none; the reference rings more than the test "
+            f"picture does (the reference's own {own}, the test picture's "
+            f"{_share(result, 'test_strength')})"
+        )
+    elif d["whose_ripples_unknown"]:
+        head = (
+            "ringing the reference does not have: none counted; the two pictures differ by ripples "
+            f"of {_share(result, 'difference_strength')} of the edge height ({_swings(result)}), "
+            "and neither alone shows whose they are"
+        )
+    elif d["swings"] and halo > _number(result, "reference_halo_strength"):
+        head = (
+            f"ringing the reference does not have: none; a sharpening halo of {_percent(halo)} "
+            "(the reference's own "
+            f"{_share(result, 'reference_halo_strength')})"
+        )
+    else:
+        head = (
+            "ringing the reference does not have: none "
+            f"(beside {d['edge_sides_used']} edge sides, ripples of "
+            f"{_share(result, 'smallest_ripple_seen')} would show)"
+        )
     return _with_checks(head, result)
 
 
@@ -660,11 +749,16 @@ def main(argv: list[str] | None = None) -> int:
             check_comparable(image, reference)
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
-    results, local, bright, strays, waves, grid, patch_eigen, bands = analyze_all(image)
+    results, local, bright, strays, waves, grid, patch_eigen, bands, edges = analyze_all(image)
     if reference is not None:
         try:
             compared = compare_all(
-                image, reference, aligned=args.aligned, strays=strays, bands=bands
+                image,
+                reference,
+                aligned=args.aligned,
+                strays=strays,
+                bands=bands,
+                ringing=edges,
             )
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
@@ -685,6 +779,7 @@ def main(argv: list[str] | None = None) -> int:
     print(periodic_line(waves, next(r for r in results if r.name == "periodic_peaks"), image))
     print(grid_line(grid, next(r for r in results if r.name == "block_grid")))
     print(banding_line(next(r for r in results if r.name == "banding")))
+    print(ringing_line(next(r for r in results if r.name == "ringing")))
     if reference is not None and comparison is not None:
         print(f"compared with {_describe(reference)}")
         if compared.measured is not None and compared.lined_up is not None:
@@ -698,6 +793,7 @@ def main(argv: list[str] | None = None) -> int:
             missing = next(r for r in comparison if r.name == NOT_IN_REFERENCE_NAME)
             print(not_in_reference_line(missing))
             print(banding_added_line(next(r for r in comparison if r.name == BANDING_ADDED_NAME)))
+            print(added_ringing_line(next(r for r in comparison if r.name == ADDED_RINGING_NAME)))
         else:
             print("difference map: too few pixels shared to make one")
     status = 0
@@ -821,6 +917,7 @@ def main(argv: list[str] | None = None) -> int:
                         image,
                     ),
                     banding_block(bands),
+                    ringing_block(edges),
                 ),
             )
         except OSError as exc:

@@ -25,6 +25,7 @@ from noise_analyzer.localmap import local_noise_block
 from noise_analyzer.patches import patches_block
 from noise_analyzer.periodic import periodic_block
 from noise_analyzer.report import analyze_all, build_report
+from noise_analyzer.ringing import ringing_block
 from noise_analyzer.stray import stray_block
 
 Picture = np.ndarray | WorkingImage
@@ -57,7 +58,7 @@ def _report(
 ) -> dict[str, Any]:
     test, reference = pair
     image = _working(test, f"pair {index} test", transfer, white)
-    results, local, curve, strays, waves, grid, eigen, bands = analyze_all(image)
+    results, local, curve, strays, waves, grid, eigen, bands, edges = analyze_all(image)
     local_block = None if local is None else local_noise_block(local, image)
     curve_block = noise_curve_block(curve, image)
     stray = stray_block(strays, image)
@@ -82,9 +83,10 @@ def _report(
             block_grid,
             second,
             banding,
+            ringing_block(edges),
         )
     other = _working(reference, f"pair {index} reference", transfer, white)
-    compared = compare_all(image, other, aligned=aligned, strays=strays, bands=bands)
+    compared = compare_all(image, other, aligned=aligned, strays=strays, bands=bands, ringing=edges)
     found = compared.difference_map
     block = comparison_block(
         other,
@@ -104,6 +106,7 @@ def _report(
         block_grid,
         second,
         banding,
+        ringing_block(edges),
     )
 
 

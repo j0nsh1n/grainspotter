@@ -15,7 +15,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repeating patterns: stripes and waves with period, direction and strength, and the block grid that
   JPEG leaves, also behind another repetition. Each stripe says whether it is even over the picture.
 - JPEG grid by the DCT comb: the block grid also finds a JPEG's tiles from the rounding of the coefficients, with the crop in both directions, and says whether the borders, the comb or both found it. The comb judges the column and the row each by itself, leaves out pictures of a few repeated tiles, and is the only way past a repeat of 16, 24 or 32 pixels in the scene. A grid it finds where the borders show no excess has no strength (none, with the reason), not 0. `block_grid` is now version 4.
-- Banding (`banding`): the share of the picture within 16 pixels of a straight step between flat bands, found in windows of 16, 32 and 64 pixels as a step against a plane and kept only when a second step of the same sign, height and direction lies 8 to 256 pixels across the band. The checks `band_windows_valid` and `bands_would_show` say how many windows are usable and whether a step of 1 level would show over the grain. With a reference the new reading `banding_added` counts only the borders whose place in the moved reference lacks at least half the step; the report lists them (at most 1000, evenly spread) with `reference_has_it`.
+- Banding (`banding`): the share of the picture within 16 pixels of a step of 0.1 to 6 levels between
+  flat bands. The search tests a step against a plane in windows of 16, 32 and 64 pixels. A step is kept
+  only when a second one of the same sign, height and direction lies 8 to 256 pixels across the band.
+  The check `band_windows_valid` says whether enough windows are usable, and `bands_would_show` whether
+  a step of 1 level would show over the grain. With a reference, `banding_added` counts the borders
+  whose place in the moved reference lacks at least half the step. The report lists the borders (at most
+  1000, evenly spread) with `reference_has_it`.
+- Ringing beside straight edges (`ringing`): the strong, straight edges of the picture are averaged into
+  one edge profile, and the brightness past the flat level of each side is read as swings. One swing is
+  a halo (unsharp masking, bicubic enlarging). Two or more are ringing, and its strength is a share of
+  the edge height. The check `enough_straight_edges` fails when too few blocks hold a usable edge, and
+  `ripples_would_show` when the average edge is too noisy to show a ripple of 1% of the edge. With a
+  reference, `ringing_added` reads the same edges in the reference moved to the test picture's place. It
+  counts what is left only when the test picture rings more than the reference does. When the reference
+  rings more, the value is 0 and `reference_rings_more` is true. When the two pictures differ by
+  ripples and neither alone shows them, the value is 0, the printed line names the ripples and the
+  check `ripples_have_an_owner` fails. A halo that only the test picture has
+  is named in the printed line.
+- `analyze_all` gives `banding` and `ringing` as its last two fields, `compare_all` takes them as the
+  optional arguments `bands` and `ringing`, and the report has a block for each.
 - Stripes behind scene detail: a second search that holds the loud places of the scene down. With a reference
   the new reading `periodic_peaks_added` searches what the test picture has and the reference has not.
 - Stray pixels the reference does not explain (`stray_pixels_not_in_reference`): a test picture that

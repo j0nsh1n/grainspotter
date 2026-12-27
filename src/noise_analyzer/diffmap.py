@@ -44,6 +44,7 @@ import numpy as np
 from noise_analyzer.banding_reference import BandingAdded
 from noise_analyzer.periodic import Waves
 from noise_analyzer.periodic_reference import PatternInReference
+from noise_analyzer.ringing_added import AddedRinging
 from noise_analyzer.stray import StrayPixels
 from noise_analyzer.stray_reference import NotInReference
 
@@ -581,6 +582,8 @@ class DifferenceMap:
     not_in_reference: NotInReference | None = None
     # The band borders of the test picture alone that the reference lacks.
     banding_added: BandingAdded | None = None
+    # The ripples of the test picture's straight edges that the reference does not have.
+    ringing: AddedRinging | None = None
 
     def tiles_in_picture(self, tile: dict[str, float | int | str]) -> dict[str, float | int | str]:
         return {**tile, "x": int(tile["x"]) + self.column0, "y": int(tile["y"]) + self.row0}

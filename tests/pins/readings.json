@@ -2,6 +2,8 @@
   "pictures": {
     "blurred_and_moved/reference": "bbb0518bf72054ccfc2dbb3c717452425d4d40b0ea894db2d64b7bb687e9b03a",
     "blurred_and_moved/test": "479aa09b8dcf2d642a46e60fbc2d9af157c4d4044aa4c9516011be39369f4833",
+    "cut_edges/reference": "43d8d5ab4d1cc65beb63c93858357b98c5ed3d46bb078b9d0e009ea8bfcd15ff",
+    "cut_edges/test": "ccdabd882a417c10291eb3772e7320b620f6fd4ca92d71527fa202d6f9fc7f1f",
     "noisy_copy/reference": "bbb0518bf72054ccfc2dbb3c717452425d4d40b0ea894db2d64b7bb687e9b03a",
     "noisy_copy/test": "5530fab89431123ccf52ec51ec8cd558ed63128de012da04e7fb4dd0a0ebe802",
     "poisson_linear/test": "1c41d0921455b542aa37cc989442b7edad322811323edce32b53729b639811ae",
@@ -89,6 +91,14 @@
       "value": null,
       "version": 3
     },
+    "blurred_and_moved/ringing": {
+      "value": null,
+      "version": 1
+    },
+    "blurred_and_moved/ringing_added": {
+      "value": null,
+      "version": 1
+    },
     "blurred_and_moved/shift_x": {
       "value": 1.2958568960680055,
       "version": 2
@@ -115,6 +125,122 @@
     },
     "blurred_and_moved/whiteness_ratio": {
       "value": 0.31322880136026815,
+      "version": 1
+    },
+    "cut_edges/added_noise": {
+      "value": 0.005794379366363784,
+      "version": 2
+    },
+    "cut_edges/banding": {
+      "value": 0.0,
+      "version": 1
+    },
+    "cut_edges/banding_added": {
+      "value": 0.0,
+      "version": 1
+    },
+    "cut_edges/block_grid": {
+      "value": 0.0,
+      "version": 4
+    },
+    "cut_edges/clipped_fraction": {
+      "value": 0.0,
+      "version": 1
+    },
+    "cut_edges/detail_kept_half": {
+      "value": 0.23642066836408246,
+      "version": 2
+    },
+    "cut_edges/difference_brightness": {
+      "value": 0.0007029287082821154,
+      "version": 3
+    },
+    "cut_edges/difference_detail": {
+      "value": 0.007238508715998823,
+      "version": 3
+    },
+    "cut_edges/difference_mean": {
+      "value": 0.00020183488434436108,
+      "version": 1
+    },
+    "cut_edges/difference_rms": {
+      "value": 0.009656305938409441,
+      "version": 1
+    },
+    "cut_edges/difference_unrelated": {
+      "value": 0.006220285595270236,
+      "version": 3
+    },
+    "cut_edges/gain": {
+      "value": 0.9966036522593098,
+      "version": 2
+    },
+    "cut_edges/noise_gain": {
+      "value": null,
+      "version": 3
+    },
+    "cut_edges/noise_level": {
+      "value": 0.8789347699568089,
+      "version": 1
+    },
+    "cut_edges/noise_level_second_opinion": {
+      "value": 0.8554785211178152,
+      "version": 1
+    },
+    "cut_edges/noise_unevenness": {
+      "value": 0.0,
+      "version": 1
+    },
+    "cut_edges/offset": {
+      "value": 0.0014761901874089656,
+      "version": 2
+    },
+    "cut_edges/periodic_peaks": {
+      "value": 2.0,
+      "version": 3
+    },
+    "cut_edges/periodic_peaks_added": {
+      "value": 2.0,
+      "version": 1
+    },
+    "cut_edges/read_noise": {
+      "value": null,
+      "version": 3
+    },
+    "cut_edges/ringing": {
+      "value": 0.03910150748250302,
+      "version": 1
+    },
+    "cut_edges/ringing_added": {
+      "value": 0.046681971060535475,
+      "version": 1
+    },
+    "cut_edges/shift_x": {
+      "value": 0.0030976792574336025,
+      "version": 2
+    },
+    "cut_edges/shift_y": {
+      "value": 0.018243021557925253,
+      "version": 2
+    },
+    "cut_edges/stray_pixels": {
+      "value": 0.00017452006980802793,
+      "version": 3
+    },
+    "cut_edges/stray_pixels_added": {
+      "value": 0.00034485136905993514,
+      "version": 3
+    },
+    "cut_edges/stray_pixels_not_in_reference": {
+      "value": 2.9018478967406446e-05,
+      "version": 1
+    },
+    "cut_edges/unrelated_noise": {
+      "value": 0.003445221125636581,
+      "version": 2
+    },
+    "cut_edges/whiteness_ratio": {
+      "value": 0.9654591540454784,
       "version": 1
     },
     "noisy_copy/added_noise": {
@@ -197,6 +323,14 @@
       "value": null,
       "version": 3
     },
+    "noisy_copy/ringing": {
+      "value": null,
+      "version": 1
+    },
+    "noisy_copy/ringing_added": {
+      "value": null,
+      "version": 1
+    },
     "noisy_copy/shift_x": {
       "value": -0.0028186289283781297,
       "version": 2
@@ -260,6 +394,10 @@
     "poisson_linear/read_noise": {
       "value": 3.1071201401115816,
       "version": 3
+    },
+    "poisson_linear/ringing": {
+      "value": null,
+      "version": 1
     },
     "poisson_linear/stray_pixels": {
       "value": 0.0,
@@ -348,6 +486,14 @@
     "unrelated/read_noise": {
       "value": null,
       "version": 3
+    },
+    "unrelated/ringing": {
+      "value": null,
+      "version": 1
+    },
+    "unrelated/ringing_added": {
+      "value": null,
+      "version": 1
     },
     "unrelated/shift_x": {
       "value": null,

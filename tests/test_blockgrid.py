@@ -329,7 +329,7 @@ def test_the_command_prints_one_line_for_the_grid_and_writes_the_block(tmp_path,
     assert "or that and a multiple of 8" in lines[0]
     report = json.loads(out.read_text())
     assert report["block_grid"]["period"] == 8
-    assert report["results"][-1]["name"] == "block_grid"
+    assert "block_grid" in [r["name"] for r in report["results"]]
 
 
 def test_the_line_says_none_found_and_says_why_when_nothing_could_be_tested():
@@ -357,7 +357,7 @@ def test_the_pairs_report_carries_the_grid_block_with_and_without_a_reference():
     for entry in (alone, paired):
         block = entry.report["block_grid"]
         assert block["found"] and block["period"] == 8
-        assert entry.report["results"][-1]["name"] == "block_grid"
+        assert "block_grid" in [r["name"] for r in entry.report["results"]]
 
 
 def test_the_line_names_the_rows_alone_when_only_the_rows_have_a_grid():
