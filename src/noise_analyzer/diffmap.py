@@ -43,6 +43,7 @@ import numpy as np
 
 from noise_analyzer.periodic import Waves
 from noise_analyzer.stray import StrayPixels
+from noise_analyzer.stray_reference import NotInReference
 
 # Tiles are this many pixels on a side, give or take what it takes to cover the picture.
 TILE = 32
@@ -572,6 +573,8 @@ class DifferenceMap:
     gain_known: bool
     strays: StrayPixels | None = None
     waves: Waves | None = None
+    # The strays of the test picture alone that the reference does not explain.
+    not_in_reference: NotInReference | None = None
 
     def tiles_in_picture(self, tile: dict[str, float | int | str]) -> dict[str, float | int | str]:
         return {**tile, "x": int(tile["x"]) + self.column0, "y": int(tile["y"]) + self.row0}

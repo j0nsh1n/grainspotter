@@ -97,6 +97,10 @@
       "value": 0.0,
       "version": 3
     },
+    "blurred_and_moved/stray_pixels_not_in_reference": {
+      "value": 0.0,
+      "version": 1
+    },
     "blurred_and_moved/unrelated_noise": {
       "value": 0.00810229532239476,
       "version": 2
@@ -192,6 +196,10 @@
     "noisy_copy/stray_pixels_added": {
       "value": 0.0,
       "version": 3
+    },
+    "noisy_copy/stray_pixels_not_in_reference": {
+      "value": 0.0,
+      "version": 1
     },
     "noisy_copy/unrelated_noise": {
       "value": 0.01585615264307036,
@@ -328,6 +336,10 @@
     "unrelated/stray_pixels_added": {
       "value": 0.0,
       "version": 3
+    },
+    "unrelated/stray_pixels_not_in_reference": {
+      "value": null,
+      "version": 1
     },
     "unrelated/unrelated_noise": {
       "value": null,

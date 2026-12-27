@@ -942,22 +942,24 @@ FINE_OFF = 0.1
 FINE_SCATTERS = 3.0
 
 
-def fine_detail_check(curve: list[dict[str, Any]] | None) -> Check:
+def fine_detail_check(curve: list[dict[str, Any]] | None, then_read: str | None = None) -> Check:
     """Whether the test picture kept the detail of the reference, from the detail curve.
 
     It fails when a ring that was read has T over the gain off from 1 by more than FINE_OFF and
     by more than FINE_SCATTERS of the ring's scatter: a blur, sharpening or denoising leaves
     what it took out, or put in, in the difference, where the page's test reads it as added
-    pixels. With no ring read the check cannot be made and fails, and says so.
+    pixels. With no ring read the check cannot be made and fails, and says so. `then_read` names
+    the reading to turn to, which the note of a failure ends with.
     """
     name = "fine_detail_kept"
     rows = [r for r in curve or [] if r.get("transfer_over_gain") is not None]
+    turn = "" if then_read is None else f"; read {then_read} for the strays the test picture has"
     if not rows:
         return Check(
             name,
             False,
             "no ring of the detail curve could be read, so a loss or a gain of detail in the test "
-            "picture, which the difference holds as added pixels, could not be checked",
+            "picture, which the difference holds as added pixels, could not be checked" + turn,
         )
     off = []
     for r in rows:
@@ -970,7 +972,8 @@ def fine_detail_check(curve: list[dict[str, Any]] | None) -> Check:
         not off,
         f"{len(off)} of {len(rows)} rings read have T over the gain off from 1 by more than "
         f"{FINE_OFF:g} and by more than {FINE_SCATTERS:g} of their scatters"
-        + (f", the worst by {worst:.2f}: the test picture lost or gained detail" if off else ""),
+        + (f", the worst by {worst:.2f}: the test picture lost or gained detail" if off else "")
+        + (turn if off else ""),
         worst,
     )
 

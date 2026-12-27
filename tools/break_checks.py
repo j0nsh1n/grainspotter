@@ -42,6 +42,7 @@ QU = "quiet.py"
 PD = "periodic_added.py"
 CK = "checks.py"
 WL = "wavelimit.py"
+SR = "stray_reference.py"
 LOAD_ERRORS = "\n    except (OSError, ValueError, EOFError, Image.DecompressionBombError) as exc:\n"
 SAME_FILE = "    if out is not None and out.exists() and out.samefile(args.image):\n"
 PLAIN = "    if step is None:\n        return float(np.median(v))\n"
@@ -1534,6 +1535,13 @@ BREAKS = [
     ('aligned: the line leaves out why the check failed', [(C, '            f"but the check lined_up_as_said failed: {why}"\n', '            f"but the check lined_up_as_said failed"\n')]),
     ('aligned: the added waves rule says the shift was measured', [(PD, "    rule = RULE_SAID if said else RULE\n", "    rule = RULE\n")]),
     ('aligned: a shift of 1e-19 prints with its exponent', [(C, "    return f\"{round(value, 3) + 0.0:.3f}\"", "    return f\"{value:.3g}\"")]),
+    # an enlarged picture against its true one: the strays and patterns the reference explains (tests/test_enlarged.py)
+    ('enlarged: what the reference stands out by is not taken off', [(SR, "    explained = seen - stand <= bar\n", "    explained = seen <= bar\n")]),
+    ('enlarged: the difference need not stand out to the same side', [(SR, "    keep = excess & stands\n", "    keep = excess\n")]),
+    ('enlarged: a reference pixel of the other side explains a stray', [(SR, "                best = np.maximum(best, side[part] * gain * residual)\n", "                best = np.maximum(best, np.abs(residual) * gain)\n")]),
+    ('enlarged: only the pixel itself is looked at in the reference, not its 3 x 3 places', [(SR, "        for a in (-1, 0, 1):\n            for b in (-1, 0, 1):\n", "        for a in (0,):\n            for b in (0,):\n")]),
+    ('enlarged: the gain is left out of what the reference stands out by', [(SR, "side[part] * gain * residual", "side[part] * residual")]),
+    ('enlarged: a pixel beside an unusable one is tested', [(SR, "                ok &= usable[pi + a, pj + b]\n", "                ok &= usable[pi, pj]\n")]),
 ]  # fmt: skip
 
 

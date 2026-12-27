@@ -44,10 +44,21 @@ from noise_analyzer.report import cross_checks
 from noise_analyzer.result import Check, Result
 from noise_analyzer.stray import (
     ADDED_BLIND_SPOTS,
+    StrayPixels,
     added_block,
     added_reading,
     added_strays,
     fine_detail_check,
+)
+from noise_analyzer.stray_reference import (
+    NO_SHIFT,
+    NOT_IN_REFERENCE_BLIND_SPOTS,
+    NOT_IN_REFERENCE_NAME,
+    NotInReference,
+    not_in_reference,
+    not_in_reference_block,
+    not_in_reference_reading,
+    strays_of,
 )
 
 # Fewer usable pixels than this and a fit has too little to stand on.
@@ -395,16 +406,8 @@ class Pair:
         return self.test.height, self.test.width
 
 
-def pair_images(test: WorkingImage, reference: WorkingImage) -> Pair:
-    """Checks the pictures can be compared and puts them on one scale.
-
-    A pixel is usable when both pictures hold a value there. It is fit-worthy
-    when no picture has it at a limit or on a level where values pile up, since
-    noise there has been cut off. Only the noise reading leaves those pixels out:
-    a pixel at a limit holds clip(scene), which moves with the scene, so the shift,
-    the gain and the offset keep it. `mismatch` is the share of usable pixels that
-    sit at a limit in one picture and not in the other.
-    """
+def check_comparable(test: WorkingImage, reference: WorkingImage) -> None:
+    """Raises ValueError when the pictures differ in size or in transfer."""
     if (test.width, test.height) != (reference.width, reference.height):
         raise ValueError(
             f"the reference is {reference.width} x {reference.height} but the test picture "
@@ -415,6 +418,19 @@ def pair_images(test: WorkingImage, reference: WorkingImage) -> Pair:
             f"the test picture is {test.transfer} and the reference is {reference.transfer}; "
             "state --transfer to say how both files relate to light"
         )
+
+
+def pair_images(test: WorkingImage, reference: WorkingImage) -> Pair:
+    """Checks the pictures can be compared and puts them on one scale.
+
+    A pixel is usable when both pictures hold a value there. It is fit-worthy
+    when no picture has it at a limit or on a level where values pile up, since
+    noise there has been cut off. Only the noise reading leaves those pixels out:
+    a pixel at a limit holds clip(scene), which moves with the scene, so the shift,
+    the gain and the offset keep it. `mismatch` is the share of usable pixels that
+    sit at a limit in one picture and not in the other.
+    """
+    check_comparable(test, reference)
     usable = ~(test.invalid | reference.invalid)
     limited_test = test.at_low | test.at_high | test.piled
     limited_reference = reference.at_low | reference.at_high | reference.piled
@@ -2423,13 +2439,16 @@ def difference_map(
     gain: Result,
     offset: Result,
     curve: list[dict[str, Any]] | None = None,
+    strays: StrayPixels | None = None,
 ) -> tuple[list[Result], diffmap.DifferenceMap | None]:
     """Splits the aligned difference y - g x_s - b into brightness, detail and unrelated parts.
 
     x_s is the reference brought to y's place by the measured shift; g and b are the measured
     gain and offset, or 1 and 0 when the gain is unknown, as added_noise does. The three
     readings are the roots of the parts' mean squares, whose squares add up to the mean square
-    of the aligned difference (diffmap.py has the identity).
+    of the aligned difference (diffmap.py has the identity). `strays` are the stray pixels of the
+    test picture read alone, which the reading `stray_pixels_not_in_reference` starts from; they
+    are searched here only when not given.
     """
     names = tuple(f"difference_{part}" for part in diffmap.PARTS)
     unit = "fraction of full scale"
@@ -2447,6 +2466,8 @@ def difference_map(
     split = None
     added = None
     patterns = None
+    missing: NotInReference | None = None
+    alone: StrayPixels | None = None
     origin = (0, 0)
     resampled = (False, False)
     margin = 0
@@ -2463,6 +2484,10 @@ def difference_map(
                 added = added_strays(difference, usable, step, not _scale_unknown(pair))
             if shift_read:
                 patterns = added_waves(difference, usable, step)
+                alone = strays if strays is not None else strays_of(pair.test)
+                missing = not_in_reference(
+                    alone, x_s, difference, usable, g, pair.test.white, origin[0], origin[1]
+                )
     # The kernel's margin is a known crop, stated in the details; only the pixels inside the area
     # it can fill count as left out, together with the part the whole pixel step takes.
     left_out = 1 - (n + margin) / pair.test.luma.size if inputs is not None else 1.0
@@ -2498,6 +2523,15 @@ def difference_map(
         empty = {"reason": "too few pixels"}
         return [
             Result("stray_pixels_added", None, "fraction", None, checks, empty, ADDED_BLIND_SPOTS),
+            Result(
+                NOT_IN_REFERENCE_NAME,
+                None,
+                "fraction",
+                None,
+                checks,
+                empty,
+                NOT_IN_REFERENCE_BLIND_SPOTS,
+            ),
             Result(
                 ADDED_WAVES_NAME, None, "patterns", None, checks, empty, ADDED_WAVES_BLIND_SPOTS
             ),
@@ -2560,8 +2594,11 @@ def difference_map(
                 MAP_BLIND_SPOTS,
             )
         )
-    scene_gone = (*checks, fine_detail_check(curve))
+    fine = fine_detail_check(curve)
+    scene_gone = (*checks, fine_detail_check(curve, NOT_IN_REFERENCE_NAME))
+    waves_gone = (*checks, fine)
     factor = None if _scale_unknown(pair) else 255.0
+    files_factor = None if _scale_unknown(pair) else 255.0 / pair.test.white
     results.insert(
         0,
         added_reading(added, scene_gone, factor, margin)
@@ -2578,9 +2615,19 @@ def difference_map(
     )
     results.insert(
         1,
+        not_in_reference_reading(
+            missing,
+            alone,
+            checks,
+            files_factor,
+            ACROSS_ONLY if across_only else NO_SHIFT,
+        ),
+    )
+    results.insert(
+        2,
         added_waves_reading(
             patterns,
-            scene_gone,
+            waves_gone,
             factor,
             None
             if shift_read
@@ -2592,7 +2639,14 @@ def difference_map(
         ),
     )
     return results, diffmap.DifferenceMap(
-        split, origin[0], origin[1], resampled, gain_known, added, patterns
+        split,
+        origin[0],
+        origin[1],
+        resampled,
+        gain_known,
+        added,
+        patterns,
+        not_in_reference=missing,
     )
 
 
@@ -2630,6 +2684,12 @@ def map_block(found: diffmap.DifferenceMap, pair: Pair) -> dict[str, Any]:
         else added_block(
             found.strays, None if _scale_unknown(pair) else 255.0, found.row0, found.column0
         ),
+        NOT_IN_REFERENCE_NAME: None
+        if found.not_in_reference is None
+        else not_in_reference_block(
+            found.not_in_reference,
+            None if _scale_unknown(pair) else 255.0 / pair.test.white,
+        ),
         ADDED_WAVES_NAME: None
         if found.waves is None
         else added_waves_block(found.waves, None if _scale_unknown(pair) else 255.0),
@@ -2656,11 +2716,17 @@ class Comparison:
 
 
 def compare_all(
-    test: WorkingImage, reference: WorkingImage, *, aligned: bool = False
+    test: WorkingImage,
+    reference: WorkingImage,
+    *,
+    aligned: bool = False,
+    strays: StrayPixels | None = None,
 ) -> Comparison:
     """All readings of `test` against `reference`, the detail curve and the difference map.
 
-    `aligned` says the pictures lie on each other (see `align`).
+    `aligned` says the pictures lie on each other (see `align`). `strays` are the stray pixels of
+    `test` read alone (`report.analyze_all` gives them): pass them to spare a second search, which
+    is made only when they are not given.
     Raises ValueError when the pictures differ in size or in transfer.
     """
     pair = pair_images(test, reference)
@@ -2671,7 +2737,7 @@ def compare_all(
     noise = added_noise(pair, gain, alignment)
     kept, unrelated, curve = detail_readings(pair, alignment, gain)
     noise = _with_agreement(noise, unrelated)
-    parts, found = difference_map(pair, alignment, gain, offset, curve)
+    parts, found = difference_map(pair, alignment, gain, offset, curve, strays)
     results = [mean, rms, shift_x, shift_y, gain, offset, noise, kept, unrelated, *parts]
     return Comparison(
         results,

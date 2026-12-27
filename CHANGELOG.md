@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - JPEG grid by the DCT comb: the block grid also finds a JPEG's tiles from the rounding of the coefficients, with the crop in both directions, and says whether the borders, the comb or both found it. The comb judges the column and the row each by itself, leaves out pictures of a few repeated tiles, and is the only way past a repeat of 16, 24 or 32 pixels in the scene. A grid it finds where the borders show no excess has no strength (none, with the reason), not 0. `block_grid` is now version 4.
 - Stripes behind scene detail: a second search that holds the loud places of the scene down. With a reference
   the new reading `periodic_peaks_added` searches what the test picture has and the reference has not.
+- Stray pixels the reference does not explain (`stray_pixels_not_in_reference`): a test picture that
+  lost detail, an enlarged one for example, no longer counts every softened edge as an added stray
+  pixel. A stray pixel of the test picture alone is kept when the reference does not stand out in the
+  3 x 3 places round it and the aligned difference passes the same bar. The left-out ones, the places
+  that could not be tested and the blind spots are listed, and the report lists the kept pixels beside
+  `stray_pixels_added`. `compare_all` takes the test picture's stray pixels as the optional argument
+  `strays`, so the command line and `analyze_pairs` do not search twice. No existing value changes.
 - A second noise reading from patch eigenvalues, with a check on the noise level when the two disagree and
   the second reading passed all of its own checks.
 - Comparison with a clean reference (`--reference`): shift, gain, offset, added noise, detail kept per

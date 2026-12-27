@@ -14,6 +14,7 @@ from noise_analyzer.compare import (
     BROAD_AGREES,
     LINED_UP_FAILED,
     Alignment,
+    check_comparable,
     compare_all,
     comparison_block,
     map_block,
@@ -30,6 +31,7 @@ from noise_analyzer.report import analyze_all, build_report, write_report
 from noise_analyzer.result import Check, Result
 from noise_analyzer.spectrumimage import render_spectrum
 from noise_analyzer.stray import StrayPixels, stray_block
+from noise_analyzer.stray_reference import NOT_IN_REFERENCE_NAME
 from noise_analyzer.strayimage import render_stray_map
 from noise_analyzer.wavelimit import limit_words
 
@@ -231,6 +233,26 @@ def added_periodic_line(waves: Waves | None, result: Result, factor: float | Non
         why = result.details.get("reason")
         return f"repeating patterns added by the test picture: not measured ({why})"
     return waves_line("repeating patterns added by the test picture", waves, result, factor)
+
+
+def not_in_reference_line(result: Result) -> str:
+    """One line on the stray pixels of the test picture that the reference does not explain: how
+    many, and how the strays found in the test picture alone split."""
+    if result.value is None:
+        return (
+            "stray pixels the reference does not explain: not measured "
+            f"({not_measured_reason(result)})"
+        )
+    d = result.details
+    head = (
+        f"stray pixels the reference does not explain: {d['flagged']} of {d['pixels_tested']} "
+        f"pixels tested ({d['bright']} bright, {d['dark']} dark); of "
+        f"{d['found_in_the_test_picture_alone']} found in the test picture alone, "
+        f"{d['left_out_the_reference_stands_out_too']} are left out because the reference stands "
+        f"out there too, {d['left_out_the_difference_does_not_stand_out']} because the difference "
+        f"does not, and {d['not_tested']} could not be tested"
+    )
+    return _with_checks(head, result)
 
 
 def waves_line(label: str, waves: Waves, result: Result, scale: float | None) -> str:
@@ -437,7 +459,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--reference",
         help="a clean picture of the same size to compare with; it is read the same way "
-        "as the test picture, and --transfer and --white apply to both files",
+        "as the test picture, and --transfer and --white apply to both files. A test picture "
+        "that lost detail (an enlarged one) is read on stray_pixels_not_in_reference, the "
+        "strays of its own that the reference does not explain",
     )
     parser.add_argument(
         "--aligned",
@@ -567,11 +591,16 @@ def main(argv: list[str] | None = None) -> int:
     comparison, curve, found = None, [], None
     if reference is not None:
         try:
-            compared = compare_all(image, reference, aligned=args.aligned)
+            check_comparable(image, reference)
+        except ValueError as exc:
+            parser.error(f"--reference: {exc}")
+    results, local, bright, strays, waves, grid, patch_eigen = analyze_all(image)
+    if reference is not None:
+        try:
+            compared = compare_all(image, reference, aligned=args.aligned, strays=strays)
         except ValueError as exc:
             parser.error(f"--reference: {exc}")
         comparison, curve, found = compared.results, compared.curve, compared.difference_map
-    results, local, bright, strays, waves, grid, patch_eigen = analyze_all(image)
     unevenness = next(r for r in results if r.name == "noise_unevenness")
     print(_describe(image))
     _print_results(results)
@@ -597,6 +626,8 @@ def main(argv: list[str] | None = None) -> int:
             print(where_line(found, factor))
             added = next(r for r in comparison if r.name == ADDED_WAVES_NAME)
             print(added_periodic_line(found.waves, added, factor))
+            missing = next(r for r in comparison if r.name == NOT_IN_REFERENCE_NAME)
+            print(not_in_reference_line(missing))
         else:
             print("difference map: too few pixels shared to make one")
     status = 0

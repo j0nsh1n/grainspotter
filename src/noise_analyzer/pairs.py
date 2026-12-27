@@ -73,7 +73,7 @@ def _report(
             image, results, None, local_block, curve_block, stray, repeating, block_grid, second
         )
     other = _working(reference, f"pair {index} reference", transfer, white)
-    compared = compare_all(image, other, aligned=aligned)
+    compared = compare_all(image, other, aligned=aligned, strays=strays)
     found = compared.difference_map
     block = comparison_block(
         other,

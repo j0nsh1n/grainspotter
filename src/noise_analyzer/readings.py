@@ -109,6 +109,13 @@ READINGS: dict[str, Reading] = {
         "pixels and has no slope, and a picture that is smoothed or copied from the reference "
         "scores best",
     ),
+    "stray_pixels_not_in_reference": Reading(
+        1,
+        "judge",
+        "a count of pixels of the test picture that pass a threshold, stand alone among their "
+        "neighbours and are not explained by the reference. The count changes in whole pixels "
+        "and has no slope, and a test picture copied from the reference scores best",
+    ),
     "periodic_peaks": Reading(
         3,
         "judge",

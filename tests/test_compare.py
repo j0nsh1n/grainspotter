@@ -644,6 +644,7 @@ def test_the_report_of_identical_pictures_is_valid_json(tmp_path):
         "detail_kept_half",
         "unrelated_noise",
         "stray_pixels_added",
+        "stray_pixels_not_in_reference",
         "periodic_peaks_added",
         "difference_brightness",
         "difference_detail",
