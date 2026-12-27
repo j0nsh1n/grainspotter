@@ -218,12 +218,82 @@ An independent review found that a zoom or a turn about the centre has a mean sh
 the drift at the edge. It also brought to light that a reference that varies by less than about two levels gives a low
 gain (its own rounding counts as contrast); a check says so.
 
+Two fixes of 2026-12-26 for enlarged pictures compared with the true one (owner's yes): the reading
+`stray_pixels_not_in_reference`, and for each pattern of `periodic_peaks_added` whether the reference has it too.
+
+The stray rules. The search of the test picture alone finds strays by the residual r (a pixel less the median of the
+3 x 3 pixels round it). One that it finds, to the side s, is kept when both hold:
+1. |r_y| less the largest s g r_x of the 3 x 3 places in the reference (never less than 0) is over the bar: the true
+   picture's own thin lines and corners do not account for it.
+2. s (d - median of d at the nine places in the rows and columns -7, 0 and +9 from it) is over the bar, d being the
+   aligned difference: the difference stands out there too, over the local change of brightness. The difference by itself lost 149 of 540 strays where a
+   shadow had changed the brightness; the 3 x 3 median let edges back in (2,527 false on 45 pictures, against 784 for
+   nine places 8 apart, which found 516 of the 540). Equal steps of 8 lost strays that come every 8 or 4 pixels (16 of
+   2,200 kept). No spacing over 1 divides both 7 and 9, so at most four of the nine fall on such a grid (2,196 kept).
+
+The pattern rule. A wave stands out when its amplitude is over 4 times its surroundings. Those are the larger of two
+medians: of 24 places 3 and 6 bins round its frequency, and of 8 places 3 to 6 bins away on the line through zero, where
+a straight edge of the scene has all its strength. The reference has the pattern when it stands out there and is at least
+half as strong as in the test picture, and at most half of the difference is at right angles to its wave (over 30 degrees
+out of step: the test picture moved the wave or put another on top). It was added when it stands out in the difference and not in the reference, and
+the reference and its surroundings are both under half of the difference. Else it cannot be told, and `why_not_known`
+says why.
+
+An independent review of the first version found five faults, all mended: a weak stripe on a cloudy sky was called the
+reference's own, the hidden share did not count what the two rules leave out, strays in changed light were lost, the
+share was taken of the wrong count, and fabric sharpened more than twice was called added. A try of the command then
+showed a sixth: stripes along a straight edge (14 of 48 weak ones called the reference's own on made scenes of boxes).
+With the line through zero and the difference in the rule, 0 of 144 added stripes and 0 of 432 of the reference's own
+were called wrong there. The re-check of that found two more: strays at a fixed spacing (above), and a stripe put on top
+of a fence or bricks called the reference's own. With the step in the rule that went from 10 to 1 in 320 made pairs. It
+costs answers: 8% of 3,681 patterns that are the reference's own can now not be told, most where an enlarging by 1.5
+folded fine lines onto others.
+
+Measured at `7af2934` on 242 new pictures, rules written first, 19 of 20 marks met. The marks for the hard kinds
+(text, thin strokes, tiles, letters) were changed on development pictures before any new picture was run: the reading
+does not have to find 95% there, it has to say how much it hides. The mark for the reference's own patterns went from 95%
+to 75% called so, with at most 2% called added.
+
+| Tested on new pictures | Mark | Result |
+| --- | --- | --- |
+| E1 stray pixels found, enlarged, plain kinds | 95% | 98.7% (5,249 of 5,320) |
+| the same, text, strokes, tiles, letters | none | 65.5% (2,515 of 3,840) |
+| E2 false ones, against the difference | 1 for 500 | 3,430 against 8,499,561 |
+| E2 clean pictures with none | 60% | 65.1% (149 of 229) |
+| E3 stated blind share is right, all five groups | 15 points | at most 4.1 points off |
+| E3 missed with no failed check | 2% | 6 of 9,680 |
+| E4 added wave found | 95% | 228 of 229 |
+| E5 added wave called the reference's / cannot tell | 2% / 10% | 0 and 1 of 228 |
+| E6 the reference's own called so / called added | 75% / 2% | 889 and 0 of 928 |
+| E7 an own pattern with no failed check | 2% | 0 of 217 |
+| S1 stray pixels found, only noisier (noise 4 or less), plain kinds | 95% | NOT MET: 92.8% (4,085 of 4,400) |
+| S2 false ones there, new and old | no more | 6 and 259 |
+| S3, P added wave called the reference's (only noisier; one quarter) | 2%, 5% | 0 of 234, 0 of 238 |
+| A1 added level or upright stripe called the reference's | 2% | 3 of 221 |
+| A2 the reference's own of that kind called added | 2% | 0 of 162 |
+| G1 stray pixels at a fixed spacing, plain kinds | 95% | 98.5% (777,654 of 789,192) |
+
+S1 was missed because of one kind: grain one pixel wide in the scene itself (490 of 720 found). There a stray of 40 levels
+is often no stronger than the reference's own grain; every such picture failed `strays_would_show`. Where no detail was
+lost, `stray_pixels_added` found all 7,280, so that is the reading to use there. In 13 of 242 enlarged pairs, 12 of them
+smooth, the shift could not be measured and there was no reading. In 3 pictures of such grain, enlarged 1.5 times by
+repeating pixels, the new reading had more false ones than the difference (487, 352, 252 against 76, 138, 60).
+
+Limits of the two fixes:
+- In text, thin strokes, tiles and letters a stray of 40 levels is often no stronger than what the true picture has
+  there. The reading then says so (`strays_would_show`, with the share it cannot see).
+- `residuals_follow_a_bell_curve` fails on nearly every enlarged picture, because enlarging leaves flat areas flat and
+  edges soft, so the stray reading seldom passes every check there.
+- A pattern the test picture made more than twice stronger cannot be told from one it put on top of the reference's.
+  Where the reference's own is hidden in its scene, it is then called added (6 of 144 at 2.5 times).
+- A stripe put on top of the reference's own wave within 30 degrees of its step is called the reference's.
+
 Known limits, for the next round:
 - `--aligned`: a noise-free sky gradient whose brightness was changed can fail the check although it lies right (16 of
   40). On pictures under about 200 pixels a side a zoom of 0.4% is not seen. A shift too weak to be measured is not
   seen either; it did not change the readings.
-- Enlarged pictures compared with the true one: every softened edge counts as an added stray pixel (484,619 on 17
-  pictures), and patterns of the scene can be listed as added.
+- `stray_pixels_added` still counts every softened edge of an enlarged picture (484,619 on 17 pictures), because it
+  answers another question: what differs. `stray_pixels_not_in_reference` is the one to read there.
 - A JPEG that is smooth or strongly compressed keeps hardly any value that was not rounded to 0, so there is no
   comb to see. The borders still show the 8, but it is not called a JPEG: 34 of 240 at quality 40, 135 of 239 at
   quality 20; in the other set 15 of 124 at 75 and 53 of 113 at 30. Flat cells of 8 pixels look the same.

@@ -48,6 +48,11 @@ was run on real pictures.
 - Complete when: each has tests, one review, its maths on the page and a measurement on new pictures.
 - Status: [x] 2026-12-26: 9 of 10 marks met, see the plan.
 
+## Phase 7c: enlarged pictures against the true one
+- Tasks: stray pixels that the reference does not explain; for each added pattern, whether the reference has it too.
+- Complete when: each has tests, one review, its maths on the page and a measurement on new pictures.
+- Status: [x] 2026-12-26: 19 of 20 marks met, see the plan.
+
 ## Phase 8: ringing and banding
 - Tasks: a check for each, the method gone through with the owner first (`docs/research/compression-artifacts.md`).
 - Complete when: each has tests, one review, its maths on the page and a measured miss rate.
