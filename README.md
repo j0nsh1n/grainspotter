@@ -75,6 +75,12 @@ as linear. `--transfer` and `--white` change that.
 
 ## Use it in a window
 
+On Windows 11 you can download the zip file from the [releases page](https://github.com/j0nsh1n/grainspotter/releases),
+extract it and start `Grainspotter.exe`. It needs no Python. The program is not signed, so Windows may warn you the first
+time you start it.
+
+With Python, use these commands:
+
 ```sh
 uv sync --extra app
 uv run grainspotter-app
@@ -85,7 +91,8 @@ means. For ringing, stray pixels, banding and noise it also marks the places on 
 reference to compare with. Save report writes the same file as `--out`. The mouse wheel zooms in to single pixels.
 
 To make a folder with `Grainspotter.exe` that runs without Python, use this command. The result is in
-`dist/Grainspotter`. Keep the files in that folder together.
+`dist/Grainspotter`. Keep the files in that folder together. `THIRD-PARTY-LICENSES.txt` holds the licenses of the other
+software in it.
 
 ```sh
 uv run --extra app --group pack pyinstaller tools/grainspotter.spec

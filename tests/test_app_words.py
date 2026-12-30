@@ -297,7 +297,9 @@ def test_a_grid_of_8_without_the_jpeg_rounding_is_not_called_the_wrong_size():
     sentence = rows_of(rep)["jpeg"]["sentence"]
     assert "the size of a JPEG tile, but not the rounding" in sentence
     rep["block_grid"] = {"period": 12, "jpeg_tile_size": False}
-    assert "12 pixels was seen. It is not the size" in rows_of(rep)["jpeg"]["sentence"]
+    row = rows_of(rep)["jpeg"]
+    assert "12 pixels was seen. It is not the size" in row["sentence"]
+    assert row["title"] == "Block grid", "the grid need not come from a JPEG"
 
 
 def compared_row(name, value, details, row, blocks=None, failed=()):

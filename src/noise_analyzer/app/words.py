@@ -457,7 +457,7 @@ FIRST_GROUP = (
     ),
     Row(
         "jpeg",
-        "JPEG blocks",
+        "Block grid",
         "block_grid",
         "found",
         value=_grid_value,
