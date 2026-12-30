@@ -877,6 +877,24 @@ def test_the_block_of_the_report_holds_the_mean_profile_as_distance_height_scatt
     json.dumps(block, allow_nan=False)
 
 
+def test_the_report_lists_the_squares_that_hold_the_edges_read():
+    # One step from 80 to 140 at column 224. Its pixels, 223 and 224, lie in the squares of
+    # columns 192 to 255. 24 pixels at each end of 400 rows are left out, so rows 24 to 375 are
+    # read, in the squares that start at row 0, 64, 128, 192, 256 and 320.
+    step = np.full((400, 448), 80.0)
+    step[:, 224:] = 140.0
+    step += 0.6 * np.random.default_rng(5).standard_normal(step.shape)
+    rows = [0, 64, 128, 192, 256, 320]
+    upright = ringing_block(analyze_ringing(as_image(step)))
+    assert [(q["x"], q["y"]) for q in upright["squares"]] == [(192, y) for y in rows]
+    lying = ringing_block(analyze_ringing(as_image(step.T)))
+    assert [(q["x"], q["y"]) for q in lying["squares"]] == [(x, 192) for x in rows]
+    for block in (upright, lying):
+        assert sum(q["edge_sides"] for q in block["squares"]) == block["edge_sides_used"]
+    flat = ringing_block(analyze_ringing(as_image(BASE + np.zeros((400, 448)))))
+    assert flat["squares"] == []
+
+
 def test_crossing_finds_where_a_profile_passes_the_middle():
     # a profile that is 0 up to bin 21, 10 from bin 22: the middle 5 lies between the centres of
     # bins 21 and 22, at the edge, x = 0 exactly half way (-0.5 + 0.5 = 0)

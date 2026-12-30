@@ -1642,6 +1642,7 @@ BREAKS = [
     ('banding added: the gain is not applied to the reference', [(BDR, '    levels = _table(gain * 255.0 * x_s)\n', '    levels = _table(255.0 * x_s)\n')]),
     ('banding added: a window with an unusable pixel is tested', [(BDR, '        clear[picked] = _boxes(bad, top[picked], left[picked], q * n) == 0\n', '        clear[picked] = True\n')]),
     # ringing (ringing.py, ringing_added.py)
+    ('ringing: x and y of the squares listed are swapped', [(RG, 'int(q % 65536) * BLOCK, "y": int(q // 65536)', 'int(q // 65536) * BLOCK, "y": int(q % 65536)')]),
     ('ringing: the gradient bar is far lower than 2.5 levels a pixel', [(RG, "MIN_GRADIENT = 2.5\n", "MIN_GRADIENT = 1.0\n")]),
     ('ringing: a place for every 4 x 4 cell, not 8 x 8', [(RG, "CELL = 8\n", "CELL = 4\n")]),
     ('ringing: edges of 10 levels are high enough', [(RG, "MIN_HEIGHT = 20.0\n", "MIN_HEIGHT = 10.0\n")]),

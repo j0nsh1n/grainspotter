@@ -802,8 +802,19 @@ def ringing_reading(found: Ringing, image: WorkingImage) -> Result:
     return Result(NAME, value_of(profile), UNIT, None, checks, details, BLIND_SPOTS)
 
 
+def squares_list(sides: Sides) -> list[dict[str, int]]:
+    """The squares of BLOCK x BLOCK pixels that hold the sides used, row by row: the top left
+    pixel and how many sides lie in it. At most CAP squares, one for each place read."""
+    squares, count = np.unique(sides.block // 2, return_counts=True)
+    return [
+        {"x": int(q % 65536) * BLOCK, "y": int(q // 65536) * BLOCK, "edge_sides": int(n)}
+        for q, n in zip(squares, count, strict=True)
+    ]
+
+
 def ringing_block(found: Ringing) -> dict:
-    """The `ringing` entry of the report: the mean profile of the usable edge sides."""
+    """The `ringing` entry of the report: the mean profile of the usable edge sides and the
+    squares of the picture they lie in."""
     profile = found.profile
     return {
         "unit": UNIT,
@@ -811,6 +822,10 @@ def ringing_block(found: Ringing) -> dict:
         "swings": None if profile is None else profile.swings,
         "edge_sides_used": int(found.sides.u.shape[0]),
         "blocks": None if profile is None else profile.blocks,
+        "squares": squares_list(found.sides),
+        "squares_note": "where the edges that were read lie: the top left pixel of each square of "
+        "64 x 64 pixels, cut at the border of the picture. The reading is a mean over all of "
+        "them, so one square alone may not ring",
         "rule": RULE,
         "note": "the mean of the median of each block of 64 x 64 pixels and side, for each bin of "
         "1 pixel at the distance given from the edge, as a fraction of the edge height; positive "
