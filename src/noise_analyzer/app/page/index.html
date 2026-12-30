@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grainspotter</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <button id="open" type="button">Open picture</button>
+  <button id="add-true" type="button" disabled>Add true picture</button>
+  <label class="tick"><input id="aligned" type="checkbox"> They lie exactly on each other</label>
+  <span class="spacer"></span>
+  <button id="fit" type="button">Fit</button>
+  <button id="hundred" type="button">100%</button>
+  <span id="zoom-label" aria-live="off"></span>
+  <button id="save" type="button" disabled>Save report</button>
+</header>
+<main>
+  <section id="stage" aria-label="Picture">
+    <canvas id="canvas" tabindex="0" aria-label="Picture. Plus and minus zoom, arrows move, 0 fits, 1 shows 100%."></canvas>
+    <div id="overlay"><p id="overlay-text"></p></div>
+    <div id="legend" hidden></div>
+  </section>
+  <aside id="panel" aria-label="Readings">
+    <div id="status" role="status"><span id="status-text"></span> <button id="cancel" type="button" hidden>Cancel</button></div>
+    <div id="list"></div>
+    <p id="sentence" aria-live="polite"></p>
+    <p id="notes"></p>
+  </aside>
+</main>
+<script src="zoom.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

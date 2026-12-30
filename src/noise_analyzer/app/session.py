@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,7 @@ class Session:
     ):
         self.root = Path(tempfile.mkdtemp(prefix="grainspotter-")) if root is None else root
         self._pool = pool
-        self._notify = notify
+        self.notify = notify
         self._lock = threading.RLock()
         self._run = 0
         self._handle: Handle | None = None
@@ -43,6 +44,8 @@ class Session:
         self._aligned = False
         self._shown: dict[str, Any] | None = None
         self._view = False
+        self._opened_at = 0.0
+        self.first_paint_seconds: float | None = None
 
     def folder(self, run: int) -> Path:
         return self.root / RUNS / str(run)
@@ -87,7 +90,13 @@ class Session:
                 return
             self._stop(STOPPED, CANCELLED_TEXT)
             snapshot = self._snapshot()
-        self._notify(snapshot)
+        self.notify(snapshot)
+
+    def painted(self, run: int) -> None:
+        """The page says that the picture of `run` is on the screen."""
+        with self._lock:
+            if run == self._run and self.first_paint_seconds is None:
+                self.first_paint_seconds = time.perf_counter() - self._opened_at
 
     def report_path(self) -> Path | None:
         with self._lock:
@@ -126,6 +135,7 @@ class Session:
             folder = self.folder(run)
             folder.mkdir(parents=True)
             shutil.rmtree(self.folder(run - 2), ignore_errors=True)
+            self._opened_at, self.first_paint_seconds = time.perf_counter(), None
             self._picture, self._reference = picture, reference
             self._state, self._message = READING, "Measuring..."
             self._shown, self._view = None, False
@@ -143,7 +153,7 @@ class Session:
             snapshot = self._snapshot()
         if snapshot["state"] == READING:
             threading.Thread(target=self._listen, args=(run, handle), daemon=True).start()
-        self._notify(snapshot)
+        self.notify(snapshot)
         self._pool.warm()
 
     def _drop_handle(self) -> None:
@@ -167,7 +177,7 @@ class Session:
                     self._stop(STOPPED, CRASHED_TEXT)
                 snapshot = self._snapshot()
             if crashed:
-                self._notify(snapshot)
+                self.notify(snapshot)
         finally:
             handle.close()
 
@@ -189,7 +199,7 @@ class Session:
             elif kind == "error":
                 self._state, self._message = ERROR, event["text"]
             snapshot = self._snapshot()
-        self._notify(snapshot)
+        self.notify(snapshot)
         return kind == "picture"
 
 

@@ -359,3 +359,17 @@ def test_a_waiting_worker_ends_by_itself_when_the_window_process_dies(tmp_path):
     while running(pid) and time.monotonic() < end:
         time.sleep(0.25)
     assert not running(pid)
+
+
+def test_the_first_paint_of_the_picture_of_the_current_run_is_timed_once(tmp_path):
+    session, _ = session_of(tmp_path, FakeHandle(answer()), FakeHandle(answer()), FakeHandle([]))
+    session.open("a.png")
+    session.open("b.png")
+    session.painted(1)
+    assert session.first_paint_seconds is None
+    session.painted(2)
+    first = session.first_paint_seconds
+    assert first is not None and first > 0
+    session.painted(2)
+    assert session.first_paint_seconds == first
+    session.close()
