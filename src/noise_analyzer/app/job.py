@@ -23,12 +23,13 @@ READ_ERRORS = (OSError, ValueError, EOFError, Image.DecompressionBombError)
 def write_display(image: WorkingImage, path: Path) -> str | None:
     """Writes the picture as the window shows it, from the pixels that were measured: the stored
     values of an 8-bit picture, else grey from the measured brightness (and the note that says
-    so). PNG at its fastest setting: quick to write and to decode."""
+    so). A BMP: it is not compressed, so it is written in a few hundredths of a second and
+    shown at once (a 3840 x 2160 PNG took 0.3 s to write at its fastest setting)."""
     if image.stored is not None:
         shown, note = image.stored, None
     else:
         shown, note = grey_picture(image.luma, image.white, image.transfer), DISPLAY_COPY_NOTE
-    Image.fromarray(shown).save(path, format="PNG", compress_level=1)
+    Image.fromarray(shown).save(path, format="BMP")
     return note
 
 

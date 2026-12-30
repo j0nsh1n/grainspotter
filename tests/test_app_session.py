@@ -66,7 +66,7 @@ def answer(delay=0.0, width=4, height=3):
             delay,
             {
                 "event": "picture",
-                "file": "display.png",
+                "file": "display.bmp",
                 "width": width,
                 "height": height,
                 "note": None,
@@ -104,7 +104,7 @@ def test_a_worker_that_never_answers_leaves_the_picture_up_and_the_run_reading(t
     time.sleep(0.2)
     shown = session.snapshot()
     assert shown["state"] == "reading" and shown["message"] == "Measuring..."
-    assert shown["picture"]["url"] == "runs/1/display.png" and shown["view"] is None
+    assert shown["picture"]["url"] == "runs/1/display.bmp" and shown["view"] is None
     session.close()
 
 
@@ -145,7 +145,7 @@ def test_the_answer_of_an_old_run_is_dropped_when_a_second_picture_comes(tmp_pat
     now = session.snapshot()
     assert first.killed
     assert now["run"] == 2 and now["name"] == "b.png"
-    assert now["picture"] == {"url": "runs/2/display.png", "width": 4, "height": 3, "note": None}
+    assert now["picture"] == {"url": "runs/2/display.bmp", "width": 4, "height": 3, "note": None}
     assert now["view"] == "runs/2/view.json"
     assert all(s["picture"] is None or s["picture"]["width"] != 9 for s in states)
     session.close()

@@ -190,7 +190,7 @@
     title.className = "title";
     title.textContent = r.title;
     const word = document.createElement("span");
-    word.className = "word " + r.tone;
+    word.className = "word tone-" + r.tone;
     word.textContent = (r.sign ? r.sign + " " : "") + r.word;
     const value = document.createElement("span");
     value.className = "value";

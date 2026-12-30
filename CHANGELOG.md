@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - The report's `ringing` block lists the squares of 64 x 64 pixels that hold the edges read (`squares`).
 - The name Grainspotter. The command is `grainspotter`. The old command `noise-analyzer` still works, and the Python import stays `noise_analyzer`.
+- The Grainspotter window, `grainspotter-app` (install the extra `app`): one picture with the readings beside it, their marks, zoom, a saved report and an optional true picture.
 - MIT license, and a README with install, usage and limits.
 - Readings of one picture: noise level, clipping, whiteness, local noise map (`--noise-map`), noise
   against brightness with gain and read noise for linear data (`--noise-curve`).

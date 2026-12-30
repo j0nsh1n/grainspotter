@@ -18,7 +18,7 @@ from collections.abc import Callable
 from multiprocessing.connection import Connection, wait
 from typing import Any, Protocol
 
-DISPLAY_FILE = "display.png"
+DISPLAY_FILE = "display.bmp"
 REPORT_FILE = "report.json"
 VIEW_FILE = "view.json"
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000

@@ -231,19 +231,19 @@ main {
   white-space: nowrap;
 }
 
-.word.found {
+.word.tone-found {
   color: var(--found);
 }
 
-.word.unsure {
+.word.tone-unsure {
   color: var(--unsure);
 }
 
-.word.none {
+.word.tone-none {
   color: var(--none);
 }
 
-.word.missing {
+.word.tone-missing {
   color: var(--missing);
 }
 

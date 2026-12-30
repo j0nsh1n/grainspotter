@@ -59,7 +59,7 @@ def test_a_rotated_photo_is_shown_as_it_was_measured_so_the_mark_sits_on_the_dot
     Image.fromarray(with_dot(noisy())).save(picture, exif=exif)
     folder, events = run(tmp_path, picture)
     view, report = view_and_report(folder)
-    shown = np.asarray(Image.open(folder / "display.png"))
+    shown = np.asarray(Image.open(folder / "display.bmp"))
     assert shown.shape == (96, 128) and (view["width"], view["height"]) == (128, 96)
     assert events[0]["event"] == "picture" and (events[0]["width"], events[0]["height"]) == (
         128,
@@ -80,7 +80,7 @@ def test_a_16_bit_picture_is_shown_as_a_grey_copy_and_says_so(tmp_path):
     Image.fromarray(data).save(picture)
     folder, events = run(tmp_path, picture)
     view, _ = view_and_report(folder)
-    shown = np.asarray(Image.open(folder / "display.png"))
+    shown = np.asarray(Image.open(folder / "display.bmp"))
     assert shown[10, 5] == 0 and shown[10, 60] == 200
     assert events[0]["note"] == DISPLAY_COPY_NOTE == view["display_note"]
 
@@ -91,7 +91,7 @@ def test_a_float_npy_picture_is_shown_as_a_grey_copy_encoded_for_linear_light(tm
     data[:, :8] = 0.5
     np.save(tmp_path / "light.npy", data)
     folder, events = run(tmp_path, tmp_path / "light.npy")
-    shown = np.asarray(Image.open(folder / "display.png"))
+    shown = np.asarray(Image.open(folder / "display.bmp"))
     # 1.055 x 0.5^(1/2.4) - 0.055 = 0.7354, times 255 = 187.5
     assert shown[10, 40] == 255 and shown[10, 20] == 0 and shown[10, 3] in (187, 188)
     assert events[0]["note"] == DISPLAY_COPY_NOTE
@@ -105,7 +105,7 @@ def test_a_picture_with_transparency_is_shown_with_its_colours_and_the_note_of_t
     Image.fromarray(rgba, "RGBA").save(tmp_path / "alpha.png")
     folder, _ = run(tmp_path, tmp_path / "alpha.png")
     view, _ = view_and_report(folder)
-    shown = np.asarray(Image.open(folder / "display.png"))
+    shown = np.asarray(Image.open(folder / "display.bmp"))
     assert shown.shape == (96, 128, 3) and shown[20, 50, 0] > 170
     assert any("alpha channel dropped; 100 fully transparent" in n for n in view["notes"])
 

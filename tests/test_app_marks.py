@@ -31,7 +31,7 @@ def planted(values):
 def view_of_picture(image):
     (pair,) = analyze_pairs([(image, None)])
     assert pair.report is not None
-    view = view_of(pair.report, "display.png", None)
+    view = view_of(pair.report, "display.bmp", None)
     return {r["id"]: r for r in view["groups"][0]["rows"]}, pair.report
 
 

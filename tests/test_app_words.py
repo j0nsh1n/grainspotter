@@ -69,7 +69,7 @@ def report(values=None, failed=None, listed=True, width=640, height=480):
 
 
 def rows_of(rep):
-    view = view_of(rep, "display.png", None)
+    view = view_of(rep, "display.bmp", None)
     return {r["id"]: r for g in view["groups"] for r in g["rows"]}
 
 
@@ -285,7 +285,7 @@ def test_a_second_group_holds_the_true_picture_readings_under_the_same_words():
         ],
         "difference_map": {},
     }
-    view = view_of(rep, "display.png", None)
+    view = view_of(rep, "display.bmp", None)
     assert [g["title"] for g in view["groups"]] == [None, "Against the true picture"]
     second = {r["id"]: r for r in view["groups"][1]["rows"]}
     assert second["added_ringing"]["word"] == "Found"
