@@ -134,7 +134,9 @@ BLIND_SPOTS = (
     "lines of the scene that run beside many edges look like ripples",
     "edges that differ in sharpness, as in most photos, differ most beside the edge and hide the "
     "ripples there; only the ripples of a sharp cut at a period of 2.4 to 8 pixels are then still "
-    "looked for by their shape, and the check ripples_would_show fails when none is found",
+    "looked for by their shape",
+    "ripples under 1% of the edge height can be missed with no failed check: a cut leaves such "
+    "weak ones in a soft photo, which had little fine detail to lose",
     "a cut that fades out over a range of frequencies (most resizing filters) has weaker ripples "
     "of another shape: they are found only where two swings stand out",
     "a blur whose edge is neither a Gaussian's, a straight ramp nor a disc's, 20 pixels wide or "

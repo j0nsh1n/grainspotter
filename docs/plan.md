@@ -373,7 +373,10 @@ first run had 22 of 33 photo cut-outs, the second 21, one short of the mark.
 | U5 same bands, own grain (0 to 2), steps of 1, 2, 4 levels: `banding_added` over 1% | at most 1 in 50 | 0 of 240 made scenes | |
 | U6 smooth grainy reference: `banding_added` of what `banding` finds, lowest cell | 95% | 95% | |
 
-All 142 cuts missed from one picture failed `ripples_would_show`. Lanczos 3 is missed in photos (0 of 35), with the
+All 142 cuts missed from one picture failed `ripples_would_show`. Against the untouched picture (photos, cuts at 3, 4,
+5 and 6 px, grain 0, 1 and 2) 40 of 70 misses failed no check. Their mean curves stay under 0.7% of the edge, below the
+1% the check stands for; they come from 2 soft photos. At grain 1, which the marks did not cover, one 3 px cut missed
+from one picture failed no check either. The RDNA 4 lead found both kinds on scenes of their own. Lanczos 3 is missed in photos (0 of 35), with the
 warning each time: its cut fades out, and the shapes of fading cuts gave false alarms and wrong owners when tried on
 the development pictures.
 
