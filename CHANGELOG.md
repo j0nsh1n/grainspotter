@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- MIT license, and a README with install, usage and limits.
 - Readings of one picture: noise level, clipping, whiteness, local noise map (`--noise-map`), noise
   against brightness with gain and read noise for linear data (`--noise-curve`).
 - Stray pixels: single wrong pixels counted, listed and ringed (`--stray-map`), with a reference also

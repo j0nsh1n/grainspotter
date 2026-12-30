@@ -16,22 +16,11 @@ being followed from step 1. The rest is the lead's proposal and can change.
 4. Ground truth: the `gtbench` datasets, once that project adds the truth
    fields it lacks. Until its data exists, each test plants its known value
    in a small array it makes itself.
-   - Access. `gtbench` lives on a branch of the rdna4-fp8 repository, which
-     its lead has closed to anyone designing an upscaler or denoiser until an
-     audit is out. Whether this project counts is not settled. This project
-     has not opened that repository and will not until the owner or that
-     lead says it may.
-     Later the same day the gtbench thread passed on the path of an audited
-     export of its documents (spec, design, maths page and roadmap, no code):
-     `/home/jonathans/Projects/rdna4-fp8/build/clean-export-gtbench-2026-12-23.tar.gz`,
-     sha256 `0cc957d88fa6bdf3180c460b7694a11115649a5205984a535a033944c9db234c`.
-     The rdna4-fp8 lead, who set the closure, then confirmed this directly:
-     the export is cleared for this project, and the owner told that lead
-     the analyzer is "somewhat separate since you will be able to use it
-     too". An unopened copy with a matching hash is in
-     `scratch/gtbench-export/`. Its contents have not been read yet. Work
-     from that copy and never from the repository: a thread that opens the
-     repository counts as exposed under the upscaler project's draft rules.
+   - Access. `gtbench` belongs to another project, whose repository is closed
+     to this one. This project has not opened it and will not. That project
+     cleared an audited export of its `gtbench` documents (spec, design, maths
+     page and roadmap, no code) for use here. The contents have not been read
+     yet. Work from the export and never from the repository.
    - Coverage, as reported by the gtbench thread on 2026-12-23. Of the seven
      truth fields the first wave needs, two exist (linear or sRGB tag, crop
      offsets after JPEG), three exist in part (correlated-noise filter taps,

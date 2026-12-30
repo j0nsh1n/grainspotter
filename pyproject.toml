@@ -2,6 +2,9 @@
 name = "noise-analyzer"
 version = "0.1.0"
 description = "Measures noise and artifacts in images and says when each reading can be trusted"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Jonathan Shin", email = "85975340+j0nsh1n@users.noreply.github.com" }
 ]
