@@ -317,8 +317,8 @@ Known limits, for the next round:
   in about one of three.
 
 The math for steps 1, 2a and 3 to 7 is in `docs/math-walkthrough.html`; step 2a
-is its section 9. The second wave is
-specified in `docs/research/` and starts with the noise spectrum, because it
+is its section 9. The second wave has draft specs that are not published,
+because nobody has checked their sources. It starts with the noise spectrum, which
 decides whether first-wave readings can be trusted on processed images.
 
 ## Ringing and banding, measured on new pictures (2026-12-27)
@@ -376,9 +376,9 @@ first run had 22 of 33 photo cut-outs, the second 21, one short of the mark.
 All 142 cuts missed from one picture failed `ripples_would_show`. Against the untouched picture (photos, cuts at 3, 4,
 5 and 6 px, grain 0, 1 and 2) 40 of 70 misses failed no check. Their mean curves stay under 0.7% of the edge, below the
 1% the check stands for; they come from 2 soft photos. At grain 1, which the marks did not cover, one 3 px cut missed
-from one picture failed no check either. The RDNA 4 lead found both kinds on scenes of their own. Lanczos 3 is missed in photos (0 of 35), with the
-warning each time: its cut fades out, and the shapes of fading cuts gave false alarms and wrong owners when tried on
-the development pictures.
+from one picture failed no check either. A tester from another project found both kinds on scenes of their own.
+Lanczos 3 is missed in photos (0 of 35), with the warning each time: its cut fades out, and the shapes of fading cuts
+gave false alarms and wrong owners when tried on the development pictures.
 
 ## Cases the loader and detectors must handle
 

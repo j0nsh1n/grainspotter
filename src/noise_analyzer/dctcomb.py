@@ -5,8 +5,8 @@ and stores each as a whole multiple of a step Q (a different Q for each frequenc
 and cut at the right one of the 64 places, a tile gives back coefficients that sit on multiples
 of Q with an error of sd about 0.29 (the rounding of the pixels to whole numbers, 1/12 of a
 squared level, spread over an orthonormal transform). At any other place the tile mixes two
-codec tiles and its coefficients sit nowhere in particular. See section 2 of
-docs/research/compression-artifacts.md.
+codec tiles and its coefficients sit nowhere in particular. See section 7 of
+docs/math-walkthrough.html.
 
 For one frequency and one step s, over n coefficients C, the sum of cos(2 pi C / s) has mean 0
 and variance n / 2 when C is spread evenly over a step, so R = sqrt(2 / n) * sum cos(2 pi C / s)

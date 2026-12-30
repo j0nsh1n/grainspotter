@@ -1,6 +1,9 @@
 # Local agent notes and multi-model handoffs (never commit)
 notes.md
 .handoff/
+context.md
+roadmap.md
+docs/research/
 *.bak
 *.bak-*
 

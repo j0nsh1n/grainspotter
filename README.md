@@ -124,7 +124,7 @@ uv run ruff check
 uv run ty check src
 ```
 
-The tests make their own pictures with known faults planted in them, so the repository holds no test pictures.
+The tests make their own pictures with known faults planted in them, so there are no test picture files.
 
 ## How it was made
 
@@ -134,8 +134,8 @@ warnings mean and what to build next.
 
 The expected values in the tests come from the maths or from faults planted at a known size. Other agents reviewed the
 changes. The repository has no record of a review by an outside expert, so check a reading yourself before you rely on
-it. The notes in `docs/research` name sources from memory that nobody has confirmed.
+it.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). That includes the Blender renders in the maths page, which were made for this project.
