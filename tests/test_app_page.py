@@ -4,6 +4,7 @@ way a dropped file reaches the session. Nothing is drawn: drawing is checked by 
 
 import json
 import subprocess
+import sys
 import time
 import types
 
@@ -166,3 +167,18 @@ def test_a_dropped_file_keeps_its_exact_path_through_pywebview(monkeypatch, path
     # What an earlier drop left behind is not taken for a file of the same name.
     drop("other.png", [(name, "C:\\old\\" + name)])
     assert drop(name, [(name, path)]) == path
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the dialogs are Windows ones")
+def test_the_file_dialogs_are_the_older_style_and_saving_asks_before_it_replaces():
+    webview = pytest.importorskip("webview")
+    from noise_analyzer.app.window import PICTURES, REPORTS, _windows_dialog
+
+    ask_open = _windows_dialog(webview.FileDialog.OPEN, PICTURES, "")
+    save = _windows_dialog(webview.FileDialog.SAVE, REPORTS, "report.json")
+
+    assert not ask_open.AutoUpgradeEnabled and not save.AutoUpgradeEnabled
+    assert "|*.png;*.jpg;" in ask_open.Filter and ask_open.Filter.endswith("|All files (*.*)|*.*")
+    assert ask_open.CheckFileExists
+    assert save.Filter == "JSON (*.json)|*.json"
+    assert save.FileName == "report.json" and save.OverwritePrompt

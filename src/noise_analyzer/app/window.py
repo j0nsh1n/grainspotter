@@ -21,6 +21,7 @@ PICTURES = (
     "Pictures (*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.bmp;*.webp;*.gif;*.ppm;*.pgm;*.npy)",
     "All files (*.*)",
 )
+REPORTS = ("JSON (*.json)",)
 NO_PYWEBVIEW = "The window needs pywebview. Install Grainspotter with its extra `app`."
 NO_PATH = "Windows gave no file for what was dropped. Use Open picture."
 
@@ -59,10 +60,7 @@ class Api:
         """Asks for a name (the dialog asks before a name that exists is replaced), then copies."""
         import webview
 
-        chosen = self._window.create_file_dialog(
-            webview.FileDialog.SAVE, save_filename="report.json", file_types=("JSON (*.json)",)
-        )
-        path = _first(chosen)
+        path = _ask_file(self._window, webview.FileDialog.SAVE, REPORTS, "report.json")
         if path is None:
             return {"status": "cancelled", "message": ""}
         return self._session.save_report(path, overwrite=True)
@@ -70,7 +68,7 @@ class Api:
     def _ask_open(self) -> str | None:
         import webview
 
-        return _first(self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=PICTURES))
+        return _ask_file(self._window, webview.FileDialog.OPEN, PICTURES)
 
 
 class DroppedPaths(list[tuple[str, str]]):
@@ -93,6 +91,35 @@ def _tell(text: str) -> None:
         import ctypes
 
         ctypes.windll.user32.MessageBoxW(None, text, "Grainspotter", 0)
+
+
+def _ask_file(window: Any, kind: Any, types: tuple[str, ...], name: str = "") -> str | None:
+    if sys.platform != "win32":
+        return _first(window.create_file_dialog(kind, save_filename=name, file_types=types))
+    from webview.platforms.winforms import WinForms
+
+    dialog = _windows_dialog(kind, types, name)
+    chosen = dialog.ShowDialog(window.native) == WinForms.DialogResult.OK
+    return str(dialog.FileName) if chosen else None
+
+
+def _windows_dialog(kind: Any, types: tuple[str, ...], name: str) -> Any:
+    """The older style of the Windows file dialog, which pywebview has no setting for.
+
+    On one PC the newer style never appeared, for this program and for a bare test script. The
+    older one opened there in 0.4 s.
+    """
+    import webview
+    from webview.platforms.winforms import WinForms
+
+    save = kind == webview.FileDialog.SAVE
+    dialog = WinForms.SaveFileDialog() if save else WinForms.OpenFileDialog()
+    dialog.AutoUpgradeEnabled = False
+    dialog.Filter = "|".join(f"{text}|{text[text.index('(') + 1 : -1]}" for text in types)
+    dialog.InitialDirectory = str(Path.home())
+    dialog.RestoreDirectory = True
+    dialog.FileName = name
+    return dialog
 
 
 def _first(chosen: Any) -> str | None:
