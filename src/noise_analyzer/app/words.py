@@ -127,7 +127,11 @@ def _row(spec: Row, report: Report, results: dict[str, dict[str, Any]]) -> dict[
     }
     if result is None or result["value"] is None:
         reason = reason_of(result) if result is not None else "the report has no such reading"
-        hide = [w for w in failed_checks(result or {}) if w["kind"] == "hide"]
+        hide = [
+            w
+            for w in failed_checks(result or {})
+            if w["kind"] == "hide" and w["text"] not in reason
+        ]
         row.update(value=reason, sentence=f"This was not measured: {reason}.", warnings=hide)
         return row
     row.update(

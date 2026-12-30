@@ -121,6 +121,14 @@ def test_the_reason_of_a_missing_value_may_be_the_sentences_of_its_failed_checks
     assert rows_of(rep)["noise"]["value"] == expected
 
 
+def test_a_failed_check_that_is_the_reason_is_not_printed_a_second_time():
+    rep = report({"jpeg": None}, {"jpeg": [HIDE]}, listed=False)
+    reading = next(r for r in rep["results"] if r["value"] is None)
+    reading["details"] = {"reason": None}
+    got = rows_of(rep)["jpeg"]
+    assert got["value"] == CHECKS[HIDE].plain and got["warnings"] == []
+
+
 @pytest.mark.parametrize("row", ["noise", "clipping"])
 def test_noise_and_clipping_are_values_with_failed_checks_under_them(row):
     got = rows_of(report({}, {row: [WRONG]}))[row]
