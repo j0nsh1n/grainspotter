@@ -620,7 +620,7 @@ def where_line(found: DifferenceMap, factor: float | None) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="noise-analyzer",
+        prog="grainspotter",
         description="Measure noise in an image and say which checks each reading passed.",
     )
     parser.add_argument(

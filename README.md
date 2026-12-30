@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Image Noise Analyzer
+# Grainspotter
 
 A command and a Python library that measure noise and artifacts in a picture. Every reading comes with the checks it
 passed or failed, so you can see when a number may be wrong.
@@ -32,25 +32,25 @@ With a clean picture of the same size as a reference, it also reads:
 You need Python 3.12 or newer. With [uv](https://docs.astral.sh/uv/):
 
 ```sh
-git clone https://github.com/j0nsh1n/image-noise-analyzer
-cd image-noise-analyzer
+git clone https://github.com/j0nsh1n/grainspotter
+cd grainspotter
 uv sync
-uv run noise-analyzer picture.png
+uv run grainspotter picture.png
 ```
 
-Without uv, run `pip install .` in the cloned folder. The command is then `noise-analyzer`. NumPy and Pillow are the only
+Without uv, run `pip install .` in the cloned folder. The command is then `grainspotter`. NumPy and Pillow are the only
 packages it needs to run.
 
 ## Use it from the command line
 
 ```sh
-noise-analyzer picture.png
-noise-analyzer picture.png --out report.json --noise-map noise.png
-noise-analyzer upscaled.png --reference original.png --aligned --map difference.png
+grainspotter picture.png
+grainspotter picture.png --out report.json --noise-map noise.png
+grainspotter upscaled.png --reference original.png --aligned --map difference.png
 ```
 
 `--aligned` says that the two pictures already lie on each other, as two renders at the same resolution do. Leave it out
-when one may be shifted against the other. `noise-analyzer --help` lists every option, with the other pictures it can
+when one may be shifted against the other. `grainspotter --help` lists every option, with the other pictures it can
 write.
 
 This is the start of the output for a made-up grey ramp with noise of 4 levels:
@@ -74,6 +74,8 @@ It reads the picture files that Pillow can open and NumPy `.npy` arrays. Integer
 as linear. `--transfer` and `--white` change that.
 
 ## Use it from Python
+
+The package is imported as `noise_analyzer`.
 
 ```python
 from noise_analyzer import analyze, analyze_pairs, load_image
