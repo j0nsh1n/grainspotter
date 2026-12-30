@@ -21,7 +21,7 @@ from PIL import Image
 
 from noise_analyzer import analyze_pairs, load_image
 from noise_analyzer.app.session import CANCELLED_TEXT, CRASHED_TEXT, Session
-from noise_analyzer.app.worker import Pool, start_worker
+from noise_analyzer.app.worker import BELOW_NORMAL_PRIORITY_CLASS, Pool, start_worker
 from noise_analyzer.cli import main
 
 
@@ -135,6 +135,54 @@ def test_a_cancelled_run_says_so_and_shows_no_readings(tmp_path):
     assert (now["state"], now["message"]) == ("stopped", CANCELLED_TEXT)
     assert now["picture"] is None and now["view"] is None
     assert states[-1]["state"] == "stopped"
+    session.close()
+
+
+def shown_then_silent():
+    return FakeHandle([(0.0, answer()[0][1]), (60.0, {"event": "done"})])
+
+
+def until_shown(session):
+    end = time.monotonic() + 5
+    while session.snapshot()["picture"] is None:
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize("how", ["cancel", "crash"])
+def test_a_run_that_stops_after_its_picture_came_holds_no_picture_and_no_readings(tmp_path, how):
+    session, _ = session_of(tmp_path, shown_then_silent(), FakeHandle([]))
+    session.open("a.png")
+    until_shown(session)
+    if how == "cancel":
+        session.cancel()
+    else:
+        session._handle.kill()
+    now = wait_for(session, "stopped")
+    assert now["picture"] is None and now["view"] is None
+    session.close()
+
+
+def test_each_snapshot_has_a_higher_step_than_the_one_before(tmp_path):
+    session, states = session_of(tmp_path, FakeHandle(answer()), FakeHandle([]))
+    session.open("a.png")
+    wait_for(session, "done")
+    steps = {s["state"] if s["picture"] is None else s["state"] + "+": s["step"] for s in states}
+    assert steps["reading"] < steps["reading+"] < steps["done+"] < session.snapshot()["step"]
+    session.close()
+
+
+def test_a_new_picture_drops_the_true_picture_and_the_tick_measures_a_pair_again(tmp_path):
+    session, _ = session_of(tmp_path, *[FakeHandle(answer()) for _ in range(6)])
+    session.open("a.png")
+    session.set_aligned(True)
+    assert session.snapshot()["run"] == 1, "one picture alone is not measured again"
+    session.add_true_picture("t.png")
+    session.set_aligned(False)
+    now = session.snapshot()
+    assert (now["run"], now["reference_name"], now["aligned"]) == (3, "t.png", False)
+    session.open("b.png")
+    assert session.snapshot()["reference_name"] is None
     session.close()
 
 
@@ -328,11 +376,18 @@ def test_a_true_picture_of_another_size_gives_a_plain_message_and_no_readings(ma
     assert "reference" not in failed["message"]
 
 
+# With a folder it sends a job of 12 megapixels and prints once the measuring has begun.
 PARENT = """
 import sys, time
+from pathlib import Path
 from noise_analyzer.app.worker import start_worker
 if __name__ == "__main__":
     handle = start_worker()
+    if sys.argv[1] != "waiting":
+        folder = Path(sys.argv[1])
+        handle.send({"picture": str(folder / "big.npy"), "reference": None, "aligned": False,
+                     "folder": str(folder)})
+        handle.recv()
     print(handle.pid, flush=True)
     time.sleep(60)
 """
@@ -346,9 +401,15 @@ def running(pid):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the process check uses tasklist")
-def test_a_waiting_worker_ends_by_itself_when_the_window_process_dies(tmp_path):
+@pytest.mark.parametrize("busy", [False, True])
+def test_a_worker_ends_by_itself_when_the_window_process_dies(tmp_path, busy):
+    if busy:
+        np.save(tmp_path / "big.npy", np.random.default_rng(1).random((3000, 4000), np.float32))
     parent = subprocess.Popen(
-        [sys.executable, "-I", "-c", PARENT], stdout=subprocess.PIPE, text=True, cwd=tmp_path
+        [sys.executable, "-I", "-c", PARENT, str(tmp_path) if busy else "waiting"],
+        stdout=subprocess.PIPE,
+        text=True,
+        cwd=tmp_path,
     )
     try:
         assert parent.stdout is not None
@@ -361,6 +422,25 @@ def test_a_waiting_worker_ends_by_itself_when_the_window_process_dies(tmp_path):
     while running(pid) and time.monotonic() < end:
         time.sleep(0.25)
     assert not running(pid)
+    assert not (tmp_path / "report.json").exists(), "it ended before it was done"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="asks Windows for the priority")
+def test_a_worker_runs_below_normal_priority(tmp_path):
+    import ctypes
+
+    kernel = ctypes.windll.kernel32
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.GetPriorityClass.argtypes = kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    worker = start_worker()
+    worker.send({"picture": "none.png", "reference": None, "aligned": False, "folder": "."})
+    process = kernel.OpenProcess(0x1000, False, worker.pid)
+    worker.recv()
+    priority = kernel.GetPriorityClass(process)
+    kernel.CloseHandle(process)
+    worker.kill()
+    worker.close()
+    assert priority == BELOW_NORMAL_PRIORITY_CLASS
 
 
 def test_the_first_paint_of_the_picture_of_the_current_run_is_timed_once(tmp_path):

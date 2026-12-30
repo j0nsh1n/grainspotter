@@ -36,6 +36,7 @@ class Session:
         self.notify = notify
         self._lock = threading.RLock()
         self._run = 0
+        self._step = 0
         self._handle: Handle | None = None
         self._state = EMPTY
         self._message = EMPTY_TEXT
@@ -55,7 +56,11 @@ class Session:
             return self._snapshot()
 
     def _snapshot(self) -> dict[str, Any]:
+        """Snapshots are sent from several threads and may overtake each other, so each has a
+        higher `step` than the one before and the page drops one that comes late."""
+        self._step += 1
         return {
+            "step": self._step,
             "run": self._run,
             "state": self._state,
             "message": self._message,

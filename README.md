@@ -80,9 +80,9 @@ uv sync --extra app
 uv run grainspotter-app
 ```
 
-Drop a picture on the window or press Open picture. The readings appear beside it. Click a reading to see on the picture
-where it was found. Add true picture opens a reference to compare with. Save report writes the same file as `--out`. The
-mouse wheel zooms in to single pixels.
+Drop a picture on the window or press Open picture. The readings appear beside it. Click a reading to read what it
+means. For ringing, stray pixels, banding and noise it also marks the places on the picture. Add true picture opens a
+reference to compare with. Save report writes the same file as `--out`. The mouse wheel zooms in to single pixels.
 
 To make a folder with `Grainspotter.exe` that runs without Python, use this command. The result is in
 `dist/Grainspotter`. Keep the files in that folder together.

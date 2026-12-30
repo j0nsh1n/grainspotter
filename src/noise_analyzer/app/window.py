@@ -8,8 +8,10 @@ import argparse
 import json
 import multiprocessing
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from noise_analyzer.app.session import Session
 from noise_analyzer.app.worker import Pool
@@ -19,6 +21,8 @@ PICTURES = (
     "Pictures (*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.bmp;*.webp;*.gif;*.ppm;*.pgm;*.npy)",
     "All files (*.*)",
 )
+NO_PYWEBVIEW = "The window needs pywebview. Install Grainspotter with its extra `app`."
+NO_PATH = "Windows gave no file for what was dropped. Use Open picture."
 
 
 class Api:
@@ -69,6 +73,28 @@ class Api:
         return _first(self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=PICTURES))
 
 
+class DroppedPaths(list[tuple[str, str]]):
+    """The names and paths of the last drop, percent-encoded.
+
+    pywebview adds them here as they are and decodes percent signs when it takes them out, so the
+    file `a%20b.png` would be lost or taken for `a b.png`. It also keeps what an earlier drop left.
+    """
+
+    def __iadd__(self, files: Any) -> "DroppedPaths":
+        self[:] = [(quote(name), quote(path)) for name, path in files]
+        return self
+
+
+def _tell(text: str) -> None:
+    """Says why no window opens; a program without a console has no stderr."""
+    if sys.stderr is not None:
+        print(text, file=sys.stderr)
+    elif sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, "Grainspotter", 0)
+
+
 def _first(chosen: Any) -> str | None:
     if not chosen:
         return None
@@ -80,12 +106,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="grainspotter-app", description="The Grainspotter window."
     )
-    parser.add_argument("picture", nargs="?", help="a picture to open")
+    parser.add_argument("picture", nargs="*", help="a picture to open; only the first is opened")
     args = parser.parse_args(argv)
 
-    import webview
-    from webview.dom import DOMEventHandler
+    try:
+        import webview
+    except ImportError:
+        _tell(NO_PYWEBVIEW)
+        return 1
+    from webview.dom import DOMEventHandler, _dnd_state
 
+    _dnd_state["paths"] = DroppedPaths()
     pool = Pool()
     session = Session(pool)
     shutil.copytree(PAGE, session.root, dirs_exist_ok=True)
@@ -103,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def push(snapshot: dict[str, Any]) -> None:
         if loaded:
-            name = snapshot["name"]
+            name = session.snapshot()["name"]
             window.set_title(f"{name} - Grainspotter" if name else "Grainspotter")
             window.evaluate_js(f"grainspotter.update({json.dumps(snapshot)})")
 
@@ -111,8 +142,12 @@ def main(argv: list[str] | None = None) -> int:
 
     def on_drop(event: dict[str, Any]) -> None:
         files = event["dataTransfer"].get("files", [])
-        if files and files[0].get("pywebviewFullPath"):
-            session.open(files[0]["pywebviewFullPath"])
+        if not files:
+            return
+        if path := files[0].get("pywebviewFullPath"):
+            session.open(path)
+        else:
+            window.evaluate_js(f"grainspotter.say({json.dumps(NO_PATH)})")
 
     def on_loaded() -> None:
         nonlocal loaded
@@ -122,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
         window.dom.document.events.dragover += DOMEventHandler(lambda event: None, True, True)
         window.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
         if args.picture:
-            session.open(args.picture)
+            session.open(args.picture[0])
 
     window.events.loaded += on_loaded
     pool.warm()

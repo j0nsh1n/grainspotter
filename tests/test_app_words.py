@@ -287,6 +287,71 @@ def test_a_jpeg_grid_or_a_pattern_has_a_sentence_and_no_mark(row):
     assert got["marks"] is None and got["sentence"]
 
 
+def test_a_grid_of_8_without_the_jpeg_rounding_is_not_called_the_wrong_size():
+    rep = report({"jpeg": 0.4})
+    rep["block_grid"] = {
+        "period": 8,
+        "jpeg_tile_size": False,
+        "eight_without_the_jpeg_rounding": True,
+    }
+    sentence = rows_of(rep)["jpeg"]["sentence"]
+    assert "the size of a JPEG tile, but not the rounding" in sentence
+    rep["block_grid"] = {"period": 12, "jpeg_tile_size": False}
+    assert "12 pixels was seen. It is not the size" in rows_of(rep)["jpeg"]["sentence"]
+
+
+def compared_row(name, value, details, row, blocks=None, failed=()):
+    rep = report()
+    reading = result(name, value, failed)
+    reading["details"] = details
+    rep["comparison"] = {"results": [reading], "difference_map": blocks or {}}
+    group = view_of(rep, "d.bmp", None)["groups"][1]
+    return {r["id"]: r for r in group["rows"]}[row]
+
+
+@pytest.mark.parametrize(
+    ("value", "details", "said", "sentence"),
+    [
+        (0.03, {}, "3.0% of the edge height", "that the true picture lacks"),
+        (0.0, {}, "no ripples seen", "No added ripples were seen"),
+        (
+            0.0,
+            {"reference_rings_more": True, "difference_strength": 0.021},
+            "none added, the true picture rings more",
+            "The true picture has stronger ripples beside its edges than the picture. They differ "
+            "by 2.1%",
+        ),
+        (
+            0.0,
+            {"whose_ripples_unknown": True, "difference_strength": 0.021},
+            "ripples differ, not known whose",
+            "neither alone shows whose they are",
+        ),
+    ],
+)
+def test_added_ringing_says_whose_ripples_they_are(value, details, said, sentence):
+    got = compared_row("ringing_added", value, details, "added_ringing")
+    assert got["value"] == said and sentence in got["sentence"]
+    assert ("the picture has ripples" in got["sentence"].lower()) == (value > 0)
+
+
+def test_an_added_stray_is_explained_by_the_true_picture_and_each_row_has_its_own_pixels():
+    blocks = {
+        "stray_pixels_added": {"pixels": [{"x": 1, "y": 2, "side": "bright"}]},
+        "stray_pixels_not_in_reference": {"pixels": [{"x": 7, "y": 8, "side": "dark"}]},
+    }
+    added = compared_row("stray_pixels_added", 0.1, {}, "added_strays", blocks)
+    kept = compared_row("stray_pixels_not_in_reference", 0.1, {}, "unexplained_strays", blocks)
+    assert added["marks"]["items"] == [{"x": 1.5, "y": 2.5, "round": True}]
+    assert kept["marks"]["items"] == [{"x": 7.5, "y": 8.5, "round": False}]
+    # The list of added pixels is of the difference, so it says nothing about the neighbours.
+    assert added["marks"]["legend"] == (
+        "Round: too bright against the true picture. Square: too dark."
+    )
+    assert "neighbours" not in added["sentence"] and "neighbours" in kept["sentence"]
+    assert kept["marks"]["legend"] in kept["sentence"]
+
+
 def test_a_second_group_holds_the_true_picture_readings_under_the_same_words():
     rep = report()
     rep["comparison"] = {
@@ -325,6 +390,12 @@ def test_added_bands_are_marked_only_where_the_true_picture_lacks_them():
     }
     row = {r["id"]: r for r in view_of(rep, "d.png", None)["groups"][1]["rows"]}["added_banding"]
     assert [i["x1"] for i in row["marks"]["items"]] == [200]
+    block = rep["comparison"]["difference_map"]["banding_added"]
+    block.update(borders_marked=1500, borders_listed=1000)
+    row = {r["id"]: r for r in view_of(rep, "d.png", None)["groups"][1]["rows"]}["added_banding"]
+    assert row["marks"]["note"] == (
+        "1 shown. The report lists only 1000 of all 1500 places with a step."
+    )
 
 
 @pytest.mark.parametrize(

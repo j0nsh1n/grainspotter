@@ -8,6 +8,8 @@
   let state = null; // the last snapshot of the session
   let bitmap = null;
   let img = { w: 1, h: 1 };
+  let pictureNote = null; // stays with the bitmap, also after a cancel
+  let undrawable = false; // the browser could not decode the display copy
   let pictureUrl = null;
   let viewUrl = null;
   let readings = null; // the view of the report: groups of rows
@@ -134,7 +136,7 @@
     if (!marks) return [];
     if (marks.kind === "squares") return [marks.label];
     if (marks.kind === "pixels") {
-      return [marks.note, "Round: brighter than its neighbours. Square: darker."].filter(Boolean);
+      return [marks.note, marks.legend].filter(Boolean);
     }
     if (marks.kind === "lines") return [marks.note].filter(Boolean);
     return marks.legend;
@@ -246,9 +248,10 @@
     document.title = names ? names + " - Grainspotter" : "Grainspotter";
     const overlay = $("overlay-text");
     if (bitmap) overlay.textContent = "";
+    else if (undrawable) overlay.textContent = "The window cannot draw this picture. It is still measured.";
     else overlay.textContent = reading ? "Opening the picture..." : s.message;
     const notes = [];
-    if (s.picture && s.picture.note) notes.push(s.picture.note);
+    if (pictureNote) notes.push(pictureNote);
     if (readings) notes.push(...readings.notes);
     $("notes").textContent = notes.join(" ");
   }
@@ -256,14 +259,24 @@
   // ---- what Python tells ----
 
   async function loadPicture(run, picture) {
-    const blob = await (await fetch(picture.url)).blob();
     const options = { imageOrientation: "none", colorSpaceConversion: "none" };
-    const decoded = await createImageBitmap(blob, options);
-    if (!state || state.run !== run) {
-      decoded.close();
+    let decoded = null;
+    try {
+      decoded = await createImageBitmap(await (await fetch(picture.url)).blob(), options);
+    } catch (error) {
+      console.error(error);
+    }
+    if (state.run !== run) {
+      if (decoded) decoded.close();
+      return;
+    }
+    if (!decoded) {
+      undrawable = true;
+      renderState();
       return;
     }
     bitmap = decoded;
+    pictureNote = picture.note;
     img = { w: decoded.width, h: decoded.height };
     tf = Zoom.fit(img, sizeNow);
     fitted = true;
@@ -280,11 +293,12 @@
   }
 
   async function update(next) {
-    if (state && next.run < state.run) return;
+    if (state && next.step < state.step) return;
     if (!state || next.run !== state.run) {
       if (bitmap) bitmap.close();
-      bitmap = readings = selected = pictureUrl = viewUrl = null;
+      bitmap = readings = selected = pictureUrl = pictureNote = viewUrl = null;
       override = null;
+      undrawable = false;
       renderList();
     }
     state = next;
@@ -304,10 +318,12 @@
 
   async function act(call) {
     const result = await call();
-    if (result && result.message) {
-      override = result.message;
-      renderState();
-    }
+    if (result && result.message) say(result.message);
+  }
+
+  function say(text) {
+    override = text;
+    renderState();
   }
 
   // ---- input ----
@@ -385,7 +401,7 @@
   new ResizeObserver(resize).observe(stage);
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", schedule);
   window.addEventListener("resize", resize);
-  window.grainspotter = { update };
+  window.grainspotter = { update, say };
   window.addEventListener("pywebviewready", async () => update(await api().state()));
   resize();
 })();

@@ -109,7 +109,9 @@ def _lower_priority() -> None:
         import ctypes
 
         kernel = ctypes.windll.kernel32
-        kernel.SetPriorityClass(kernel.GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS)
+        # The handle is -1 in 64 bits; as the 32-bit int ctypes takes it for, Windows refuses it.
+        this_process = ctypes.c_void_p(-1)
+        kernel.SetPriorityClass(this_process, BELOW_NORMAL_PRIORITY_CLASS)
     else:
         os.nice(5)
 

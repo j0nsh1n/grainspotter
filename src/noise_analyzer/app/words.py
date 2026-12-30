@@ -153,7 +153,18 @@ def _counted(total: int, shown: int) -> str:
     return f"{total} listed" if shown == total else f"first {shown} of {total}"
 
 
-def _ring_marks(block: dict[str, Any]) -> dict[str, Any] | None:
+OWN_STRAY = (
+    "Each mark sits on a pixel that does not fit among its neighbours.",
+    "Round: brighter than the pixels round it. Square: darker.",
+)
+ADDED_STRAY = (
+    "Each mark sits on a pixel that differs from the true picture more than the pixels round it. "
+    "The cause can also be a spot in the true picture.",
+    "Round: too bright against the true picture. Square: too dark.",
+)
+
+
+def _ring_marks(block: dict[str, Any], legend: str) -> dict[str, Any] | None:
     pixels = block.get("pixels", [])
     if not pixels:
         return None
@@ -164,13 +175,13 @@ def _ring_marks(block: dict[str, Any]) -> dict[str, Any] | None:
             {"x": p["x"] + 0.5, "y": p["y"] + 0.5, "round": p["side"] == "bright"} for p in pixels
         ],
         "note": None if shown == total else f"First {shown} of {total}",
+        "legend": legend,
     }
 
 
-def _stray_sentence(block: dict[str, Any]) -> str:
+def _stray_sentence(block: dict[str, Any], meaning: tuple[str, str]) -> str:
     total, shown = _stray_total(block)
-    head = "Each mark sits on a pixel that does not fit among its neighbours. "
-    head += "Round: brighter than the pixels round it. Square: darker."
+    head = " ".join(meaning)
     if shown == total:
         return f"{total} listed. {head}"
     return f"The first {shown} of {total} are listed. {head}"
@@ -227,14 +238,20 @@ def _lines(block: dict[str, Any], keep: Callable[[dict[str, Any]], bool]) -> lis
     return lines
 
 
-def _band_note(block: dict[str, Any]) -> str | None:
+def _band_note(block: dict[str, Any], drawn: int) -> str | None:
     marked, listed = block.get("borders_marked", 0), block.get("borders_listed", 0)
-    return None if listed >= marked else f"{listed} of {marked} places shown, spread evenly"
+    if listed >= marked:
+        return None
+    if drawn == listed:
+        return f"{listed} of {marked} places shown, spread evenly"
+    return f"{drawn} shown. The report lists only {listed} of all {marked} places with a step."
 
 
 def _banding_marks(block: dict[str, Any], keep: Callable[[dict[str, Any]], bool]):
     lines = _lines(block, keep)
-    return {"kind": "lines", "items": lines, "note": _band_note(block)} if lines else None
+    if not lines:
+        return None
+    return {"kind": "lines", "items": lines, "note": _band_note(block, len(lines))}
 
 
 def _noise_marks(report: Report, n: int) -> dict[str, Any] | None:
@@ -294,6 +311,12 @@ def _grid_sentence(report: Report, result: dict[str, Any], n: int) -> str:
             "A grid of 8 pixels was seen, the size of a JPEG tile. It runs over the picture, "
             "so no place is marked."
         )
+    if block.get("eight_without_the_jpeg_rounding"):
+        return (
+            "A grid of 8 pixels was seen, the size of a JPEG tile, but not the rounding that JPEG "
+            "leaves. It may come from a JPEG that was changed later, or from the scene itself. "
+            "No place is marked."
+        )
     return (
         f"A repeating grid of {block.get('period')} pixels was seen. It is not the size of a "
         "JPEG tile: it may come from an enlarged picture, another codec or the scene itself. "
@@ -348,7 +371,44 @@ def _simple_value(report: Report, result: dict[str, Any], n: int) -> str:
     return _number(result)
 
 
-def _stray_row(id_: str, title: str, name: str, block: Callable[[Report], dict[str, Any]]) -> Row:
+def _added_ringing_value(report: Report, result: dict[str, Any], n: int) -> str:
+    details = result.get("details") or {}
+    if result["value"] > 0:
+        return f"{_percent(result['value'])} of the edge height"
+    if details.get("reference_rings_more"):
+        return "none added, the true picture rings more"
+    if details.get("whose_ripples_unknown"):
+        return "ripples differ, not known whose"
+    return "no ripples seen"
+
+
+def _added_ringing_sentence(report: Report, result: dict[str, Any], n: int) -> str:
+    details = result.get("details") or {}
+    where = "The edges that were measured are not marked."
+    if result["value"] > 0:
+        return f"The picture has ripples beside its edges that the true picture lacks. {where}"
+    if details.get("reference_rings_more"):
+        share = _percent(details["difference_strength"])
+        return (
+            "The true picture has stronger ripples beside its edges than the picture. They differ "
+            f"by {share} of the edge height. {where}"
+        )
+    if details.get("whose_ripples_unknown"):
+        share = _percent(details["difference_strength"])
+        return (
+            f"The two pictures differ by ripples of {share} of the edge height, and neither alone "
+            f"shows whose they are. {where}"
+        )
+    return f"No added ripples were seen beside the edges that were measured. {where}"
+
+
+def _stray_row(
+    id_: str,
+    title: str,
+    name: str,
+    block: Callable[[Report], dict[str, Any]],
+    meaning: tuple[str, str] = OWN_STRAY,
+) -> Row:
     return Row(
         id_,
         title,
@@ -356,8 +416,10 @@ def _stray_row(id_: str, title: str, name: str, block: Callable[[Report], dict[s
         "listed",
         listed=lambda r: len(block(r).get("pixels", [])),
         value=lambda r, res, n: _counted(*_stray_total(block(r))) if n else "none listed",
-        sentence=lambda r, res, n: _stray_sentence(block(r)) if n else "No pixel is listed.",
-        marks=lambda r, n: _ring_marks(block(r)),
+        sentence=lambda r, res, n: (
+            _stray_sentence(block(r), meaning) if n else "No pixel is listed."
+        ),
+        marks=lambda r, n: _ring_marks(block(r), meaning[1]),
     )
 
 
@@ -439,21 +501,15 @@ SECOND_GROUP = (
         "Added ringing",
         "ringing_added",
         "found",
-        value=lambda r, res, n: (
-            f"{_percent(res['value'])} of the edge height"
-            if res["value"] > 0
-            else "no ripples seen"
-        ),
-        sentence=lambda r, res, n: (
-            "Ripples that the picture has and the true picture lacks. They run beside the "
-            "edges that were measured, so no place is marked."
-        ),
+        value=_added_ringing_value,
+        sentence=_added_ringing_sentence,
     ),
     _stray_row(
         "added_strays",
         "Added stray pixels",
         "stray_pixels_added",
         lambda r: _map_block(r, "stray_pixels_added"),
+        ADDED_STRAY,
     ),
     _stray_row(
         "unexplained_strays",
