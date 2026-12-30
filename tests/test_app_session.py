@@ -226,7 +226,7 @@ def test_a_run_never_writes_to_the_folder_of_the_picture_also_when_it_is_read_on
     session = real_session(tmp_path)
     try:
         session.open(picture)
-        done = wait_for(session, "done", 120)
+        wait_for(session, "done", 120)
         session.add_true_picture(made / "true.png")
         wait_for(session, "reading")
         done = wait_for(session, "done", 120)
