@@ -14,9 +14,15 @@ dependencies = [
     "pillow>=13.0.0",
 ]
 
+[project.optional-dependencies]
+app = ["pywebview>=6.2,<8"]
+
 [project.scripts]
 grainspotter = "noise_analyzer.cli:main"
 noise-analyzer = "noise_analyzer.cli:main"
+
+[project.gui-scripts]
+grainspotter-app = "noise_analyzer.app.window:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
