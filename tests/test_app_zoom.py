@@ -68,6 +68,15 @@ def test_the_zoom_stops_at_10_percent_and_at_1600_percent():
 
 
 @needs_node
+def test_a_picture_wider_than_ten_windows_fits_and_can_only_be_zoomed_in_from_there():
+    # 20000 pixels in a window of 1000: 1/20, below the 10% that the wheel stops at.
+    (fit,) = zoom_js(["fit", {"w": 20000, "h": 4000}, {"w": 1000, "h": 800}])
+    assert fit == {"z": 0.05, "ox": 0, "oy": 300}
+    out, closer = zoom_js(["zoomAt", fit, 0.01, 0, 0], ["zoomAt", fit, 0.06, 0, 0])
+    assert out["z"] == 0.05 and closer["z"] == 0.06
+
+
+@needs_node
 def test_fit_never_goes_past_1600_percent_and_a_one_pixel_picture_does_not_divide_by_zero():
     tiny, one = zoom_js(
         ["fit", {"w": 2, "h": 2}, {"w": 4000, "h": 3000}],

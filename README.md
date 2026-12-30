@@ -2,8 +2,8 @@
 
 # Grainspotter
 
-A command and a Python library that measure noise and artifacts in a picture. Every reading comes with the checks it
-passed or failed, so you can see when a number may be wrong.
+A command, a window and a Python library that measure noise and artifacts in a picture. Every reading comes with the
+checks it passed or failed, so you can see when a number may be wrong.
 
 It is meant for renders, upscaler output, photos and scientific images. It only reads pictures. It never changes one,
 and it needs no network and no GPU.
@@ -39,7 +39,7 @@ uv run grainspotter picture.png
 ```
 
 Without uv, run `pip install .` in the cloned folder. The command is then `grainspotter`. NumPy and Pillow are the only
-packages it needs to run.
+packages the command needs. The window also needs pywebview.
 
 ## Use it from the command line
 
@@ -72,6 +72,26 @@ The brackets say one of four things:
 
 It reads the picture files that Pillow can open and NumPy `.npy` arrays. Integer files are taken as sRGB and float arrays
 as linear. `--transfer` and `--white` change that.
+
+## Use it in a window
+
+```sh
+uv sync --extra app
+uv run grainspotter-app
+```
+
+Drop a picture on the window or press Open picture. The readings appear beside it. Click a reading to see on the picture
+where it was found. Add true picture opens a reference to compare with. Save report writes the same file as `--out`. The
+mouse wheel zooms in to single pixels.
+
+To make a folder with `Grainspotter.exe` that runs without Python, use this command. The result is in
+`dist/Grainspotter`. Keep the files in that folder together.
+
+```sh
+uv run --extra app --group pack pyinstaller tools/grainspotter.spec
+```
+
+The window has only been tried on Windows 11.
 
 ## Use it from Python
 

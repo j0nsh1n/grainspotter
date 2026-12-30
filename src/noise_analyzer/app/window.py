@@ -103,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
 
     def push(snapshot: dict[str, Any]) -> None:
         if loaded:
+            name = snapshot["name"]
+            window.set_title(f"{name} - Grainspotter" if name else "Grainspotter")
             window.evaluate_js(f"grainspotter.update({json.dumps(snapshot)})")
 
     session.notify = push

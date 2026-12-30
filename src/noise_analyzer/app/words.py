@@ -266,7 +266,7 @@ def _noise_marks(report: Report, n: int) -> dict[str, Any] | None:
         "kind": "map",
         "items": cells,
         "legend": [
-            "Darker is noisier.",
+            "Stronger blue is noisier.",
             "Hatched: scene detail or smoothed noise, not read as noise.",
             "Empty: too few blocks to read.",
         ],
@@ -332,6 +332,12 @@ def _comparison(report: Report) -> dict[str, Any]:
 
 def _map_block(report: Report, key: str) -> dict[str, Any]:
     return (_comparison(report).get("difference_map") or {}).get(key) or {}
+
+
+def _noise_value(report: Report, result: dict[str, Any], n: int) -> str:
+    if report["image"].get("bit_depth") == 8:
+        return f"{result['value']:.4g} levels of 255"
+    return _number(result)
 
 
 def _simple_value(report: Report, result: dict[str, Any], n: int) -> str:
@@ -405,7 +411,7 @@ FIRST_GROUP = (
         "Noise",
         "noise_level",
         "value",
-        value=_simple_value,
+        value=_noise_value,
         sentence=lambda r, res, n: (
             "The map shows the noise level of each window of 32 x 32 pixels."
             if r.get("local_noise_map")
@@ -418,7 +424,7 @@ FIRST_GROUP = (
         "Clipping",
         "clipped_fraction",
         "value",
-        value=_simple_value,
+        value=lambda r, res, n: f"{100 * res['value']:.4g}% of the pixels",
         sentence=lambda r, res, n: "The share of pixels at the darkest or the brightest value.",
     ),
 )

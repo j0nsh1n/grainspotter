@@ -7,8 +7,9 @@
   const MAX = 16;
   const STEP = 1.25;
 
-  function clamp(z) {
-    return Math.min(MAX, Math.max(MIN, z));
+  // 10% is the lowest zoom, except for a picture that needs less to fit in the window.
+  function clamp(z, lowest = MIN) {
+    return Math.min(MAX, Math.max(lowest, z));
   }
 
   // The picture centred in the view at zoom z.
@@ -17,7 +18,7 @@
   }
 
   function fit(img, size) {
-    return centred(clamp(Math.min(size.w / img.w, size.h / img.h)), img, size);
+    return centred(Math.min(MAX, size.w / img.w, size.h / img.h), img, size);
   }
 
   function hundred(img, size) {
@@ -26,7 +27,7 @@
 
   // Zoom to z around the device point (cx, cy): the picture point under it stays under it.
   function zoomAt(view, z, cx, cy) {
-    const next = clamp(z);
+    const next = clamp(z, Math.min(MIN, view.z));
     const k = next / view.z;
     return { z: next, ox: cx - (cx - view.ox) * k, oy: cy - (cy - view.oy) * k };
   }

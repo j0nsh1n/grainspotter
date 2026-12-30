@@ -138,6 +138,10 @@ def test_numbers_are_printed_the_way_the_command_prints_them():
     assert rows_of(rep)["noise"]["value"] == "3 file units"
     rep["results"][5]["value"] = 4.001234
     assert rows_of(rep)["noise"]["value"] == "4.001 file units"
+    rep["image"]["bit_depth"] = 8
+    assert rows_of(rep)["noise"]["value"] == "4.001 levels of 255"
+    rep["results"][6]["value"] = 0.0123456
+    assert rows_of(rep)["clipping"]["value"] == "1.235% of the pixels"
 
 
 def test_every_row_comes_in_the_order_of_the_list():

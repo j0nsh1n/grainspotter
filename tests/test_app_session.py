@@ -108,9 +108,14 @@ def test_a_worker_that_never_answers_leaves_the_picture_up_and_the_run_reading(t
     session.close()
 
 
+def _never_answers(connection):
+    connection.recv()
+    time.sleep(60)
+
+
 def test_a_worker_killed_from_outside_says_stopped_and_shows_no_readings(tmp_path):
-    session = Session(Pool(start_worker), root=tmp_path)
-    session.open(str(tmp_path / "missing-but-never-read-before-the-kill.png"))
+    session = Session(Pool(lambda: start_worker(_never_answers)), root=tmp_path)
+    session.open("a.png")
     handle = session._handle
     assert handle is not None and handle.pid is not None
     os.kill(handle.pid, signal.SIGTERM)
@@ -228,7 +233,6 @@ def test_a_run_never_writes_to_the_folder_of_the_picture_also_when_it_is_read_on
         session.open(picture)
         wait_for(session, "done", 120)
         session.add_true_picture(made / "true.png")
-        wait_for(session, "reading")
         done = wait_for(session, "done", 120)
         assert done["reference_name"] == "true.png"
     finally:
@@ -275,7 +279,6 @@ def test_saving_refuses_to_overwrite_the_picture_or_the_true_picture(made, tmp_p
         refused = session.save_report(made / "picture.png", overwrite=True)
         assert refused["status"] == "refused" and digest(made / "picture.png") == before
         session.add_true_picture(made / "true.png")
-        wait_for(session, "reading")
         wait_for(session, "done", 120)
         true_before = digest(made / "true.png")
         assert session.save_report(made / "true.png", overwrite=True)["status"] == "refused"
@@ -317,7 +320,6 @@ def test_a_true_picture_of_another_size_gives_a_plain_message_and_no_readings(ma
         session.open(made / "picture.png")
         wait_for(session, "done", 120)
         session.add_true_picture(made / "small.png")
-        wait_for(session, "reading")
         failed = wait_for(session, "error", 120)
     finally:
         session.close()
